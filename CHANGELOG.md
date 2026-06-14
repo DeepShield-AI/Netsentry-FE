@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-06-14 — 一键安装 + 代码清理
+
+### Added
+- **third_party/nDPI** — 预置 nDPI 4.12 源码，离线编译无需联网下载
+- **third_party/PcapPlusPlus** — 预置 PcapPlusPlus 源码
+- **install.sh --cn** — 国内镜像支持 (Go/Rust/npm/GitHub)
+- **install.sh** — 自动部署为 systemd 服务 + ClickHouse 建表
+- **flowfeat** — C++ 流特征提取组件 (PcapPlusPlus + FFTW3)
+
+### Removed
+- **manager/** — 未启动的集中控制面骨架，当前聚焦单探针
+- **deploy/ansible/**, **deploy/helm/**, **deploy/installer/** — 未使用的占位目录
+
+### Changed
+- README.md / INSTALL.md / STATUS.md 全部重写，反映实际代码结构
+- go.work / Makefile 移除 manager 引用
+
 ## [0.2.0] — 2026-06-11 — 单探针纵切可运行
 
 > 从 0.0.1 的"全 doc 占位骨架"跃迁为**可一键运行的单探针闭环**。
@@ -21,23 +38,21 @@
 - STATUS.md 重写为真实进度视图（✅ 可运行 / 🟡 进行中 / ❌ 未开始）
 
 ### Still skeleton (M2+)
-- manager（仅 healthcheck 骨架）、console（多租户前端骨架，实际 UI 在 probe/dashboard）、probe/ml（ONNX 推理骨架）、proto（仅 README）、ml-train
+- console（多租户前端骨架，实际 UI 在 probe/dashboard）、probe/ml（ONNX 推理骨架）、proto（仅 README）、ml-train
 - capture `xdp/` `ebpf/` 仍为占位，生产路径走 AF_PACKET
-- Kafka / Redis / MinIO 仅在 compose 依赖栈中预置，业务代码尚未接入
 
 ## [0.0.1-skeleton] — 2026-05-31
 
 ### Added
 - SiteGuard monorepo 骨架建立
-- Go workspace（probe/agent + manager 双模块）
+- Go workspace（probe/agent 模块）
 - probe/agent：cmd/agent/main.go HTTP healthcheck，internal/ 子包 10 个 doc 占位
 - probe/capture：Rust crate + 5 个子模块（xdp / ebpf / parser / flow / ipc）
 - probe/ml：FastAPI healthcheck，server/ + models/ 子目录
-- manager：cmd/manager/main.go HTTP healthcheck，internal/ 子包 8 个 doc 占位
 - console：Vue 3 + TS + Vite 工程，HomeView 显示组件健康
 - ml-train：notebooks/ + pipelines/ 目录骨架
 - schema：ClickHouse (8 表) + PostgreSQL (11 表) DDL 初稿
-- deploy：compose / helm / ansible / installer 4 形态骨架
+- deploy：compose 依赖栈
 - docs：架构 / 路线图 / 开发指南 / 部署 / 运维 4 大主题
 - tests：perf / integration / e2e 3 类骨架
 - proto：gRPC IDL 集中目录（M1 起填充）
