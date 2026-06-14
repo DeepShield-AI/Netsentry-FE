@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SiteGuard Traffic Tester</title>
+<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+<style>
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; }
+  .btn { transition: all 0.15s; }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+  .btn-l2 { background: #059669; }
+  .btn-l2:hover { background: #047857; }
+  .btn-l3 { background: #2563eb; }
+  .btn-l3:hover { background: #1d4ed8; }
+  .btn-suite { background: #7c3aed; }
+  .btn-suite:hover { background: #6d28d9; }
+  .badge-l2 { background: #065f46; color: #6ee7b7; }
+  .badge-l3 { background: #1e3a5f; color: #93c5fd; }
+  .result-ok { border-left: 3px solid #10b981; }
+  .result-err { border-left: 3px solid #ef4444; }
+  .mono { font-family: ui-monospace, 'Cascadia Code', monospace; }
+  .fade-in { animation: fadeIn 0.3s ease-in; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .pulse { animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  #log { max-height: 500px; overflow-y: auto; }
+  #log::-webkit-scrollbar { width: 6px; }
+  #log::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+</style>
+</head>
+<body class="p-4 md:p-8">
+
+<div class="max-w-7xl mx-auto">
+  <!-- Header -->
+  <div class="flex items-center gap-4 mb-6">
+    <div class="w-10 h-10 bg-gradient-to-br from-green-500 to-blue-600 rounded-lg flex items-center justify-center text-lg">⚡</div>
+    <div>
+      <h1 class="text-2xl font-bold">SiteGuard Traffic Tester</h1>
+      <p class="text-sm text-gray-400">L2/L3 协议发包测试工具</p>
+    </div>
+    <div class="ml-auto flex items-center gap-3">
+      <label class="text-sm text-gray-400">接口:</label>
+      <select id="iface" class="bg-gray-800 border border-gray-600 rounded px-3 py-1 text-sm"></select>
+      <label class="text-sm text-gray-400">数量:</label>
+      <input id="count" type="number" value="10" min="1" max="1000" class="bg-gray-800 border border-gray-600 rounded px-3 py-1 text-sm w-20">
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- L2 Protocols -->
+    <div class="card p-5">
+      <div class="flex items-center gap-2 mb-4">
+        <span class="badge-l2 text-xs px-2 py-0.5 rounded font-semibold">L2</span>
+        <h2 class="font-semibold">链路层协议</h2>
+        <button onclick="runSuite('l2')" class="ml-auto btn btn-suite text-xs px-3 py-1 rounded text-white">▶ 全部运行</button>
+      </div>
+      <div class="space-y-2" id="l2-buttons"></div>
+    </div>
+
+    <!-- L3 Protocols -->
+    <div class="card p-5">
+      <div class="flex items-center gap-2 mb-4">
+        <span class="badge-l3 text-xs px-2 py-0.5 rounded font-semibold">L3</span>
+        <h2 class="font-semibold">网络层协议</h2>
+        <button onclick="runSuite('l3')" class="ml-auto btn btn-suite text-xs px-3 py-1 rounded text-white">▶ 全部运行</button>
+      </div>
+      <div class="space-y-2" id="l3-buttons"></div>
+    </div>
+
+    <!-- Results Log -->
+    <div class="card p-5">
+      <div class="flex items-center gap-2 mb-4">
+        <h2 class="font-semibold">📋 执行日志</h2>
+        <span id="total-badge" class="ml-auto text-xs bg-gray-700 px-2 py-0.5 rounded">0 条</span>
+        <button onclick="clearLog()" class="text-xs text-gray-400 hover:text-white">清空</button>
+      </div>
+      <div id="log" class="space-y-2"></div>
+    </div>
+  </div>
+
+  <!-- Stats Row -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
+    <div class="card p-4 text-center">
+      <div class="text-2xl font-bold text-green-400" id="stat-l2">0</div>
+      <div class="text-xs text-gray-400 mt-1">L2 已发送</div>
+    </div>
+    <div class="card p-4 text-center">
+      <div class="text-2xl font-bold text-blue-400" id="stat-l3">0</div>
+      <div class="text-xs text-gray-400 mt-1">L3 已发送</div>
+    </div>
+    <div class="card p-4 text-center">
+      <div class="text-2xl font-bold text-purple-400" id="stat-total">0</div>
+      <div class="text-xs text-gray-400 mt-1">总包数</div>
+    </div>
+    <div class="card p-4 text-center">
+      <div class="text-2xl font-bold text-yellow-400" id="stat-errors">0</div>
+      <div class="text-xs text-gray-400 mt-1">错误数</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const L2_PROTOS = [
+  { name: "ARP-Request", desc: "ARP 请求 (广播)", icon: "📡" },
+  { name: "ARP-Reply", desc: "ARP 应答 (单播)", icon: "📡" },
+  { name: "ARP-Gratuitous", desc: "免费 ARP (宣告)", icon: "📡" },
+  { name: "ARP-Probe", desc: "ARP 探测 (DAD)", icon: "🔍" },
+  { name: "ARP-Spoof", desc: "ARP 欺骗 (测试检测)", icon: "⚠️" },
+  { name: "RARP", desc: "RARP 反向地址解析", icon: "🔄" },
+  { name: "LLDP", desc: "链路发现协议", icon: "🔗" },
+  { name: "STP", desc: "生成树协议 BPDU", icon: "🌳" },
+  { name: "VLAN", desc: "802.1Q VLAN 标记", icon: "🏷️" },
+  { name: "Q-in-Q", desc: "双层 VLAN (802.1ad)", icon: "🏷️" },
+  { name: "EAPOL-Start", desc: "802.1X 认证启动", icon: "🔐" },
+  { name: "Broadcast-Storm", desc: "广播风暴模拟", icon: "🌊" },
+  { name: "MAC-Flood", desc: "MAC 泛洪 (CAM攻击)", icon: "💣" },
+];
+
+const L3_PROTOS = [
+  // IPv4 ICMP
+  { name: "ICMP-Echo", desc: "Ping (Echo Request)", icon: "🏓" },
+  { name: "ICMP-Unreachable", desc: "目标不可达", icon: "🚫" },
+  { name: "ICMP-Redirect", desc: "重定向 (攻击测试)", icon: "↩️" },
+  { name: "ICMP-Timestamp", desc: "时间戳请求", icon: "⏱️" },
+  // IPv6 基础
+  { name: "IPv6-Traffic", desc: "IPv6 UDP 流量", icon: "6️⃣" },
+  { name: "IPv6-TCP-SYN", desc: "IPv6 TCP SYN", icon: "6️⃣" },
+  // ICMPv6 / NDP
+  { name: "ICMPv6-Echo", desc: "IPv6 Ping", icon: "🏓" },
+  { name: "ICMPv6-NS", desc: "邻居请求 (NDP)", icon: "🔍" },
+  { name: "ICMPv6-NA", desc: "邻居通告 (NDP欺骗)", icon: "⚠️" },
+  { name: "ICMPv6-RA", desc: "路由器通告 (SLAAC攻击)", icon: "🚨" },
+  { name: "ICMPv6-RS", desc: "路由器请求", icon: "📡" },
+  { name: "IPv6-DAD", desc: "重复地址检测 (DoS)", icon: "⚠️" },
+  // IPv6 扩展头
+  { name: "IPv6-Fragment", desc: "IPv6 分片头", icon: "✂️" },
+  { name: "IPv6-ExtRouting", desc: "路由头 Type0 (攻击)", icon: "🚨" },
+  { name: "IPv6-ExtHopByHop", desc: "逐跳选项头", icon: "📌" },
+  { name: "IPv6-ExtDest", desc: "目的选项头", icon: "📌" },
+  { name: "IPv6-ExtChain", desc: "扩展头链 (逃逸)", icon: "⚠️" },
+  { name: "IPv6-HopLimit-Sweep", desc: "Hop Limit 递增", icon: "🗺️" },
+  // 组播
+  { name: "IGMP-Query", desc: "组播查询", icon: "📺" },
+  { name: "IGMP-Report", desc: "组播报告", icon: "📺" },
+  { name: "IGMP-Leave", desc: "离开组播组", icon: "📺" },
+  // IP 技巧
+  { name: "IP-Fragment", desc: "IP 分片 (小片)", icon: "✂️" },
+  { name: "IP-Overlap-Frag", desc: "重叠分片 (逃逸)", icon: "⚠️" },
+  { name: "TTL-Sweep", desc: "TTL 递增 (路由探测)", icon: "🗺️" },
+  { name: "DHCP-Discover", desc: "DHCP 发现", icon: "📋" },
+  { name: "IP-SourceRoute", desc: "源路由选项", icon: "🛤️" },
+  // 隧道封装
+  { name: "GRE-Tunnel", desc: "GRE 隧道封装", icon: "🔒" },
+  { name: "IP-in-IP", desc: "IP-in-IP 封装", icon: "🔒" },
+  { name: "IPsec-ESP", desc: "IPsec ESP (加密)", icon: "🔐" },
+  { name: "IPsec-AH", desc: "IPsec AH (认证)", icon: "🔐" },
+  // 路由协议
+  { name: "OSPF-Hello", desc: "OSPF Hello (路由注入)", icon: "🌐" },
+  { name: "VRRP", desc: "VRRP 通告 (劫持)", icon: "🌐" },
+];
+
+let stats = { l2: 0, l3: 0, total: 0, errors: 0 };
+
+function updateStats() {
+  document.getElementById("stat-l2").textContent = stats.l2;
+  document.getElementById("stat-l3").textContent = stats.l3;
+  document.getElementById("stat-total").textContent = stats.total;
+  document.getElementById("stat-errors").textContent = stats.errors;
+}
+
+function addLogEntry(result) {
+  const log = document.getElementById("log");
+  const isL2 = L2_PROTOS.some(p => p.name === result.protocol);
+  const cls = result.errors && result.errors.length > 0 ? "result-err" : "result-ok";
+  const badge = isL2 ? '<span class="badge-l2 text-xs px-1.5 py-0.5 rounded">L2</span>' :
+                        '<span class="badge-l3 text-xs px-1.5 py-0.5 rounded">L3</span>';
+  const html = `
+    <div class="bg-gray-800 rounded-lg p-3 ${cls} fade-in">
+      <div class="flex items-center gap-2">
+        ${badge}
+        <span class="font-semibold text-sm">${result.protocol}</span>
+        <span class="ml-auto mono text-xs text-gray-400">${result.packets_sent} pkts / ${result.duration_ms}ms</span>
+      </div>
+      <div class="text-xs text-gray-400 mt-1">${result.details}</div>
+      ${result.errors && result.errors.length > 0 ? '<div class="text-xs text-red-400 mt-1">⚠ ' + result.errors[0] + '</div>' : ''}
+    </div>
+  `;
+  log.insertAdjacentHTML("afterbegin", html);
+  document.getElementById("total-badge").textContent = log.children.length + " 条";
+
+  // Update stats
+  if (isL2) stats.l2 += result.packets_sent;
+  else stats.l3 += result.packets_sent;
+  stats.total += result.packets_sent;
+  if (result.errors) stats.errors += result.errors.length;
+  updateStats();
+}
+
+function clearLog() {
+  document.getElementById("log").innerHTML = "";
+  document.getElementById("total-badge").textContent = "0 条";
+}
+
+async function generate(protocol) {
+  const iface = document.getElementById("iface").value;
+  const count = parseInt(document.getElementById("count").value) || 10;
+  const btn = document.querySelector(`[data-proto="${protocol}"]`);
+  if (btn) { btn.disabled = true; btn.classList.add("opacity-50"); }
+
+  try {
+    const resp = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ protocol, iface, count }),
+    });
+    const data = await resp.json();
+    if (data.ok) addLogEntry(data.result);
+    else addLogEntry({ protocol, packets_sent: 0, duration_ms: 0, details: "", errors: [data.error] });
+  } catch (e) {
+    addLogEntry({ protocol, packets_sent: 0, duration_ms: 0, details: "", errors: [e.message] });
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove("opacity-50"); }
+  }
+}
+
+async function runSuite(layer) {
+  const iface = document.getElementById("iface").value;
+  const count = parseInt(document.getElementById("count").value) || 10;
+  const btn = event.target;
+  btn.disabled = true; btn.innerHTML = '<span class="pulse">运行中...</span>';
+
+  try {
+    const resp = await fetch(`/api/suite/${layer}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ iface, count }),
+    });
+    const data = await resp.json();
+    if (data.ok) {
+      for (const r of data.results.reverse()) {
+        if (!r.error) addLogEntry(r);
+        else addLogEntry({ protocol: r.protocol || "?", packets_sent: 0, duration_ms: 0, details: "", errors: [r.error] });
+      }
+    }
+  } catch (e) {
+    addLogEntry({ protocol: `Suite-${layer.toUpperCase()}`, packets_sent: 0, duration_ms: 0, details: "", errors: [e.message] });
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = "▶ 全部运行";
+  }
+}
+
+function renderButtons() {
+  const l2Container = document.getElementById("l2-buttons");
+  const l3Container = document.getElementById("l3-buttons");
+
+  for (const p of L2_PROTOS) {
+    l2Container.innerHTML += `
+      <button data-proto="${p.name}" onclick="generate('${p.name}')"
+              class="btn btn-l2 w-full text-left px-3 py-2 rounded-lg text-white text-sm flex items-center gap-2">
+        <span>${p.icon}</span>
+        <span class="font-medium">${p.name}</span>
+        <span class="ml-auto text-xs opacity-70">${p.desc}</span>
+      </button>
+    `;
+  }
+
+  for (const p of L3_PROTOS) {
+    l3Container.innerHTML += `
+      <button data-proto="${p.name}" onclick="generate('${p.name}')"
+              class="btn btn-l3 w-full text-left px-3 py-2 rounded-lg text-white text-sm flex items-center gap-2">
+        <span>${p.icon}</span>
+        <span class="font-medium">${p.name}</span>
+        <span class="ml-auto text-xs opacity-70">${p.desc}</span>
+      </button>
+    `;
+  }
+}
+
+async function loadInfo() {
+  try {
+    const resp = await fetch("/api/info");
+    const info = await resp.json();
+    const sel = document.getElementById("iface");
+    sel.innerHTML = info.interfaces.map(i =>
+      `<option value="${i}" ${i === info.default_iface ? "selected" : ""}>${i}</option>`
+    ).join("");
+  } catch (e) {
+    console.error("Failed to load info:", e);
+  }
+}
+
+renderButtons();
+loadInfo();
+</script>
+</body>
+</html>

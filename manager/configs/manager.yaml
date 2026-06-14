@@ -1,0 +1,32 @@
+# SiteGuard Manager 配置（M0 骨架）
+
+manager:
+  listen: ":7090"
+  log_level: "info"
+  # 浏览器访问的 Console 入口；M2 阶段 manager 内置 SPA 托管
+  web_listen: ":7080"
+
+# 关系数据库（用户、租户、规则、审计）
+postgres:
+  dsn: "postgres://siteguard:siteguard@127.0.0.1:5432/siteguard?sslmode=disable"
+
+# 流量数据库（查询用，写入由 probe agent 完成）
+clickhouse:
+  endpoint: "tcp://127.0.0.1:9000"
+  database: "siteguard"
+
+# 缓存
+redis:
+  addr: "127.0.0.1:6379"
+
+# 消息总线
+kafka:
+  brokers: ["127.0.0.1:9092"]
+  topics:
+    alerts: "siteguard.alerts"
+    events: "siteguard.events"
+
+# 鉴权
+auth:
+  jwt_secret: "CHANGE-ME-IN-PRODUCTION"
+  token_ttl_hours: 8

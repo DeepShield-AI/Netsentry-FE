@@ -1,0 +1,10 @@
+# Build artifacts (sources are committed, build products are not)
+nDPI/config.*
+nDPI/Makefile
+nDPI/**/*.o
+nDPI/**/*.lo
+nDPI/**/*.la
+nDPI/.deps/
+nDPI/.libs/
+nDPI/autom4te.cache/
+PcapPlusPlus/build/

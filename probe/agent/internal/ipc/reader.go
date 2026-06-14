@@ -1,0 +1,268 @@
+package ipc
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Handler is invoked for each decoded frame. Implementations should be fast
+// (microseconds): heavy work should be queued to a downstream worker pool.
+//
+// IMPORTANT: PacketFrame.Bytes references SHM memory. Copy if retained past
+// the handler call.
+type Handler interface {
+	OnPacket(PacketFrame)
+	OnFlowSnapshot(FlowSnapshotFrame)
+	OnHeartbeat(HeartbeatFrame)
+}
+
+// NopHandler discards all frames. Useful for tests or initial wiring.
+type NopHandler struct{}
+
+func (NopHandler) OnPacket(PacketFrame)             {}
+func (NopHandler) OnFlowSnapshot(FlowSnapshotFrame) {}
+func (NopHandler) OnHeartbeat(HeartbeatFrame)       {}
+
+// Reader manages one goroutine per worker ring. It discovers ring files in
+// `shmDir` matching the pattern `cap-w*.ring` and pumps frames into Handler.
+type Reader struct {
+	shmDir    string
+	pattern   string
+	handler   Handler
+	logger    *slog.Logger
+	pollIdle  time.Duration // sleep when ring is empty
+	scanEvery time.Duration // periodic rescan for new workers
+
+	mu      sync.Mutex
+	pumps   map[string]*pump // path → pump
+	stopped bool
+}
+
+// Config configures the Reader.
+type Config struct {
+	ShmDir         string        // e.g. "/dev/shm/siteguard"
+	Pattern        string        // glob; default "cap-w*.ring"
+	PollIdle       time.Duration // default 100µs
+	RescanInterval time.Duration // default 5s
+	Logger         *slog.Logger  // default slog.Default()
+}
+
+// New constructs a Reader; call Start to begin pumping.
+func New(cfg Config, h Handler) *Reader {
+	if cfg.Pattern == "" {
+		cfg.Pattern = "cap-w*.ring"
+	}
+	if cfg.PollIdle == 0 {
+		cfg.PollIdle = 100 * time.Microsecond
+	}
+	if cfg.RescanInterval == 0 {
+		cfg.RescanInterval = 5 * time.Second
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	if h == nil {
+		h = NopHandler{}
+	}
+	return &Reader{
+		shmDir:    cfg.ShmDir,
+		pattern:   cfg.Pattern,
+		handler:   h,
+		logger:    cfg.Logger,
+		pollIdle:  cfg.PollIdle,
+		scanEvery: cfg.RescanInterval,
+		pumps:     make(map[string]*pump),
+	}
+}
+
+// Start blocks until ctx is canceled. It returns the first scan error or
+// ctx.Err().
+func (r *Reader) Start(ctx context.Context) error {
+	if err := r.rescan(); err != nil {
+		return fmt.Errorf("ipc: initial scan: %w", err)
+	}
+
+	ticker := time.NewTicker(r.scanEvery)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			r.shutdown()
+			return ctx.Err()
+		case <-ticker.C:
+			if err := r.rescan(); err != nil {
+				r.logger.Warn("ipc: rescan failed", "err", err)
+			}
+		}
+	}
+}
+
+// rescan discovers new ring files and starts pumps for them; closes pumps
+// whose files have disappeared.
+func (r *Reader) rescan() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return nil
+	}
+
+	matches, err := filepath.Glob(filepath.Join(r.shmDir, r.pattern))
+	if err != nil {
+		return err
+	}
+
+	seen := make(map[string]struct{}, len(matches))
+	for _, path := range matches {
+		seen[path] = struct{}{}
+		if _, ok := r.pumps[path]; ok {
+			continue
+		}
+		ring, err := OpenRing(path)
+		if err != nil {
+			r.logger.Warn("ipc: open ring failed", "path", path, "err", err)
+			continue
+		}
+		p := newPump(path, ring, r.handler, r.logger, r.pollIdle)
+		r.pumps[path] = p
+		p.start()
+		r.logger.Info("ipc: pump started", "path", path,
+			"capacity", ring.Capacity(), "slot_size", ring.SlotSize())
+	}
+
+	for path, p := range r.pumps {
+		if _, ok := seen[path]; !ok {
+			p.stop()
+			delete(r.pumps, path)
+			r.logger.Info("ipc: pump stopped (file removed)", "path", path)
+		}
+	}
+	return nil
+}
+
+func (r *Reader) shutdown() {
+	r.mu.Lock()
+	r.stopped = true
+	pumps := make([]*pump, 0, len(r.pumps))
+	for _, p := range r.pumps {
+		pumps = append(pumps, p)
+	}
+	r.pumps = nil
+	r.mu.Unlock()
+
+	for _, p := range pumps {
+		p.stop()
+	}
+}
+
+// ───── pump: one goroutine per ring ──────────────────────────────────────
+
+type pump struct {
+	path    string
+	ring    *Ring
+	handler Handler
+	logger  *slog.Logger
+	idle    time.Duration
+
+	stopCh chan struct{}
+	doneCh chan struct{}
+}
+
+func newPump(path string, ring *Ring, h Handler, log *slog.Logger, idle time.Duration) *pump {
+	return &pump{
+		path:    path,
+		ring:    ring,
+		handler: h,
+		logger:  log,
+		idle:    idle,
+		stopCh:  make(chan struct{}),
+		doneCh:  make(chan struct{}),
+	}
+}
+
+func (p *pump) start() {
+	go p.run()
+}
+
+func (p *pump) stop() {
+	close(p.stopCh)
+	<-p.doneCh
+	if err := p.ring.Close(); err != nil {
+		p.logger.Warn("ipc: ring close error", "path", p.path, "err", err)
+	}
+}
+
+func (p *pump) run() {
+	defer close(p.doneCh)
+
+	// Adaptive backoff: start with no sleep, grow to `idle` after misses.
+	misses := 0
+	const maxMisses = 64
+
+	for {
+		select {
+		case <-p.stopCh:
+			return
+		default:
+		}
+
+		payload, ok := p.ring.Pop()
+		if !ok {
+			misses++
+			if misses >= maxMisses {
+				time.Sleep(p.idle)
+				misses = maxMisses // saturate
+			}
+			continue
+		}
+		misses = 0
+
+		p.dispatch(payload)
+		p.ring.Commit()
+	}
+}
+
+func (p *pump) dispatch(slot []byte) {
+	hdr, err := DecodeHeader(slot)
+	if err != nil {
+		p.logger.Warn("ipc: header decode failed", "path", p.path, "err", err)
+		return
+	}
+	end := FrameHeaderSize + int(hdr.PayloadLen)
+	if end > len(slot) {
+		p.logger.Warn("ipc: payload truncated",
+			"path", p.path, "have", len(slot), "want", end)
+		return
+	}
+	payload := slot[FrameHeaderSize:end]
+
+	switch hdr.Type {
+	case FrameTypePacket:
+		pf, err := DecodePacket(hdr, payload)
+		if err != nil {
+			p.logger.Warn("ipc: packet decode failed", "path", p.path, "err", err)
+			return
+		}
+		p.handler.OnPacket(pf)
+	case FrameTypeFlowSnapshot:
+		f, err := DecodeFlowSnapshot(hdr, payload)
+		if err != nil {
+			p.logger.Warn("ipc: flow_snapshot decode failed", "path", p.path, "err", err)
+			return
+		}
+		p.handler.OnFlowSnapshot(f)
+	case FrameTypeHeartbeat:
+		hb, err := DecodeHeartbeat(hdr, payload)
+		if err != nil {
+			p.logger.Warn("ipc: heartbeat decode failed", "path", p.path, "err", err)
+			return
+		}
+		p.handler.OnHeartbeat(hb)
+	default:
+		p.logger.Warn("ipc: unknown frame type", "path", p.path, "type", uint16(hdr.Type))
+	}
+}

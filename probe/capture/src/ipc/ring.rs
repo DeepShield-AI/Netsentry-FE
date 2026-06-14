@@ -1,0 +1,187 @@
+//! Shared-memory SPSC ring buffer。
+//!
+//! 单生产者（capture worker）→ 单消费者（agent reader）。
+//! Layout:
+//!   [Header (cache-line aligned) | slot 0 | slot 1 | ... | slot N-1]
+//!
+//! 每个 slot：[u32 len | bytes...]，len ≤ slot_size - 4。
+//!
+//! 满则丢——hot path 绝不阻塞。drop_count 通过 Heartbeat 暴露。
+
+use std::fs::OpenOptions;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::error::{Error, Result};
+
+const RING_MAGIC: u32 = 0x5347_5247; // "SGRG"
+const RING_VERSION: u32 = 1;
+
+#[repr(C, align(64))]
+struct Header {
+    magic: u32,
+    version: u32,
+    capacity: u32,
+    slot_size: u32,
+    _pad0: [u8; 48],
+
+    write_idx: AtomicU64,
+    _pad1: [u8; 56],
+
+    read_idx: AtomicU64,
+    _pad2: [u8; 56],
+
+    drop_count: AtomicU64,
+    _pad3: [u8; 56],
+}
+
+pub struct IpcWriter {
+    map: *mut u8,
+    map_len: usize,
+    capacity: u64,
+    slot_size: u64,
+    header: *mut Header,
+    slots_base: *mut u8,
+    /// 保留 fd 让 mmap 持续可访问（mmap 不依赖 fd 但保留更稳妥）
+    _file: std::fs::File,
+}
+
+// Worker 独占持有，跨线程安全
+unsafe impl Send for IpcWriter {}
+
+impl IpcWriter {
+    pub fn create(path: &Path, capacity: usize, slot_size: usize) -> Result<Self> {
+        if !capacity.is_power_of_two() {
+            return Err(Error::Ipc("capacity must be power of two".into()));
+        }
+        if slot_size < 64 {
+            return Err(Error::Ipc("slot_size too small (<64)".into()));
+        }
+
+        let header_size = std::mem::size_of::<Header>();
+        let total = header_size + capacity * slot_size;
+
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path)?;
+        file.set_len(total as u64)?;
+
+        // SAFETY: mmap with valid fd and length.
+        let map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                total,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if map == libc::MAP_FAILED {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+
+        let header_ptr = map as *mut Header;
+        // SAFETY: header_ptr points to mapped memory ≥ size_of::<Header>().
+        unsafe {
+            // Volatile read magic to check if already initialized by previous run.
+            let existing_magic = std::ptr::read_volatile(&(*header_ptr).magic);
+            if existing_magic != RING_MAGIC {
+                // First-time init.
+                std::ptr::write(
+                    &mut (*header_ptr).magic,
+                    RING_MAGIC,
+                );
+                std::ptr::write(
+                    &mut (*header_ptr).version,
+                    RING_VERSION,
+                );
+                std::ptr::write(
+                    &mut (*header_ptr).capacity,
+                    capacity as u32,
+                );
+                std::ptr::write(
+                    &mut (*header_ptr).slot_size,
+                    slot_size as u32,
+                );
+                (*header_ptr).write_idx.store(0, Ordering::SeqCst);
+                (*header_ptr).read_idx.store(0, Ordering::SeqCst);
+                (*header_ptr).drop_count.store(0, Ordering::SeqCst);
+            } else {
+                // Crash recovery: reset write/read indices (no consumer should be
+                // active at startup). drop_count preserved as cumulative gauge.
+                (*header_ptr).write_idx.store(0, Ordering::SeqCst);
+                (*header_ptr).read_idx.store(0, Ordering::SeqCst);
+            }
+        }
+
+        // SAFETY: slots_base is within mapped region.
+        let slots_base = unsafe { (map as *mut u8).add(header_size) };
+
+        Ok(Self {
+            map: map as *mut u8,
+            map_len: total,
+            capacity: capacity as u64,
+            slot_size: slot_size as u64,
+            header: header_ptr,
+            slots_base,
+            _file: file,
+        })
+    }
+
+    /// 非阻塞推送。`Err(())` = ring 满或 payload 过大，已计入 drop_count。
+    #[inline]
+    pub fn try_push(&self, payload: &[u8]) -> std::result::Result<(), ()> {
+        let max_payload = self.slot_size as usize - 4;
+        if payload.len() > max_payload {
+            // SAFETY: header is a valid pointer to live Header.
+            unsafe { (*self.header).drop_count.fetch_add(1, Ordering::Relaxed); }
+            return Err(());
+        }
+
+        // SAFETY: header is valid; SPSC semantics — we are sole writer.
+        let (w, r) = unsafe {
+            let w = (*self.header).write_idx.load(Ordering::Relaxed);
+            let r = (*self.header).read_idx.load(Ordering::Acquire);
+            (w, r)
+        };
+
+        if w.wrapping_sub(r) >= self.capacity {
+            unsafe { (*self.header).drop_count.fetch_add(1, Ordering::Relaxed); }
+            return Err(());
+        }
+
+        let mask = self.capacity - 1;
+        let slot_idx = (w & mask) as usize;
+        // SAFETY: slot_idx < capacity, slot_size bytes are within mapped region.
+        unsafe {
+            let slot_ptr = self.slots_base.add(slot_idx * self.slot_size as usize);
+            std::ptr::write_unaligned(slot_ptr as *mut u32, payload.len() as u32);
+            std::ptr::copy_nonoverlapping(payload.as_ptr(), slot_ptr.add(4), payload.len());
+
+            // Release: ensures the consumer sees the slot bytes before the new write_idx.
+            (*self.header).write_idx.store(w + 1, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    pub fn drop_count(&self) -> u64 {
+        // SAFETY: header is valid.
+        unsafe { (*self.header).drop_count.load(Ordering::Relaxed) }
+    }
+}
+
+impl Drop for IpcWriter {
+    fn drop(&mut self) {
+        // SAFETY: we own the mapping.
+        unsafe {
+            libc::munmap(self.map as *mut _, self.map_len);
+        }
+    }
+}

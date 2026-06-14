@@ -1,0 +1,171 @@
+# SiteGuard — 安装指南
+
+一键将 SiteGuard 部署到全新 Linux 主机，自动安装全部依赖、编译、部署为 systemd 服务。
+
+## 一键安装
+
+```bash
+git clone <repo-url> SiteGuard && cd SiteGuard
+sudo bash install.sh --yes
+```
+
+国内服务器：
+
+```bash
+sudo bash install.sh --yes --cn     # 自动使用国内镜像 (Go/Rust/npm)
+```
+
+完成后访问 **http://\<IP\>:7080/ui/**
+
+## 安装选项
+
+```bash
+sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-clickhouse]
+```
+
+| 参数 | 说明 |
+|------|------|
+| `--yes`, `-y` | 免交互，自动确认所有提示 |
+| `--cn` | 强制使用国内镜像 (不指定时自动探测网络) |
+| `--check` | 仅检测已安装工具链，不执行安装 |
+| `--skip-ndpi` | 不编译 nDPI，capture 退化为端口号识别 |
+| `--skip-clickhouse` | 不安装 ClickHouse，agent 使用内存存储 (重启后数据丢失) |
+
+脚本幂等，可重复运行。日志输出到 `.install-logs/` 目录。
+
+## 安装内容
+
+| 组件 | 版本 | 安装位置 | 用途 |
+|------|------|----------|------|
+| 构建工具 | gcc/make/cmake/pkg-config/autotools | 系统包管理器 | 编译依赖 |
+| libpcap-dev | 系统默认 | 系统包管理器 | 抓包库 |
+| FFTW3 | 系统默认 | 系统包管理器 | 流特征 FFT |
+| Go | ≥ 1.24.1 | `/usr/local/go` | 编译 agent |
+| Rust | stable | `~/.cargo` | 编译 capture |
+| Node.js | ≥ 18 LTS | 系统路径 | 编译 dashboard |
+| nDPI | 4.12 (本地源码) | `/usr/local` | 协议识别，从 `third_party/nDPI` 编译 |
+| PcapPlusPlus | latest (本地源码) | `/usr/local` | 流特征提取，从 `third_party/PcapPlusPlus` 编译 |
+| ClickHouse | stable (可选) | systemd 服务 | 持久化存储 |
+
+### 支持的发行版
+
+- **Ubuntu** 20.04 / 22.04 / 24.04
+- **Debian** 11+ (bullseye / bookworm)
+- **CentOS Stream** 9 / RHEL 9 / Rocky 9 / Alibaba Cloud Linux 3
+- **Arch Linux** (ClickHouse 需手动安装)
+
+## 安装步骤说明
+
+`install.sh` 按顺序执行以下步骤：
+
+1. **检测 OS** — 自动选择 `apt` / `dnf` / `pacman`
+2. **安装系统依赖** — build-essential, libpcap-dev, cmake, libfftw3-dev 等
+3. **安装 Go** — 从 go.dev (国内: golang.google.cn) 下载安装
+4. **安装 Rust** — rustup 非交互安装 (国内: rsproxy.cn + TUNA crate 镜像)
+5. **安装 Node.js** — NodeSource 安装 (国内: npmmirror.com 注册表)
+6. **编译 nDPI 4.12** — 从 `third_party/nDPI` 本地源码编译安装到 `/usr/local`
+7. **安装 ClickHouse** — 可选，官方仓库安装 + 自动建表
+8. **编译 PcapPlusPlus** — 从 `third_party/PcapPlusPlus` 本地源码编译
+9. **编译部署** — capture + agent + flowfeat + dashboard → systemd 服务
+
+## 服务管理
+
+安装完成后 SiteGuard 以 systemd 服务运行，开机自启。
+
+```bash
+systemctl status siteguard       # 查看状态
+systemctl restart siteguard      # 重启
+systemctl stop siteguard         # 停止
+journalctl -u siteguard -f       # 实时日志
+```
+
+手动前台启动 (开发调试)：
+
+```bash
+sudo bash start.sh
+sudo bash start.sh --iface eth0        # 指定网卡
+sudo bash start.sh --listen :8080      # 指定端口
+sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
+```
+
+## 配置文件
+
+| 文件 | 说明 |
+|------|------|
+| `probe/capture/configs/capture.toml` | 抓包：网卡、SHM 路径、采样率、全流量存储 |
+| `probe/agent/configs/agent.yaml` | Agent：监听地址、ClickHouse DSN、告警规则、流特征开关 |
+
+通过 Dashboard 页面修改配置后会自动重启生效。
+
+## 验证安装
+
+```bash
+# 服务状态
+systemctl is-active siteguard
+
+# API 测试
+curl -s http://127.0.0.1:7080/stats | jq .
+curl -s http://127.0.0.1:7080/recent/dns?n=5 | jq .
+
+# 编译产物
+ls -lh probe/capture/target/release/siteguard-capture \
+       bin/siteguard-agent \
+       probe/flowfeat/siteguard-flowfeat \
+       probe/dashboard/dist/index.html
+```
+
+## 卸载
+
+```bash
+# 停止并禁用服务
+sudo systemctl stop siteguard
+sudo systemctl disable siteguard
+sudo rm /etc/systemd/system/siteguard.service
+
+# 清除编译产物
+sudo rm -rf bin probe/capture/target probe/dashboard/{dist,node_modules}
+
+# 清除 ClickHouse (可选)
+sudo systemctl stop clickhouse-server
+sudo apt-get purge -y clickhouse-server clickhouse-common-static
+
+# 清除工具链 (可选)
+sudo rm -rf /usr/local/go /usr/local/src/nDPI /usr/local/src/PcapPlusPlus
+rustup self uninstall
+```
+
+## 常见问题
+
+### `cargo build` 报 `package 'libndpi' not found`
+
+```bash
+sudo ldconfig
+pkg-config --modversion libndpi     # 应输出 4.12
+# 若仍找不到：
+export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:$PKG_CONFIG_PATH
+```
+
+### 权限不足：`permission denied (raw socket)`
+
+需要 root 运行，或手动授权：
+
+```bash
+sudo setcap cap_net_raw,cap_net_admin+eip probe/capture/target/release/siteguard-capture
+```
+
+### 云服务器无法访问 Dashboard
+
+需要在云厂商安全组中放行 TCP 7080 端口。或使用 SSH 端口转发：
+
+```bash
+ssh -L 7080:127.0.0.1:7080 root@<公网IP>
+# 本地浏览器打开 http://127.0.0.1:7080/ui/
+```
+
+### Go 版本不符：`go.work requires go >= 1.24.1`
+
+```bash
+hash -r
+export PATH=/usr/local/go/bin:$PATH
+go version      # 应为 go1.24.1+
+```

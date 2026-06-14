@@ -1,0 +1,279 @@
+# SiteGuard Architecture
+
+**Status**: 单探针纵切可运行；M2 集中管控为目标态设计
+**Last updated**: 2026-06-11
+
+> **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
+> 当前真实进度见 `../STATUS.md`，要点：
+> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / ClickHouse 入库 / 全流量 PCAP) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管)。单机 `install.sh` + `start.sh` 一键起。
+> - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager/ml 的 gRPC、Kafka 告警总线、Redis 规则缓存、probe/ml ONNX 推理。这些组件下文图中标注为「(M2+ 目标)」。
+> - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP/eBPF 为占位，待 M2）。
+
+---
+
+## 一、整体形态
+
+### 1.1 当前已实现（单探针纵切 · 单机 install.sh / start.sh 一键起）
+
+实际跑起来的就是这条纵切：Rust 抓包+nDPI → 共享内存 → Go agent → ClickHouse，
+agent 同时内置托管 dashboard 并提供全流量 PCAP 取证。**无 Manager / Kafka / Redis / ml**。
+
+```
+                       eth0（镜像 / 被监控流量）
+                            │  AF_PACKET v3 + PACKET_FANOUT（多核绑核）
+                            ▼
+┌──────────────────────────────────────────────────────────────────┐
+│ 探针节点（单机）                                                  │
+│                                                                    │
+│  ┌──────────────────────────────────────────────────────────┐    │
+│  │ siteguard-capture (Rust)                                   │    │
+│  │   - L2-L4 零拷贝解析 + FNV 流哈希（per-core 流表）         │    │
+│  │   - nDPI 协议分类：master / app / category / ndpi_risk     │    │
+│  │   - 全流量 PCAP 段文件 + .idx 偏移索引（[storage] 开关）   │    │
+│  └───────┬───────────────────────────────────┬────────────────┘   │
+│          │ SHM ring（FlowSnapshot/Packet）    │ 写盘（storage on）  │
+│          ▼                                    ▼                    │
+│  ┌────────────────────────────┐     ┌───────────────────────────┐ │
+│  │ siteguard-agent (Go) :7080 │     │ /var/lib/siteguard/pcap/  │ │
+│  │   - L7 解析 DNS/HTTP/TLS    │     │   cap-w*.pcap(.idx)       │ │
+│  │   - 告警引擎 (Hyperscan)    │ 读  └────────────┬──────────────┘ │
+│  │   - MAZU 异常 / 威胁情报    │◄─── /pcap/* ─────┘                │
+│  │   - 批量写 / 查询 ClickHouse│                                   │
+│  │   - HTTP API + 内置 /ui 托管 dashboard                       │ │
+│  └───────┬─────────────────────────────┬────────────────────────┘ │
+└──────────┼─────────────────────────────┼──────────────────────────┘
+           │ 批量写 / 查询                │ HTTP :7080（API + /ui/）
+           ▼                              ▼
+   ┌────────────────────┐        ┌────────────────────────────────┐
+   │ ClickHouse :9000   │        │ 浏览器：dashboard (Vue 3)      │
+   │ session_flows 等   │        │  /ui/  含 /traffic/forensics   │
+   │ （元数据 / 历史）  │        │  取证检索 + 全流量存储          │
+   └────────────────────┘        └────────────────────────────────┘
+```
+
+### 1.2 目标态（M2+ 集中管控 · 18 个月 GA）
+
+下图为目标形态。标 **(M2+)** 的组件尚未实现；capture 的 AF_XDP/eBPF 为 M2 目标
+（当前是 AF_PACKET v3 + /proc 进程归属）。每个探针仍保留 §1.1 的本地 dashboard 与
+全流量 PCAP 取证，Manager/Console 在其之上做跨探针的纳管与聚合。
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│              SiteGuard Console (浏览器, M2+)                      │
+│           Vue 3 + TS + ECharts，多租户、RBAC、审计               │
+└────────────────────────┬─────────────────────────────────────────┘
+                         │ HTTPS + WebSocket (REST/JSON)
+                         ▼
+┌──────────────────────────────────────────────────────────────────┐
+│           SiteGuard Manager (集中控制面, M2+)                    │
+│   Go + gRPC + PostgreSQL                                         │
+│   - 探针纳管、配置下发、健康监控                                 │
+│   - 规则中心、威胁情报、ML 模型分发                              │
+│   - 用户/角色/审计                                               │
+└─────┬───────────────────┬────────────────────────┬───────────────┘
+      │                   │ (M2+)                   │ (M2+)
+      ▼                   ▼                        ▼
+┌──────────┐      ┌──────────────┐       ┌──────────────────┐
+│ClickHouse│      │ Kafka (M2+)  │       │ Redis (M2+)      │
+│ Cluster  │      │ (告警/事件)  │       │ (规则缓存)       │
+└─────┬────┘      └──────┬───────┘       └──────────────────┘
+      │ 批量写/查询        │ 告警流
+      ▼                  │
+┌─────┴──────────────────┴──────────────────────────────────────┐
+│         SiteGuard Probe（10G 探针，每节点）                   │
+│                                                                │
+│  ┌────────────────────────────────────────────────────────┐  │
+│  │ siteguard-capture (Rust)                               │  │
+│  │   - 抓包：AF_PACKET v3（现）/ AF_XDP (M2+)             │  │
+│  │   - L2-L4 解析 + 流哈希 + nDPI 分类                    │  │
+│  │   - 全流量 PCAP 段文件 + .idx 偏移索引                 │  │
+│  │   - 进程归属：/proc（现）/ eBPF socket trace (M2+)     │  │
+│  └─────────────────────┬──────────────────────────────────┘  │
+│                        │ shared memory ring                  │
+│  ┌─────────────────────┴──────────────────────────────────┐  │
+│  │ siteguard-agent (Go)                                   │  │
+│  │   - L7 解析 (DNS/HTTP/TLS 元数据) + 告警引擎           │  │
+│  │   - 批量写 ClickHouse / /pcap/* 取证 / 内置 dashboard  │  │
+│  │   - 特征聚合 → ml (M2+)；与 Manager 心跳/配置 (M2+)    │  │
+│  └─────────────────────┬──────────────────────────────────┘  │
+│                        │ gRPC (M2+)                           │
+│  ┌─────────────────────┴──────────────────────────────────┐  │
+│  │ siteguard-ml (Python + ONNX Runtime, M2+)              │  │
+│  │   - 应用分类、异常检测；模型版本由 Manager 推送        │  │
+│  └────────────────────────────────────────────────────────┘  │
+└────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 二、组件职责矩阵
+
+| 组件 | 语言 | 职责 | 部署形态 |
+|---|---|---|---|
+| **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 分类、全流量 PCAP+`.idx` 落盘（eBPF/AF_XDP 为 M2 目标） | 探针节点单进程，绑核 |
+| **probe/agent** | Go | L7 解析、告警引擎、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、（M2）与 Manager 通信 | 探针节点单进程 |
+| **probe/ml** | Python | 应用分类、异常检测推理 | 探针节点旁置 gRPC 服务 |
+| **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |
+| **console** | Vue 3 | 浏览器 UI | manager 内置静态文件托管 |
+| **ml-train** | Python | 离线训练、模型评估、ONNX 导出 | 不上线，研发态用 |
+
+---
+
+## 三、关键架构决策
+
+### ADR-001：Probe = Rust + Go + Python 三进程，不强求单二进制
+
+**决定**：探针节点上 3 个进程，IPC 用共享内存（capture↔agent）+ gRPC（agent↔ml）。
+
+**理由**：
+- Rust 是 AF_XDP / eBPF / aya 的最佳生态选择，但 GUI/HTTP/SQL 生态远弱于 Go
+- Python 训练生态不可替代，推理用 ONNX Runtime 性能与 Rust 同档
+- 3 进程的运维成本被 systemd unit 与 Helm 模板抹平
+
+### ADR-002：存储 ClickHouse + PostgreSQL 双栈
+
+**决定**：流量数据 ClickHouse（列存），配置/规则/用户/审计 PostgreSQL（事务）。
+
+**理由**：
+- SQLite 在 NetVisor 10G 场景实测崩溃，必须列存
+- 配置中心需要强一致性 + 关系外键，PostgreSQL 是工业标准
+
+### ADR-003：抓包与解析解耦，capture 只做 L2-L4
+
+**决定**：Rust capture 不做 L7（HTTP/DNS/TLS），全部 L7 交给 Go agent。
+
+**理由**：
+- L7 解析变化频繁（新协议、新字段），Go 改起来比 Rust 快
+- L2-L4 才是 10G 线速的 hot path，必须 Rust + SIMD
+- 边界清晰：Rust 输出 `RawPacket{five_tuple, payload, ts, pid}`，Go 消费
+
+**例外（已实现）**：协议分类（nDPI）跑在 capture 侧——nDPI 需要看到它分类的同一批包，
+跨 IPC 边界共享 per-flow 状态很脆弱，且 nDPI 是 C 库；放在特权 capture 进程里能让 Go agent
+免于 native 依赖。capture 把 `master_proto/app_proto/category/ndpi_risk` 随 `FlowSnapshot`
+经 IPC 送给 agent 入库。详见 `docs/STORAGE.md` §4。
+
+### ADR-004：fork-style 重建而非 fork-then-evolve NetVisor
+
+**决定**：SiteGuard 是新仓库，从 NetVisor 选择性继承资产，不直接 fork。
+
+**理由**：
+- NetVisor 当前架构 bug 太多（每包 spawn goroutine、每包 sqlite 查告警）
+- 单机假设深入骨髓，多租户/HA/集群无法平滑演化
+- NetVisor v1.5 作为开源版独立维护，商业版改动不污染开源版
+
+### ADR-005：全流量存储自研，不引入 Arkime / OpenSearch（已实现）
+
+**决定**：PCAP 全量落盘复用 Rust capture 的 zero-copy 热路径写本地段文件 + 旁挂
+`.idx` 偏移索引；检索/提取由 Go agent 的 `/pcap/*` 端点完成；元数据检索走 ClickHouse。
+**不**部署 Arkime + OpenSearch（`docs/M2-DESIGN.md` 路径 A 评估后放弃）。
+
+**理由**：
+- 复用已有抓包热路径，避免第二个抓包进程争网卡、避免 OpenSearch 的内存/运维负担
+- Arkime 风格的「每包定长 32B 索引记录（`flow_hash`+offset+ts+caplen）」即可实现按五元组
+  seek 提取，无需全文检索引擎
+- 元数据检索已有 ClickHouse `session_flows`（nDPI 字段），与 `.idx` 用 `flow_hash` 串联
+- 零新增外部组件：只在已有 capture/agent/ClickHouse 上加功能
+
+**取舍**：放弃 Arkime Viewer 现成的丰富 SPI 检索 UI，改为自建 dashboard「取证检索」页
+（`/traffic/forensics`）；换来部署极简与栈统一。开关 `capture.toml [storage].enabled`。
+
+---
+
+## 四、数据流
+
+### 4.1 抓包到落盘
+
+```
+NIC RX queue (RSS)
+  → Rust capture per-core worker
+  → 流哈希 + L4 解析
+  → shared memory ring
+  → Go agent consumer pool
+  → L7 解析 (DNS/HTTP/TLS 元数据)
+  → 告警引擎 (内存索引 + Hyperscan)
+  → ClickHouse 批量 INSERT (每 100ms / 10k 行)
+```
+
+并行地，当 `[storage].enabled` 时，capture worker 在热路径上**多写一份全流量**
+（与 IPC 解耦，互不阻塞）：
+
+```
+Rust capture per-core worker（同一批包）
+  → PcapWriter：写 cap-w{id}-{ms}.pcap 段文件（libpcap, LINKTYPE_ETHERNET）
+  → 旁挂 cap-w{id}-{ms}.pcap.idx：每包一条定长 32B 记录
+        {flow_hash:u64, offset:u64, ts_ns:u64, caplen:u32, _pad:u32}
+  → 段达到 segment_bytes / segment_seconds 即轮转（.active → 封口）
+  → janitor 按容量/时间回收旧段（段与 .idx 同生命周期）
+```
+
+### 4.2 告警到 Console
+
+```
+agent 告警引擎命中
+  → Kafka topic: siteguard.alerts
+  → Manager 告警关联引擎
+  → ClickHouse alerts 表 + PostgreSQL alert_state 表
+  → WebSocket 推送 Console 实时刷新
+```
+
+### 4.3 配置下发
+
+```
+Console 改规则
+  → Manager API (gRPC)
+  → PostgreSQL rules 表
+  → 增量 diff 推送到所有 probe agent
+  → agent 原子热更新内存规则索引
+```
+
+### 4.4 取证检索与全流量提取（已实现）
+
+元数据「找会话」与磁盘「取原始包」两层，靠 `flow_hash` 串联：
+
+```
+分析师在 dashboard /traffic/forensics「取证检索」按字段查
+  → agent /history/hunt 在 ClickHouse session_flows 上做
+        ip/port/proto/app_proto/category/process/risk 字段过滤
+  → 命中行带五元组 + flow_hash
+  → 行内/批量「下载 PCAP」→ agent /pcap/session(s)
+  → 对每个会话算正/反向 flow_hash，扫各段 .idx 命中记录
+  → 按 offset seek .pcap、按时间合并 → 流式回传单个 .pcap
+```
+
+agent 全流量端点：`/pcap/stats`（容量/段数）、`/pcap/files`（段列表）、
+`/pcap/extract`（按 IP，不依赖 ClickHouse 的兜底）、`/pcap/session`（单会话五元组双向）、
+`/pcap/sessions`（多会话合并下载）。详见 `docs/STORAGE.md` §7。
+
+---
+
+## 五、性能目标
+
+| 维度 | M1 (1G) | M2 (5G) | M3 (10G GA) |
+|---|---|---|---|
+| 单探针 pps | 100k | 500k | 1.5M |
+| 单探针 bps | 1 Gbps | 5 Gbps | 10 Gbps |
+| 端到端告警延迟 | < 1s | < 500ms | < 200ms |
+| ClickHouse 写入 | 50k/s | 200k/s | 500k/s |
+| 探针节点 CPU | < 4 核 | < 8 核 | < 16 核 |
+| 探针节点 RAM | < 4 GB | < 16 GB | < 32 GB |
+
+---
+
+## 六、参考实现
+
+- **抓包层**：Suricata（C，eBPF/AF_PACKET v3）、Zeek（C++）
+- **存储层**：ClickHouse（流量审计行业标准）、StarRocks（国产备选）
+- **eBPF 库**：aya (Rust)、cilium/ebpf (Go)
+- **告警匹配**：Hyperscan（Intel SIMD 多模式匹配）
+- **ML 推理**：ONNX Runtime、NVIDIA Triton
+
+---
+
+## 七、相关文档
+
+- `docs/ROADMAP.md` — 详细路线图
+- `docs/STORAGE.md` — nDPI 元数据存储 + 全流量 PCAP 存储/取证检索（§7）
+- `docs/M2-DESIGN.md` — 全流量存储实现方案（自研 PCAP + .idx；路径 A Arkime 已放弃，见顶部「背景」）
+- `docs/DEVELOPMENT.md` — 开发者指南
+- `docs/DEPLOYMENT.md` — 部署手册
+- `/root/SiteGuard-planning/asset-migration.md` — NetVisor 资产迁移清单

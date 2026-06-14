@@ -1,0 +1,51 @@
+[package]
+name = "siteguard-capture"
+version = "0.1.0"
+edition = "2021"
+description = "SiteGuard high-speed packet capture sidecar (AF_PACKET v3 M1, AF_XDP M2)"
+license = "Proprietary"
+
+[[bin]]
+name = "siteguard-capture"
+path = "src/main.rs"
+
+[features]
+# nDPI feature requires libndpi-dev installed (>=4.10).
+# Enabled by default; disable with --no-default-features to build w/o nDPI.
+default = ["ndpi"]
+ndpi = []
+
+[build-dependencies]
+cc = "1.0"
+
+[dependencies]
+# control plane
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# config / errors
+serde = { version = "=1.0.215", features = ["derive"] }
+toml = "0.8"
+thiserror = "1"
+
+# hot path / OS
+libc = "0.2"
+core_affinity = "0.8"
+hashbrown = "0.14"
+
+# ─── Compat pins for cargo 1.75 (no edition2024 support) ────────────
+# Remove these once moving to rustup stable >= 1.85.
+indexmap = "=2.7.0"
+toml_edit = "=0.22.22"
+once_cell = "=1.20.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"

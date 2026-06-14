@@ -1,0 +1,410 @@
+-- SiteGuard ClickHouse schema (M0 草稿)
+-- 数据库：siteguard
+--
+-- 设计原则：
+--   - 全部 ReplicatedMergeTree（M3 上集群时直接用，单机也无副本）
+--   - 按月 (toYYYYMM) 分区，按 timestamp 排序
+--   - tenant_id 作为主键第一字段，保证租户查询时 partition pruning
+--   - 列存压缩：默认 ZSTD(3)；高基数列单独 CODEC
+
+CREATE DATABASE IF NOT EXISTS siteguard;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 流量会话（流级，从 5 元组聚合而来）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.session_flows
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip         IPv6,
+    dst_ip         IPv6,
+    src_port       UInt16,
+    dst_port       UInt16,
+    protocol       LowCardinality(String),
+    packet_count   UInt64 CODEC(Delta, ZSTD(3)),
+    bytes_count    UInt64 CODEC(Delta, ZSTD(3)),
+    duration_ms    UInt32,
+    session_type   LowCardinality(String),  -- DNS / HTTP / TLS / ICMP / Other
+    process_pid    Int32,
+    process_name   LowCardinality(String),
+    direction      LowCardinality(String),  -- inbound/outbound/internal/unknown
+    process_exe    String,
+    flow_hash      UInt64,                  -- 五元组哈希，便于关联
+    -- ── nDPI 分类（capture 端 nDPI engine 识别）────────────────────────────
+    master_proto   LowCardinality(String) DEFAULT '',   -- e.g. "TLS"
+    app_proto      LowCardinality(String) DEFAULT '',   -- e.g. "YOUTUBE"
+    category       LowCardinality(String) DEFAULT '',   -- e.g. "MEDIA"/"VPN"/"MALWARE"
+    ndpi_risk      UInt64                 DEFAULT 0,    -- NDPI_RISK_* bitmap
+    ndpi_final     UInt8                  DEFAULT 0     -- 1 = capture 已定型
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, flow_hash)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;
+
+-- Self-healing migrations: `CREATE TABLE IF NOT EXISTS` above never adds new
+-- columns to a table that predates them. These idempotent ALTERs bring an
+-- older session_flows up to the current shape (e.g. `direction`, added after
+-- some deployments were initialised) so /history/* and /history/hunt queries
+-- don't fail with "Unknown expression identifier".
+ALTER TABLE siteguard.session_flows
+    ADD COLUMN IF NOT EXISTS direction LowCardinality(String) DEFAULT '' AFTER process_name;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 流特征（flow_features）：lzprobe 离线流特征抽取器对全流量 PCAP 段的产物。
+--   - 每个连接一行（Zeek conn.log 风格 + tcptrace 风格 TCP 统计 + 包长/IAT/RTT
+--     分布的分位数/偏度/峰度 + IAT 的 FFT top-10 频率特征 + bulk 模式特征）
+--   - 由 agent 的 flowfeat worker 定时全量处理 sealed 段后写入
+--   - flow_hash 与 session_flows 对齐，可按五元组关联元数据
+--   - 高价值标量特征提升为独立列以便检索/聚合；完整特征向量存 `features`(JSON String)
+--     —— 特征集会随 lzprobe 演进，JSON 列保证 schema 稳定且 ML 消费方拿到全量
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.flow_features
+(
+    tenant_id        LowCardinality(String),
+    probe_id         LowCardinality(String),
+    timestamp        DateTime64(6) CODEC(Delta, ZSTD(3)),  -- 连接起始 ts（微秒）
+    flow_hash        UInt64,                               -- 与 session_flows 对齐
+    uid              String,                               -- lzprobe 连接 UID
+    src_ip           IPv6,                                 -- upstream（发起方）
+    dst_ip           IPv6,                                 -- downstream（响应方）
+    src_port         UInt16,
+    dst_port         UInt16,
+    protocol         LowCardinality(String),               -- TCP/UDP/ICMP
+    service          LowCardinality(String),               -- http/ssl/dns/...
+    conn_state       LowCardinality(String),               -- Zeek conn_state (S0/SF/...)
+    history          String,                               -- Zeek history 串
+    duration         Float64,
+    up_bytes         UInt64,
+    down_bytes       UInt64,
+    up_pkts          UInt64,
+    down_pkts        UInt64,
+    -- 提升的高价值标量特征（便于按特征检索/排序/聚合）
+    up_iat_skewness        Float64 DEFAULT 0,
+    down_iat_skewness      Float64 DEFAULT 0,
+    up_rtt_avg             Float64 DEFAULT 0,
+    down_rtt_avg           Float64 DEFAULT 0,
+    up_rexmt_data_pkts     UInt32  DEFAULT 0,
+    down_rexmt_data_pkts   UInt32  DEFAULT 0,
+    bulk_trans_transitions UInt32  DEFAULT 0,
+    time_spent_in_bulk     Float64 DEFAULT 0,
+    -- 完整特征向量（lzprobe conn 记录原样 JSON：size/iat/rtt/control 分布 + fft + tcp 标志统计）
+    features         String,
+    seg_file         String                                -- 来源 PCAP 段（溯源）
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, flow_hash)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 链路层帧明细（L2 frames）：把链路层分析结果单独落库。
+--   - 每个 L2-only 帧（ARP/LLDP/STP/EAPOL/MPLS…）一行
+--   - 每个 IP 流快照的链路层视图一行（has_l3=1）
+-- 与 session_flows 解耦：独立 TTL、独立查询；按协议/IP 版本分页检索。
+-- ip_version: 4 / 6 / 0(无 L3)，便于前端按 IPv4 / IPv6 分标签页。
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.l2_frames
+(
+    tenant_id        LowCardinality(String),
+    probe_id         LowCardinality(String),
+    timestamp        DateTime64(3) CODEC(Delta, ZSTD(3)),
+    flow_hash        UInt64,
+    src_mac          String,
+    dst_mac          String,
+    ether_type       UInt16,
+    inner_ether_type UInt16,
+    l2_proto         UInt8,                   -- 0=EthernetII,1=ARP,2=RARP,3=LLDP,4=EAPOL,5=VLAN,6=QinQ,7=MPLS,8/9=PPPoE,11=STP,12=LLC
+    vlan_id          UInt16,
+    vlan_depth       UInt8,
+    is_broadcast     UInt8,
+    is_multicast     UInt8,
+    has_l3           UInt8,                   -- 0 = 纯 L2 帧（无 IP 层）
+    l3_proto         UInt8,                   -- 0=Unknown,1=TCP,2=UDP,3=ICMP,4=ICMPv6,...
+    icmpv6_type      UInt8,
+    ipv6_ext_mask    UInt8,
+    ip_version       UInt8,                   -- 4 / 6 / 0(无 L3)
+    src_ip           IPv6,
+    dst_ip           IPv6,
+    src_port         UInt16,
+    dst_port         UInt16,
+    protocol         LowCardinality(String),
+    packet_count     UInt64 CODEC(Delta, ZSTD(3)),
+    bytes_count      UInt64 CODEC(Delta, ZSTD(3)),
+    session_type     LowCardinality(String),
+    media            LowCardinality(String)   -- 链路介质：ethernet/wifi/cellular/loopback/other（按抓包网卡推断，非帧字节）
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, l2_proto)
+TTL toDateTime(timestamp) + INTERVAL 14 DAY
+SETTINGS index_granularity = 8192;
+
+-- 迁移：为已存在的 l2_frames 表补充 media 列（CREATE IF NOT EXISTS 不会改旧表）。
+ALTER TABLE siteguard.l2_frames ADD COLUMN IF NOT EXISTS media LowCardinality(String) AFTER session_type;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- DNS 会话（包含查询/响应详情）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.dns_sessions
+(
+    tenant_id    LowCardinality(String),
+    probe_id     LowCardinality(String),
+    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip       IPv6,
+    dst_ip       IPv6,
+    src_port     UInt16,
+    dst_port     UInt16,
+    domain       String,
+    query_type   LowCardinality(String),
+    response_ip  IPv6,
+    process_pid  Int32,
+    process_name LowCardinality(String),
+    direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, domain)
+TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- HTTP 会话
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.http_sessions
+(
+    tenant_id    LowCardinality(String),
+    probe_id     LowCardinality(String),
+    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip       IPv6,
+    dst_ip       IPv6,
+    src_port     UInt16,
+    dst_port     UInt16,
+    method       LowCardinality(String),
+    host         String,
+    path         String,
+    status_code  UInt16,
+    user_agent   String,
+    content_type LowCardinality(String),
+    process_pid  Int32,
+    process_name LowCardinality(String),
+    direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, host)
+TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- DNS transactions: paired query+response with measured latency.
+-- One row per *completed or timed-out* DNS exchange (NOT per packet).
+-- Source: agent's DNSCorrelator (correlate/dns.go). Keyed on (5-tuple, txid).
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.dns_transactions
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    query_ts       DateTime64(3) CODEC(Delta, ZSTD(3)),
+    response_ts    DateTime64(3) CODEC(Delta, ZSTD(3)),   -- zero when Timeout=1
+    latency_ms     Float32,                                -- 0 when Timeout=1
+    client_ip      IPv6,
+    server_ip      IPv6,
+    server_port    UInt16,
+    txid           UInt16,
+    domain         String,
+    query_type     LowCardinality(String),
+    rcode          UInt8,
+    rcode_text     LowCardinality(String),
+    response_ips   Array(IPv6),
+    timeout        UInt8,                                  -- 0 = paired, 1 = no response within TTL
+    process_pid    Int32,
+    process_name   LowCardinality(String),
+    direction      LowCardinality(String)  -- inbound/outbound/internal/unknown
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(query_ts))
+ORDER BY (tenant_id, probe_id, query_ts, domain)
+TTL toDateTime(query_ts) + INTERVAL 30 DAY;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- HTTP transactions: paired request+response on HTTP/1.x flows.
+-- One row per *completed or timed-out* exchange. HTTP/2 / TLS are not here.
+-- Source: agent's HTTPCorrelator (correlate/http.go). FIFO matched per flow.
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.http_transactions
+(
+    tenant_id              LowCardinality(String),
+    probe_id               LowCardinality(String),
+    request_ts             DateTime64(3) CODEC(Delta, ZSTD(3)),
+    response_ts            DateTime64(3) CODEC(Delta, ZSTD(3)),
+    latency_ms             Float32,
+    client_ip              IPv6,
+    server_ip              IPv6,
+    server_port            UInt16,
+    method                 LowCardinality(String),
+    host                   String,
+    path                   String,
+    user_agent             String,
+    status_code            UInt16,
+    response_content_type  LowCardinality(String),
+    request_size           UInt32,
+    response_size          UInt32,
+    timeout                UInt8,
+    process_pid            Int32,
+    process_name           LowCardinality(String),
+    direction              LowCardinality(String)  -- inbound/outbound/internal/unknown
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(request_ts))
+ORDER BY (tenant_id, probe_id, request_ts, host)
+TTL toDateTime(request_ts) + INTERVAL 30 DAY;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- TLS 会话（含 JA3）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.tls_sessions
+(
+    tenant_id    LowCardinality(String),
+    probe_id     LowCardinality(String),
+    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip       IPv6,
+    dst_ip       IPv6,
+    src_port     UInt16,
+    dst_port     UInt16,
+    sni          String,
+    ja3_md5      FixedString(32),
+    cert_sha1    FixedString(40),
+    process_pid  Int32,
+    process_name LowCardinality(String),
+    direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, ja3_md5);
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- ICMP 会话
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.icmp_sessions
+(
+    tenant_id    LowCardinality(String),
+    probe_id     LowCardinality(String),
+    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip       IPv6,
+    dst_ip       IPv6,
+    icmp_type    UInt8,
+    icmp_code    UInt8,
+    icmp_seq     UInt16,
+    payload_size UInt32,
+    process_pid  Int32,
+    process_name LowCardinality(String),
+    direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp)
+TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 告警日志（命中规则后的事件）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.alert_logs
+(
+    tenant_id     LowCardinality(String),
+    probe_id      LowCardinality(String),
+    timestamp     DateTime64(3) CODEC(Delta, ZSTD(3)),
+    rule_id       UInt64,
+    rule_name     String,
+    rule_type     LowCardinality(String),
+    alert_level   LowCardinality(String),  -- info / warning / error / critical
+    src_ip        IPv6,
+    dst_ip        IPv6,
+    protocol      LowCardinality(String),
+    domain        String,
+    url           String,
+    details       String,
+    flow_hash     UInt64                    -- 关联 session_flows
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, alert_level, timestamp)
+TTL toDateTime(timestamp) + INTERVAL 180 DAY;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Maltrail 事件（外部 sensor 上报）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.maltrail_events
+(
+    tenant_id    LowCardinality(String),
+    probe_id     LowCardinality(String),
+    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
+    sensor_name  LowCardinality(String),
+    src_ip       IPv6,
+    src_port     UInt16,
+    dst_ip       IPv6,
+    dst_port     UInt16,
+    protocol     LowCardinality(String),
+    trail_type   LowCardinality(String),
+    trail        String,
+    info         String,
+    reference    String
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp);
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 探针进程统计（每个进程每窗口）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.process_stats
+(
+    tenant_id     LowCardinality(String),
+    probe_id      LowCardinality(String),
+    timestamp     DateTime64(3),
+    process_pid   Int32,
+    process_name  LowCardinality(String),
+    process_exe   String,
+    packets_in    UInt64,
+    packets_out   UInt64,
+    bytes_in      UInt64,
+    bytes_out     UInt64,
+    conn_count    UInt32
+)
+ENGINE = SummingMergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, process_name, timestamp);
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 探针指标时序（pps/bps/drops/cpu/mem）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.probe_metrics
+(
+    tenant_id        LowCardinality(String),
+    probe_id         LowCardinality(String),
+    timestamp        DateTime64(3),
+    packets_total    UInt64,
+    bytes_total      UInt64,
+    packets_dropped  UInt64,
+    pps              Float64,
+    bps              Float64,
+    cpu_percent      Float32,
+    mem_bytes        UInt64
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp)
+TTL toDateTime(timestamp) + INTERVAL 30 DAY;

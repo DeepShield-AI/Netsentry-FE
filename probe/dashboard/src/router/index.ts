@@ -1,0 +1,161 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+
+// Routes are lazy-loaded so the initial bundle stays small.
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    // ── 1. 系统总览 ──────────────────────────────────────────────────
+    {
+      path: '/',
+      name: 'overview',
+      component: () => import('@/views/OverviewView.vue'),
+      meta: { title: '系统总览' },
+    },
+
+    // ── 2. 协议解析 ──────────────────────────────────────────────────
+    {
+      path: '/protocol/link',
+      name: 'protocol-link',
+      component: () => import('@/views/protocol/LinkLayerView.vue'),
+      meta: { title: '协议解析 — 链路层' },
+    },
+    {
+      path: '/protocol/network',
+      name: 'protocol-network',
+      component: () => import('@/views/protocol/NetworkLayerView.vue'),
+      meta: { title: '协议解析 — 网络层' },
+    },
+    {
+      path: '/protocol/transport',
+      name: 'protocol-transport',
+      component: () => import('@/views/protocol/TransportLayerView.vue'),
+      meta: { title: '协议解析 — 传输层' },
+    },
+    {
+      path: '/protocol/application',
+      name: 'protocol-application',
+      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
+      meta: { title: '协议解析 — 应用层' },
+    },
+
+    // ── 3. 事务查看 ──────────────────────────────────────────────────
+    {
+      path: '/tx/dns',
+      name: 'tx-dns',
+      component: () => import('@/views/tx/DnsView.vue'),
+      meta: { title: '事务 — 域名解析' },
+    },
+    {
+      path: '/tx/http',
+      name: 'tx-http',
+      component: () => import('@/views/tx/HttpView.vue'),
+      meta: { title: '事务 — HTTP' },
+    },
+    {
+      path: '/tx/https',
+      name: 'tx-https',
+      component: () => import('@/views/tx/HttpsView.vue'),
+      meta: { title: '事务 — HTTPS' },
+    },
+    {
+      path: '/tx/ssh',
+      name: 'tx-ssh',
+      component: () => import('@/views/tx/SshView.vue'),
+      meta: { title: '事务 — SSH' },
+    },
+    {
+      path: '/tx/mail',
+      name: 'tx-mail',
+      component: () => import('@/views/tx/MailView.vue'),
+      meta: { title: '事务 — 邮件' },
+    },
+    {
+      path: '/tx/database',
+      name: 'tx-database',
+      component: () => import('@/views/tx/DatabaseView.vue'),
+      meta: { title: '事务 — 数据库' },
+    },
+
+    // ── 4. VPN 检测 ──────────────────────────────────────────────────
+    {
+      path: '/vpn',
+      name: 'vpn',
+      component: () => import('@/views/VpnView.vue'),
+      meta: { title: 'VPN 检测' },
+    },
+
+    // ── 5. 全流量分析 ────────────────────────────────────────────────
+    {
+      path: '/traffic',
+      name: 'traffic',
+      component: () => import('@/views/SessionsView.vue'),
+      meta: { title: '全流量分析' },
+    },
+    {
+      path: '/traffic/forensics',
+      name: 'traffic-forensics',
+      component: () => import('@/views/ForensicsView.vue'),
+      meta: { title: '取证检索 · 全流量' },
+    },
+    {
+      path: '/traffic/flow-features',
+      name: 'traffic-flow-features',
+      component: () => import('@/views/FlowFeaturesView.vue'),
+      meta: { title: '流特征 · lzprobe' },
+    },
+    // Legacy paths merged into the tabbed forensics page.
+    { path: '/traffic/hunt', redirect: '/traffic/forensics' },
+    { path: '/traffic/storage', redirect: { path: '/traffic/forensics', query: { tab: 'storage' } } },
+
+    // ── 5. 应用识别 ──────────────────────────────────────────────────
+    {
+      path: '/app/file-transfer',
+      name: 'app-file-transfer',
+      component: () => import('@/views/app/FileTransferView.vue'),
+      meta: { title: '应用识别 — 文件传输' },
+    },
+    {
+      path: '/app/video',
+      name: 'app-video',
+      component: () => import('@/views/app/VideoView.vue'),
+      meta: { title: '应用识别 — 视频应用' },
+    },
+    {
+      path: '/app/chat',
+      name: 'app-chat',
+      component: () => import('@/views/app/ChatView.vue'),
+      meta: { title: '应用识别 — 用户聊天' },
+    },
+
+    // ── 6. 威胁告警 ──────────────────────────────────────────────────
+    {
+      path: '/alerts',
+      name: 'alerts',
+      component: () => import('@/views/AlertsView.vue'),
+      meta: { title: '威胁告警' },
+    },
+
+    // ── 7. 系统状态 ──────────────────────────────────────────────────
+    {
+      path: '/status',
+      name: 'status',
+      component: () => import('@/views/StatusView.vue'),
+      meta: { title: '系统状态' },
+    },
+
+    // ── 8. 系统配置 ──────────────────────────────────────────────────
+    {
+      path: '/config',
+      name: 'config',
+      component: () => import('@/views/ConfigView.vue'),
+      meta: { title: '系统配置' },
+    },
+
+    // ── legacy redirects ─────────────────────────────────────────────
+    { path: '/sessions', redirect: '/traffic' },
+    { path: '/transactions', redirect: '/tx/dns' },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+})
+
+export default router

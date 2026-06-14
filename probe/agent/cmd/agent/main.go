@@ -1,0 +1,749 @@
+// Package main 是 SiteGuard Probe Agent 的入口。
+//
+// 当前状态：M1。集成 IPC Reader，从 Rust capture sidecar 消费数据；
+// 暂用 logging handler 验证闭环。后续接入：L7 解析、告警引擎、ClickHouse。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"siteguard/probe/agent/internal/alert"
+	"siteguard/probe/agent/internal/cache"
+	"siteguard/probe/agent/internal/intel"
+	"siteguard/probe/agent/internal/ipc"
+	"siteguard/probe/agent/internal/pipeline"
+	"siteguard/probe/agent/internal/reassembly"
+	"siteguard/probe/agent/internal/store"
+	"siteguard/probe/agent/pkg/model"
+)
+
+const (
+	appName    = "siteguard-agent"
+	appVersion = "0.1.0"
+)
+
+func main() {
+	var (
+		configPath   = flag.String("config", "configs/agent.yaml", "path to agent config file")
+		listen       = flag.String("listen", ":7080", "HTTP listen address")
+		shmDir       = flag.String("shm-dir", "/dev/shm/siteguard", "directory containing capture SHM ring files")
+		chDSN        = flag.String("clickhouse-dsn", "", "ClickHouse DSN (e.g. clickhouse://default:@127.0.0.1:9000/siteguard); empty disables persistence")
+		tenantID     = flag.String("tenant-id", "default", "tenant ID stamped into every row")
+		probeID      = flag.String("probe-id", "probe-1", "probe ID stamped into every row")
+		iface        = flag.String("iface", "", "capture network interface (used to classify link media: ethernet/wifi/cellular)")
+		pcapDir      = flag.String("pcap-dir", "", "full-traffic PCAP storage directory written by the capture sidecar (for /pcap/* read+extract)")
+		alertTTL     = flag.Duration("alert-ttl", 60*time.Second, "suppress duplicate (flow,rule) alerts within this window")
+		uiDir        = flag.String("ui-dir", "", "serve a built dashboard SPA from this directory at /ui/ (empty = disabled)")
+		storeL2      = flag.Bool("store-l2-frames", true, "persist link-layer frame analysis into the l2_frames table (requires ClickHouse)")
+		noClickhouse = flag.Bool("no-clickhouse", false, "force-disable ClickHouse persistence regardless of config (use Noop store)")
+		showVer      = flag.Bool("version", false, "print version and exit")
+	)
+	flag.Parse()
+
+	if *showVer {
+		fmt.Printf("%s %s\n", appName, appVersion)
+		return
+	}
+
+	// ─── 加载配置文件（全部超参数的单一来源）─────────────────────────────
+	// 优先级：显式命令行 flag > agent.yaml > 内置默认值。
+	cfg, cfgErr := loadAgentConfig(*configPath)
+	setFlags := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+
+	// 命令行覆盖：仅当用户显式传入对应 flag 时才覆盖配置文件值。
+	if setFlags["listen"] {
+		cfg.Agent.Listen = *listen
+	}
+	if setFlags["shm-dir"] {
+		cfg.IPC.ShmDir = *shmDir
+	}
+	if setFlags["tenant-id"] {
+		cfg.Agent.TenantID = *tenantID
+	}
+	if setFlags["probe-id"] {
+		cfg.Agent.ProbeID = *probeID
+	}
+	if setFlags["iface"] {
+		cfg.Agent.Iface = *iface
+	}
+	if setFlags["pcap-dir"] {
+		cfg.PCAP.Dir = *pcapDir
+	}
+	if setFlags["alert-ttl"] {
+		cfg.Alert.TTLSeconds = int((*alertTTL).Seconds())
+	}
+	if setFlags["store-l2-frames"] {
+		cfg.Store.L2Frames = *storeL2
+	}
+	// probe_id 缺省时按主机名生成。
+	if strings.TrimSpace(cfg.Agent.ProbeID) == "" {
+		host, _ := os.Hostname()
+		cfg.Agent.ProbeID = "probe-" + host
+	}
+	// DSN：显式 --clickhouse-dsn 优先；否则由 store.clickhouse.* 组装；
+	// --no-clickhouse 强制关闭。
+	effDSN := cfg.dsn()
+	if setFlags["clickhouse-dsn"] {
+		effDSN = *chDSN
+	}
+	if *noClickhouse {
+		effDSN = ""
+	}
+	effListen := cfg.Agent.Listen
+	effShmDir := cfg.IPC.ShmDir
+
+	// 结构化、分级日志（debug/info/warn/error）。级别由 agent.yaml 的
+	// agent.log_level 控制。所有日志带 svc 属性，输出形如：
+	//   time=... level=WARN svc=siteguard-agent msg="..." key=val
+	logger := setupLogger(cfg.Agent.LogLevel)
+	slog.SetDefault(logger)
+
+	if cfgErr != nil && cfgErr != os.ErrNotExist {
+		slog.Warn("config load failed; using defaults", "err", cfgErr)
+	} else if cfgErr == os.ErrNotExist {
+		slog.Info("config file not found; using built-in defaults", "path", *configPath)
+	}
+	slog.Info("starting", "version", appVersion, "config", *configPath, "shm", effShmDir, "listen", effListen)
+
+	// ─── 主流水线：解析 + cache + reassembly + persistence ────────────────────────
+	// Ring 容量全部来自 agent.yaml 的 cache: 段。
+	caches := pipeline.NewCachesFrom(pipeline.CacheCaps{
+		DNS: cfg.Cache.DNS, HTTP: cfg.Cache.HTTP, ICMP: cfg.Cache.ICMP,
+		TLS: cfg.Cache.TLS, Alerts: cfg.Cache.Alerts, Flows: cfg.Cache.Flows,
+		L2Events: cfg.Cache.L2Events, DNSTx: cfg.Cache.DNSTx, HTTPTx: cfg.Cache.HTTPTx,
+	})
+	stats := &pipeline.Stats{}
+	reasm := reassembly.New()
+
+	// ClickHouse store 是可选的：未配 DSN 时使用 Noop， agent 仍然能跑。
+	var st store.Store
+	var chQuery *store.ClickHouse // non-nil only when ClickHouse is healthy; powers /history and /insights
+	if effDSN == "" {
+		st = store.NewNoop()
+		slog.Warn("store: ClickHouse disabled (no endpoint / --no-clickhouse); persistence off")
+	} else {
+		initCtx, cancelInit := context.WithTimeout(context.Background(), cfg.dialTimeout())
+		ch, err := store.New(initCtx, store.Config{
+			DSN: effDSN, TenantID: cfg.Agent.TenantID, ProbeID: cfg.Agent.ProbeID,
+			QueueCap: cfg.Store.ClickHouse.QueueCap, BatchRows: cfg.Store.ClickHouse.BatchRows,
+			FlushInterval: cfg.flushInterval(), DialTimeout: cfg.dialTimeout(),
+		})
+		cancelInit()
+		if err != nil {
+			slog.Error("store: ClickHouse init failed; falling back to Noop", "err", err)
+			st = store.NewNoop()
+		} else {
+			st = ch
+			chQuery = ch
+			slog.Info("store: ClickHouse connected",
+				"tenant", cfg.Agent.TenantID, "probe", cfg.Agent.ProbeID,
+				"queue", cfg.Store.ClickHouse.QueueCap, "batch", cfg.Store.ClickHouse.BatchRows,
+				"flush", cfg.flushInterval())
+		}
+	}
+
+	// Alert rate-limiter: suppress identical (flow_hash, rule_id) alerts
+	// within the TTL window. Without this, every FlowSnapshot tick re-emits
+	// the same alerts for long-lived flows.
+	limiter := alert.New(alert.Config{TTL: cfg.alertTTL()})
+
+	dispatcher := pipeline.New(caches, stats, reasm, st, limiter)
+	// Enumerate every IPv4/IPv6 address bound on this host so the
+	// dispatcher can label sessions as outbound / inbound / internal /
+	// unknown. This runs once at startup; we don't watch for IP changes.
+	if locals := enumerateLocalIPs(); len(locals) > 0 {
+		dispatcher.SetLocalIPs(locals)
+		slog.Info("direction: local IPs detected", "count", len(locals))
+	} else {
+		slog.Warn("direction: no local IPs detected — all sessions will be 'unknown'")
+	}
+	// Link-layer frame persistence toggle (req: configurable storage).
+	// Only meaningful when ClickHouse is connected; on Noop store it's a no-op.
+	dispatcher.SetStoreL2Frames(cfg.Store.L2Frames)
+	slog.Info("l2_frames persistence", "enabled", cfg.Store.L2Frames && chQuery != nil)
+
+	// Classify the link MEDIA once from the capture interface and stamp it
+	// onto every frame/flow (ethernet/wifi/cellular/loopback/...). Media is
+	// a property of the NIC, not the packet bytes — see media.go.
+	media := classifyMedia(cfg.Agent.Iface)
+	dispatcher.SetMedia(media)
+	slog.Info("link media classified", "iface", cfg.Agent.Iface, "media", media)
+
+	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
+	reader := ipc.New(ipc.Config{
+		ShmDir:         effShmDir,
+		PollIdle:       cfg.pollIdle(),
+		RescanInterval: cfg.rescanInterval(),
+		Logger:         logger.With("component", "ipc"),
+	}, dispatcher)
+
+	// ─── HTTP 服务 ──────────────────────────────────────────────────────
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", handleHealth)
+	mux.HandleFunc("/version", handleVersion)
+	mux.HandleFunc("/stats", statsHandler(stats))
+	mux.HandleFunc("/recent/dns", recentHandler(caches.DNS))
+	mux.HandleFunc("/recent/http", recentHandler(caches.HTTP))
+	mux.HandleFunc("/recent/icmp", recentHandler(caches.ICMP))
+	mux.HandleFunc("/recent/tls", recentHandler(caches.TLS))
+	mux.HandleFunc("/recent/alerts", recentAlertsHandler(caches.Alerts))
+	mux.HandleFunc("/recent/flows", recentFlowsHandler(caches.Flows))
+	mux.HandleFunc("/recent/l2events", recentFlowsHandler(caches.L2Events))
+	mux.HandleFunc("/recent/dns_transactions", recentDNSTxHandler(caches.DNSTx))
+	mux.HandleFunc("/recent/http_transactions", recentHTTPTxHandler(caches.HTTPTx))
+	// Historical / aggregated endpoints — served only when ClickHouse is
+	// reachable. When chQuery is nil they return 503 with {"disabled":true}.
+	mux.HandleFunc("/history/dns_transactions", historyDNSTxHandler(chQuery))
+	mux.HandleFunc("/history/http_transactions", historyHTTPTxHandler(chQuery))
+	mux.HandleFunc("/history/l2frames", historyL2FramesHandler(chQuery))
+	mux.HandleFunc("/history/l2stats", historyL2StatsHandler(chQuery))
+	mux.HandleFunc("/history/l2timeseries", historyL2TimeseriesHandler(chQuery))
+	mux.HandleFunc("/history/l2conversations", historyL2ConversationsHandler(chQuery))
+	// Per-protocol session + alert history (survives agent restarts).
+	mux.HandleFunc("/history/flows", historyFlowsHandler(chQuery))
+	// Forensic Hunt: field-filtered session_flows search; rows feed /pcap/sessions.
+	mux.HandleFunc("/history/hunt", huntHandler(chQuery))
+	// Flow features (lzprobe extractor over stored PCAP); ?flow_hash= for the drawer.
+	mux.HandleFunc("/history/flow-features", flowFeaturesHandler(chQuery))
+	mux.HandleFunc("/history/dns", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryDNSSessions))
+	mux.HandleFunc("/history/http", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryHTTPSessions))
+	mux.HandleFunc("/history/tls", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryTLSSessions))
+	mux.HandleFunc("/history/icmp", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryICMPSessions))
+	mux.HandleFunc("/history/alerts", historyAlertsHandler(chQuery))
+	mux.HandleFunc("/insights/transactions", insightsHandler(chQuery))
+	mux.HandleFunc("/store/stats", storeStatsHandler(st))
+	// Full-traffic PCAP storage (written by the capture sidecar): stats,
+	// segment listing, and per-IP extraction/download.
+	mux.HandleFunc("/pcap/stats", pcapStatsHandler(cfg.PCAP.Dir))
+	mux.HandleFunc("/pcap/files", pcapFilesHandler(cfg.PCAP.Dir))
+	mux.HandleFunc("/pcap/extract", pcapExtractHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB))
+	mux.HandleFunc("/pcap/session", pcapSessionHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB))
+	mux.HandleFunc("/pcap/sessions", pcapSessionsHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB))
+	mux.HandleFunc("/ndpi", ndpiHandler(stats))
+	mux.HandleFunc("/ndpi/named", ndpiNamedHandler(stats))
+	mux.HandleFunc("/alert/limiter", alertLimiterHandler(limiter))
+	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			handleGetConfig(w, r)
+		case http.MethodPost:
+			handlePostConfig(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
+	// Optional: serve the built dashboard SPA at /ui/. We use HashHistory
+	// in the SPA so no server-side fallback is needed — every browser URL
+	// is /ui/index.html plus a #/route fragment that the SPA handles.
+	if *uiDir != "" {
+		fs := http.FileServer(http.Dir(*uiDir))
+		mux.Handle("/ui/", http.StripPrefix("/ui/", fs))
+		// Convenience: bare / redirects into the dashboard.
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			http.Redirect(w, r, "/ui/", http.StatusFound)
+		})
+		slog.Info("dashboard UI mounted at /ui/", "dir", *uiDir)
+	}
+
+	srv := &http.Server{
+		Addr:              effListen,
+		Handler:           withCORS(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// ─── 数据库行数保留（max_rows）后台 janitor ───────────────────────────
+	// ClickHouse TTL 按时间裁剪；这里按"最多存储多少条目"裁剪：保留每张表最新
+	// N 行，超出部分定期删除。仅在 ClickHouse 可用且 retention.enabled 时运行。
+	if chQuery != nil && cfg.Store.Retention.Enabled && len(cfg.Store.Retention.MaxRows) > 0 {
+		slog.Info("retention: enabled",
+			"interval", cfg.retentionInterval(), "tables", len(cfg.Store.Retention.MaxRows))
+		go chQuery.RunRetention(ctx, cfg.retentionInterval(), cfg.Store.Retention.MaxRows)
+	}
+
+	// ─── flowfeat：lzprobe 流特征离线抽取 worker ───────────────────────────
+	// 定时全量处理已封口的 PCAP 段，抽取每连接特征向量写入 flow_features。
+	// 需要 ClickHouse + 已构建的 siteguard-flowfeat 二进制（flowfeat.bin_path）。
+	if chQuery != nil && cfg.Flowfeat.Enabled && strings.TrimSpace(cfg.Flowfeat.BinPath) != "" {
+		fw := &flowfeatWorker{
+			cfg: flowfeatConfig{
+				BinPath:        cfg.Flowfeat.BinPath,
+				Interval:       cfg.flowfeatInterval(),
+				WorkDir:        cfg.Flowfeat.WorkDir,
+				MaxSegsPerTick: cfg.Flowfeat.MaxSegsPerTick,
+				UDPTimeoutS:    cfg.Flowfeat.UDPTimeoutS,
+				ConnTimeoutS:   cfg.Flowfeat.ConnTimeoutS,
+				FFTTopN:        cfg.Flowfeat.FFTTopN,
+			},
+			pcapDir:  cfg.PCAP.Dir,
+			store:    chQuery,
+			tenantID: cfg.Agent.TenantID,
+			probeID:  cfg.Agent.ProbeID,
+			log:      logger.With("component", "flowfeat"),
+		}
+		go runFlowfeatWorker(ctx, fw)
+	} else if cfg.Flowfeat.Enabled {
+		slog.Warn("flowfeat: enabled but inactive (needs ClickHouse + flowfeat.bin_path)")
+	}
+
+	// 启动 IPC reader
+	readerDone := make(chan error, 1)
+	go func() { readerDone <- reader.Start(ctx) }()
+
+	// 启动 reassembly 后台 sweeper（清理 idle / FIN / RST 半流）
+	reasmDone := make(chan error, 1)
+	go func() { reasmDone <- reasm.Run(ctx) }()
+
+	// 启动 alert limiter sweep（每 30s 清理过期 (flow,rule) 记录）
+	go limiter.Run(ctx)
+
+	// 启动 correlator sweep（每秒触发一次 DNS query 超时检查）
+	go func() {
+		t := time.NewTicker(1 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				dispatcher.SweepCorrelators(now)
+			}
+		}
+	}()
+
+	// 启动 HTTP
+	go func() {
+		slog.Info("HTTP listening", "addr", effListen)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("HTTP server error", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	// 周期 stats 日志
+	go statsLogger(ctx, stats)
+
+	<-ctx.Done()
+	slog.Info("shutting down")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("HTTP shutdown error", "err", err)
+	}
+	if err := <-readerDone; err != nil && err != context.Canceled {
+		slog.Error("IPC reader error", "err", err)
+	}
+	if err := <-reasmDone; err != nil && err != context.Canceled {
+		slog.Error("reassembly sweeper error", "err", err)
+	}
+	// Flush pending store batches (5s deadline so we don't hang on shutdown).
+	flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := st.Close(flushCtx); err != nil {
+		slog.Error("store close error", "err", err)
+	}
+	flushCancel()
+	slog.Info("stopped", "final_stats", fmt.Sprintf("%+v", snapshotStats(stats)))
+}
+
+// ───── stats / recent HTTP handlers ───────────────────────────────────────
+
+type statsSnap struct {
+	Packets          uint64 `json:"packets"`
+	Bytes            uint64 `json:"bytes"`
+	Flows            uint64 `json:"flows"`
+	Heartbeats       uint64 `json:"heartbeats"`
+	DNSParsed        uint64 `json:"dns_parsed"`
+	HTTPParsed       uint64 `json:"http_parsed"`
+	ICMPParsed       uint64 `json:"icmp_parsed"`
+	TLSParsed        uint64 `json:"tls_parsed"`
+	ParseErrors      uint64 `json:"parse_errors"`
+	DNSTxPaired      uint64 `json:"dns_tx_paired"`
+	DNSTxTimeout     uint64 `json:"dns_tx_timeout"`
+	HTTPTxPaired     uint64 `json:"http_tx_paired"`
+	HTTPTxTimeout    uint64 `json:"http_tx_timeout"`
+	NdpiClassified   uint64 `json:"ndpi_classified"`
+	NdpiFinal        uint64 `json:"ndpi_final"`
+	NdpiRiskFlagged  uint64 `json:"ndpi_risk_flagged"`
+	AlertsEmitted    uint64 `json:"alerts_emitted"`
+	AlertsSuppressed uint64 `json:"alerts_suppressed"`
+	LastHbWorkerID   uint32 `json:"last_hb_worker_id"`
+	LastHbRxPackets  uint64 `json:"last_hb_rx_packets"`
+}
+
+func snapshotStats(s *pipeline.Stats) statsSnap {
+	return statsSnap{
+		Packets:          s.Packets.Load(),
+		Bytes:            s.Bytes.Load(),
+		Flows:            s.Flows.Load(),
+		Heartbeats:       s.Heartbeats.Load(),
+		DNSParsed:        s.DNSParsed.Load(),
+		HTTPParsed:       s.HTTPParsed.Load(),
+		ICMPParsed:       s.ICMPParsed.Load(),
+		TLSParsed:        s.TLSParsed.Load(),
+		ParseErrors:      s.ParseErrors.Load(),
+		DNSTxPaired:      s.DNSTxPaired.Load(),
+		DNSTxTimeout:     s.DNSTxTimeout.Load(),
+		HTTPTxPaired:     s.HTTPTxPaired.Load(),
+		HTTPTxTimeout:    s.HTTPTxTimeout.Load(),
+		NdpiClassified:   s.NdpiClassified.Load(),
+		NdpiFinal:        s.NdpiFinal.Load(),
+		NdpiRiskFlagged:  s.NdpiRiskFlagged.Load(),
+		AlertsEmitted:    s.AlertsEmitted.Load(),
+		AlertsSuppressed: s.AlertsSuppressed.Load(),
+		LastHbWorkerID:   s.LastHbWorker.Load(),
+		LastHbRxPackets:  s.LastHbRxPkts.Load(),
+	}
+}
+
+// alertLimiterHandler exposes the live alert rate-limiter counters so we
+// can confirm suppression is doing its job without inspecting logs.
+//
+//	admitted   = alerts that were emitted (one per unique (flow,rule) per TTL)
+//	suppressed = duplicates rejected by the limiter
+//	swept      = expired entries garbage-collected so far
+//	live       = current map size (≈ active (flow,rule) under suppression)
+func alertLimiterHandler(l *alert.RateLimiter) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		admitted, suppressed, swept, live := l.Stats()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"admitted":   admitted,
+			"suppressed": suppressed,
+			"swept":      swept,
+			"live":       live,
+		})
+	}
+}
+
+// ndpiHandler exposes the per-(master,app) protocol histogram captured by
+// the dispatcher. Helpful for verifying nDPI is producing classifications.
+// Output: { "protocols": [ {"master":91, "app":124, "count":42}, ... ] }
+func ndpiHandler(s *pipeline.Stats) http.HandlerFunc {
+	type row struct {
+		Master uint16 `json:"master"`
+		App    uint16 `json:"app"`
+		Count  uint64 `json:"count"`
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		hist := s.SnapshotNdpiProtoCounts()
+		rows := make([]row, 0, len(hist))
+		for k, v := range hist {
+			rows = append(rows, row{Master: uint16(k >> 16), App: uint16(k & 0xffff), Count: v})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"protocols": rows})
+	}
+}
+
+// ndpiNamedHandler is the dashboard-friendly variant of /ndpi: each row
+// includes resolved master/app/category names from the intel package, so
+// the UI doesn't have to ship the 441-entry mapping table.
+func ndpiNamedHandler(s *pipeline.Stats) http.HandlerFunc {
+	type row struct {
+		Master     uint16 `json:"master"`
+		App        uint16 `json:"app"`
+		MasterName string `json:"master_name"`
+		AppName    string `json:"app_name"`
+		Count      uint64 `json:"count"`
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		hist := s.SnapshotNdpiProtoCounts()
+		rows := make([]row, 0, len(hist))
+		for k, v := range hist {
+			master := uint16(k >> 16)
+			app := uint16(k & 0xffff)
+			rows = append(rows, row{
+				Master:     master,
+				App:        app,
+				MasterName: intel.NdpiProto(master),
+				AppName:    intel.NdpiProto(app),
+				Count:      v,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"protocols": rows})
+	}
+}
+
+func statsHandler(s *pipeline.Stats) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, snapshotStats(s))
+	}
+}
+
+// storeStatsHandler exposes the persistence layer's counters for ops visibility:
+// pushed (accepted into queue), dropped (overflow), inserted (successful rows),
+// batch_ok / batch_fail, last_err.
+func storeStatsHandler(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		s := st.Stats()
+		var lastErr string
+		if p := s.LastErrMsg.Load(); p != nil {
+			lastErr = *p
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"pushed":     s.Pushed.Load(),
+			"dropped":    s.Dropped.Load(),
+			"inserted":   s.Inserted.Load(),
+			"batch_ok":   s.BatchOK.Load(),
+			"batch_fail": s.BatchFail.Load(),
+			"last_err":   lastErr,
+		})
+	}
+}
+
+// recentHandler 暴露 cache ring 当前内容。?n=50 限制返回数量。
+func recentHandler(ring interface {
+	SnapshotLast(int) []*model.Session
+	Len() int
+}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n := 50
+		if s := r.URL.Query().Get("n"); s != "" {
+			if v, err := strconv.Atoi(s); err == nil && v > 0 && v <= 1000 {
+				n = v
+			}
+		}
+		items := ring.SnapshotLast(n)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": len(items),
+			"total": ring.Len(),
+			"items": items,
+		})
+	}
+}
+
+// recentFlowsHandler exposes the in-memory ring of nDPI-classified flows.
+// Each entry is one FlowSnapshot with master/app/category/risk attached.
+// Used by the dashboard's "Flows" tab to surface protocols beyond the
+// four the agent has dedicated parsers for.
+func recentFlowsHandler(ring *cache.Ring[model.Flow]) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n := 200
+		if s := r.URL.Query().Get("n"); s != "" {
+			if v, err := strconv.Atoi(s); err == nil && v > 0 && v <= 4000 {
+				n = v
+			}
+		}
+		items := ring.SnapshotLast(n)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": len(items),
+			"total": ring.Len(),
+			"items": items,
+		})
+	}
+}
+
+// recentHTTPTxHandler exposes paired HTTP request+response transactions.
+// Each entry is a model.HTTPTransaction with request/response timestamps,
+// latency, method+path, status_code, and content-type.
+func recentHTTPTxHandler(ring *cache.Ring[model.HTTPTransaction]) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n := 200
+		if s := r.URL.Query().Get("n"); s != "" {
+			if v, err := strconv.Atoi(s); err == nil && v > 0 && v <= 4000 {
+				n = v
+			}
+		}
+		items := ring.SnapshotLast(n)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": len(items),
+			"total": ring.Len(),
+			"items": items,
+		})
+	}
+}
+
+// recentDNSTxHandler exposes paired DNS query+response transactions
+// from the in-memory ring. Each entry is a model.DNSTransaction with
+// query/response timestamps, latency, rcode, and answer IPs.
+func recentDNSTxHandler(ring *cache.Ring[model.DNSTransaction]) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n := 200
+		if s := r.URL.Query().Get("n"); s != "" {
+			if v, err := strconv.Atoi(s); err == nil && v > 0 && v <= 4000 {
+				n = v
+			}
+		}
+		items := ring.SnapshotLast(n)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": len(items),
+			"total": ring.Len(),
+			"items": items,
+		})
+	}
+}
+
+// recentAlertsHandler is the alert-typed counterpart of recentHandler.
+// Returns the most recent alerts (newest last) from the in-memory ring.
+func recentAlertsHandler(ring *cache.Ring[model.Alert]) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n := 100
+		if s := r.URL.Query().Get("n"); s != "" {
+			if v, err := strconv.Atoi(s); err == nil && v > 0 && v <= 2000 {
+				n = v
+			}
+		}
+		items := ring.SnapshotLast(n)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": len(items),
+			"total": ring.Len(),
+			"items": items,
+		})
+	}
+}
+
+// setupLogger builds the structured, leveled logger used everywhere via
+// slog's default. `level` comes from agent.yaml's agent.log_level — one of
+// debug / info / warn / error (unknown → info). Every record carries
+// svc=siteguard-agent and a level tag, e.g.:
+//
+//	time=2026-… level=WARN svc=siteguard-agent msg="…" key=val
+func setupLogger(level string) *slog.Logger {
+	var lvl slog.Level
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "warn", "warning":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+	h := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl})
+	return slog.New(h).With("svc", appName)
+}
+
+func statsLogger(ctx context.Context, s *pipeline.Stats) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	var prev statsSnap
+	prevTime := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			cur := snapshotStats(s)
+			dt := now.Sub(prevTime).Seconds()
+			dp := float64(cur.Packets-prev.Packets) / dt
+			dB := float64(cur.Bytes-prev.Bytes) / dt
+			slog.Info("ipc throughput",
+				"pkt", cur.Packets, "pps", int64(dp), "bytes", cur.Bytes, "mbps", dB/1e6,
+				"dns", cur.DNSParsed, "http", cur.HTTPParsed, "tls", cur.TLSParsed,
+				"icmp", cur.ICMPParsed, "errs", cur.ParseErrors,
+				"flows", cur.Flows, "hbs", cur.Heartbeats)
+			prev = cur
+			prevTime = now
+		}
+	}
+}
+
+// ───── HTTP handlers ─────────────────────────────────────────────────────
+
+type healthResp struct {
+	Service string `json:"service"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+	Uptime  string `json:"uptime"`
+}
+
+var startedAt = time.Now()
+
+func handleHealth(w http.ResponseWriter, _ *http.Request) {
+	resp := healthResp{
+		Service: appName,
+		Version: appVersion,
+		Status:  "ok",
+		Uptime:  time.Since(startedAt).Round(time.Second).String(),
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func handleVersion(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"service": appName,
+		"version": appVersion,
+	})
+}
+
+// withCORS is a permissive CORS middleware. It is purposely loose because
+// the agent's HTTP surface is read-only observability: every endpoint is
+// a GET that returns counters or recent sessions. There is nothing that
+// CSRF could be used to abuse.
+//
+// In production deployments the dashboard is served by the agent itself
+// at /ui/, so the browser is same-origin and these headers are no-ops.
+// They matter only for the `npm run dev` workflow where the SPA runs at
+// :5173 and talks to the agent at :7080.
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		h.Set("Access-Control-Allow-Headers", "Content-Type, Accept")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// enumerateLocalIPs returns every IPv4/IPv6 address assigned to the
+// host's network interfaces. Used to determine session direction
+// (inbound/outbound/internal). Errors during enumeration are logged
+// and the function returns the IPs collected so far.
+func enumerateLocalIPs() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		slog.Warn("enumerateLocalIPs failed", "err", err)
+		return nil
+	}
+	var out []string
+	for _, ifi := range ifaces {
+		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
+			continue // skip down or loopback
+		}
+		addrs, err := ifi.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip := v.IP
+				if ip.IsLoopback() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+					continue
+				}
+				out = append(out, ip.String())
+			}
+		}
+	}
+	return out
+}

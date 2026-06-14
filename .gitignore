@@ -1,0 +1,52 @@
+# Binaries
+bin/
+*.exe
+*.test
+*.out
+
+# Go
+vendor/
+
+# Rust
+target/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Node
+node_modules/
+console/dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Logs / data
+logs/
+data/
+*.log
+*.db
+*.db-shm
+*.db-wal
+
+# Runtime
+log/*
+!log/.gitkeep
+.run/
+.install-logs/
+
+# Dashboard dist (built by install.sh)
+probe/dashboard/dist/
+
+# Secrets
+.env
+.env.local
+*.pem
+*.key

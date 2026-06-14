@@ -1,0 +1,45 @@
+/* Minimal global styles. Element Plus brings the rest. */
+
+:root {
+  color-scheme: light dark;
+  --sg-sidebar-bg: #001529;
+  --sg-sidebar-fg: #e5e7eb;
+  --sg-sidebar-fg-muted: #9ca3af;
+  --sg-sidebar-active: #1d4ed8;
+  --sg-content-bg: #f5f7fa;
+  --sg-card-radius: 8px;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: var(--sg-content-bg);
+}
+
+.page {
+  padding: 16px 20px;
+}
+
+.page-title {
+  margin: 0 0 12px 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--el-text-color-secondary);
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    'Liberation Mono', 'Courier New', monospace;
+}

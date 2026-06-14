@@ -1,0 +1,496 @@
+//! Worker hot loop。一个 OS 线程对应一个 worker，钉一个 CPU。
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::afpacket::AfPacketRing;
+use crate::config::Config;
+use crate::error::Result;
+use crate::flow::{FlowSnapshot, FlowTable};
+use crate::ipc::{wire, IpcWriter};
+use crate::metrics::Metrics;
+use crate::ndpi::{Classification, Detector};
+use crate::parser::{self, ParsedPacket};
+use crate::pcap::PcapWriter;
+
+/// PacketPayload.ndpi_flags bits.
+const NDPI_FLAG_FINAL: u16 = 1 << 0;
+const NDPI_FLAG_FIRST_PKT: u16 = 1 << 1;
+
+/// 进入 worker 的 hot loop，直到 `stop` 被置位。
+pub fn run(
+    worker_id: u32,
+    cpu: usize,
+    cfg: Config,
+    stop: Arc<AtomicBool>,
+    metrics: Arc<Metrics>,
+) -> Result<()> {
+    pin_to_cpu(cpu);
+
+    tracing::info!(worker = worker_id, cpu, iface = %cfg.capture.iface, "worker starting");
+
+    // ─── 资源初始化 ────────────────────────────────────────────────────────
+    let mut ring = AfPacketRing::open(
+        &cfg.capture.iface,
+        cfg.capture.block_size,
+        cfg.capture.block_count,
+        cfg.capture.frame_size,
+        cfg.capture.block_timeout_ms,
+        cfg.capture.fanout_id,
+    )?;
+
+    let ipc_path = cfg.ipc.shm_dir.join(format!("cap-w{worker_id}.ring"));
+    let writer = IpcWriter::create(&ipc_path, cfg.ipc.ring_capacity, cfg.ipc.ring_slot_size)?;
+    tracing::info!(worker = worker_id, ?ipc_path, "ipc ring ready");
+
+    // ── 全流量存储（可选）：每 worker 独占写自己的 PCAP 段文件 ──
+    let mut pcap: Option<PcapWriter> = if cfg.storage.enabled {
+        match PcapWriter::create(
+            &cfg.storage.dir,
+            worker_id,
+            cfg.storage.snaplen,
+            cfg.storage.segment_mb,
+            cfg.storage.segment_seconds,
+        ) {
+            Ok(w) => {
+                tracing::info!(worker = worker_id, dir = ?cfg.storage.dir,
+                    "full-traffic PCAP storage enabled");
+                Some(w)
+            }
+            Err(e) => {
+                tracing::error!(worker = worker_id, error = %e,
+                    "PCAP storage init failed; continuing without full-traffic store");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut flow = FlowTable::new(cfg.flow_table.size_per_core, cfg.flow_table.expire_seconds);
+
+    // Per-worker nDPI detector. One instance per OS thread — libndpi is not
+    // re-entrant on the same module across threads.
+    let mut detector = Detector::new();
+    tracing::info!(
+        worker = worker_id,
+        ndpi_revision = Detector::revision(),
+        flow_ctx_bytes = detector.flow_ctx_size(),
+        "nDPI engine initialised"
+    );
+
+    // 重用 buffers，避免 hot path 分配
+    let mut frame_buf = vec![0u8; cfg.ipc.ring_slot_size];
+    let mut snap_buf: Vec<FlowSnapshot> = Vec::with_capacity(cfg.flow_table.size_per_core);
+
+    let snap_interval = Duration::from_millis(cfg.flow_table.snapshot_interval_ms);
+    let hb_interval = Duration::from_secs(1);
+    let mut last_snap = Instant::now();
+    let mut last_hb = Instant::now();
+
+    let snaplen = cfg.capture.snaplen;
+
+    // ─── Hot loop ─────────────────────────────────────────────────────────
+    while !stop.load(Ordering::Relaxed) {
+        // poll 阻塞 100ms：让 stop / timer 检查也能在低流量时发生
+        let has_data = ring.poll(100)?;
+
+        if has_data {
+            while let Some(block) = ring.next_block() {
+                metrics.blocks_processed.fetch_add(1, Ordering::Relaxed);
+
+                for frame in block.iter() {
+                    let ts_ns = frame.ts_sec as u64 * 1_000_000_000 + frame.ts_nsec as u64;
+                    metrics.rx_packets.fetch_add(1, Ordering::Relaxed);
+                    metrics.rx_bytes.fetch_add(frame.orig_len as u64, Ordering::Relaxed);
+
+                    // ── 全流量存储：先于解析写盘，保证真正"全量"（含解析失败/
+                    // 非 IP 帧）。写失败只计数，绝不影响抓包主路径。返回的
+                    // 位置信息留到确定 flow_hash 后再写索引（见下）。
+                    let mut pcap_loc: Option<crate::pcap::FrameLocation> = None;
+                    if let Some(w) = pcap.as_mut() {
+                        match w.write_frame(frame.data, frame.orig_len, ts_ns) {
+                            Ok(loc) => {
+                                metrics.pcap_packets.fetch_add(1, Ordering::Relaxed);
+                                metrics.pcap_bytes.fetch_add(frame.data.len() as u64, Ordering::Relaxed);
+                                pcap_loc = Some(loc);
+                            }
+                            Err(_) => { metrics.pcap_errors.fetch_add(1, Ordering::Relaxed); }
+                        }
+                    }
+
+                    let Some(parsed) = parser::parse(frame.data, ts_ns, frame.orig_len) else {
+                        metrics.parse_errors.fetch_add(1, Ordering::Relaxed);
+                        // 解析失败的包仍在 pcap 里，用 flow_hash=0 记索引
+                        // （无法按五元组检索，但保证索引与 .pcap 逐包对齐）。
+                        if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
+                            w.write_index(0, loc);
+                        }
+                        continue;
+                    };
+
+                    // 已知五元组 → 为该包写一条定长索引记录（L2-only 与正常包都走这里）。
+                    if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
+                        w.write_index(parsed.five_tuple.flow_hash(), loc);
+                    }
+
+                    // ── L2-only 帧（ARP/LLDP/STP等）：跳过流表和 nDPI，直接推 IPC ──
+                    if !parsed.has_l3 {
+                        let n = encode_packet_frame(
+                            &mut frame_buf, &parsed, snaplen,
+                            &Classification::default(), NDPI_FLAG_FIRST_PKT,
+                        );
+                        if n > 0 {
+                            if writer.try_push(&frame_buf[..n]).is_ok() {
+                                metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
+                            } else {
+                                metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        continue;
+                    }
+
+                    let is_new = flow.upsert(parsed.five_tuple, frame.orig_len, ts_ns);
+                    if is_new {
+                        flow.set_l2_info(&parsed.five_tuple, parsed.l2,
+                                         parsed.l3_proto, parsed.icmpv6_type, parsed.ipv6_ext_mask);
+                    }
+
+                    // ── nDPI classification ─────────────────────────────
+                    // Skip if already finalised: nDPI itself returns the
+                    // cached protocol after finalisation, but the function
+                    // call costs ~hundreds of ns. We short-circuit at the
+                    // Rust level once a flow is decided.
+                    let mut ndpi_flags: u16 = if is_new { NDPI_FLAG_FIRST_PKT } else { 0 };
+                    let cls: Classification = if let Some(st) = flow.ndpi_state_mut(&parsed.five_tuple) {
+                        if st.finalised {
+                            st.cls
+                        } else {
+                            let ip_slice = &parsed.bytes[parsed.ip_offset..];
+                            let c = detector.process(&mut st.ctx, ip_slice, ts_ns / 1_000_000);
+                            st.cls = c;
+                            // Snapshot the host_server_name while we still
+                            // own the FlowCtx. nDPI fills it incrementally
+                            // (CHLO → SNI; first DNS query; first HTTP
+                            // request line) so we update on every non-final
+                            // pass — once `is_final`, the value is stable
+                            // and we won't get another chance after we drop
+                            // the context below.
+                            if let Some(ctx) = st.ctx.as_ref() {
+                                if let Some(h) = detector.flow_host(ctx) {
+                                    let bytes = h.as_bytes();
+                                    let n = bytes.len().min(st.host.len() - 1);
+                                    st.host[..n].copy_from_slice(&bytes[..n]);
+                                    // NUL-terminate; remaining bytes were
+                                    // zero-initialised so we're done.
+                                    if n < st.host.len() {
+                                        st.host[n] = 0;
+                                    }
+                                }
+                            }
+                            if c.is_final {
+                                st.finalised = true;
+                                ndpi_flags |= NDPI_FLAG_FINAL;
+                                // Free the per-flow context — nDPI won't
+                                // produce new info, no need to hold ~1.5 KB.
+                                st.ctx = None;
+                            }
+                            c
+                        }
+                    } else {
+                        // upsert evicted the entry we just inserted — extremely
+                        // rare, treat as unknown.
+                        Classification::default()
+                    };
+
+                    let should_push = decide_sample(&cfg, is_new, &parsed);
+
+                    if should_push {
+                        let n = encode_packet_frame(&mut frame_buf, &parsed, snaplen, &cls, ndpi_flags);
+                        if n > 0 {
+                            if writer.try_push(&frame_buf[..n]).is_ok() {
+                                metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
+                            } else {
+                                metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+                // block dropped here → released to kernel + cursor advanced
+            }
+        }
+
+        // ─── 定时任务 ─────────────────────────────────────────────────────
+        let now = Instant::now();
+
+        if now.duration_since(last_snap) >= snap_interval {
+            push_flow_snapshots(&writer, &mut flow, &mut snap_buf, &metrics, now_ns());
+            metrics.flow_count.store(flow.len() as u64, Ordering::Relaxed);
+            last_snap = now;
+        }
+
+        if now.duration_since(last_hb) >= hb_interval {
+            push_heartbeat(&writer, worker_id, &metrics);
+            // 顺带从 kernel 读 drop 计数
+            if let Ok(stats) = ring.read_stats() {
+                if stats.tp_drops > 0 {
+                    tracing::warn!(
+                        worker = worker_id,
+                        kernel_drops = stats.tp_drops,
+                        kernel_pkts = stats.tp_packets,
+                        "kernel reports drops since last poll"
+                    );
+                }
+            }
+            last_hb = now;
+        }
+    }
+
+    tracing::info!(worker = worker_id, "worker stopping");
+    Ok(())
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Sampling decision
+// ───────────────────────────────────────────────────────────────────────────
+
+fn decide_sample(cfg: &Config, is_new: bool, _parsed: &ParsedPacket) -> bool {
+    match cfg.sample.strategy.as_str() {
+        "all" => true,
+        "first_n_per_flow" => {
+            // 简化版：新流必送，老流根据 flow stats 决定（暂时全送）。
+            // 真正的 first-N 计数器在 FlowStats 上加字段，M2 完善。
+            let _ = is_new;
+            true
+        }
+        _ => true,
+    }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Frame encoding into IPC wire format
+// ───────────────────────────────────────────────────────────────────────────
+
+fn encode_packet_frame(
+    buf: &mut [u8],
+    parsed: &ParsedPacket,
+    snaplen: usize,
+    cls: &Classification,
+    ndpi_flags: u16,
+) -> usize {
+    let cap_len = parsed.bytes.len().min(snaplen);
+    let payload_size = wire::PACKET_PAYLOAD_HEADER_SIZE + cap_len;
+    let total = wire::FRAME_HEADER_SIZE + payload_size;
+    if total > buf.len() {
+        return 0;
+    }
+
+    let hdr = wire::FrameHeader {
+        magic: wire::MAGIC,
+        version: wire::VERSION,
+        frame_type: wire::FrameType::Packet as u16,
+        flags: 0,
+        ts_ns: parsed.ts_ns,
+        payload_len: payload_size as u32,
+        flow_hash: parsed.five_tuple.flow_hash(),
+    };
+    // SAFETY: bounds checked above; buf has at least `total` bytes.
+    unsafe {
+        std::ptr::write_unaligned(buf.as_mut_ptr() as *mut wire::FrameHeader, hdr);
+    }
+
+    let l2f: u8 = (parsed.l2.is_broadcast as u8)
+        | ((parsed.l2.is_multicast as u8) << 1)
+        | ((parsed.has_l3 as u8) << 2);
+
+    let pp = wire::PacketPayload {
+        src_ip: parsed.five_tuple.src_ip,
+        dst_ip: parsed.five_tuple.dst_ip,
+        src_port: parsed.five_tuple.src_port,
+        dst_port: parsed.five_tuple.dst_port,
+        protocol: parsed.five_tuple.protocol,
+        is_v6: parsed.five_tuple.is_v6 as u8,
+        _pad: [0; 2],
+        orig_len: parsed.orig_len,
+        cap_len: cap_len as u32,
+        master_proto: cls.master_proto,
+        app_proto: cls.app_proto,
+        category: cls.category,
+        ndpi_flags,
+        ndpi_risk: cls.risk,
+        // v4 L2 fields
+        src_mac: parsed.l2.src_mac,
+        dst_mac: parsed.l2.dst_mac,
+        ether_type: parsed.l2.ether_type,
+        inner_ether_type: parsed.l2.inner_ether_type,
+        l2_proto: parsed.l2.l2_proto as u8,
+        vlan_depth: parsed.l2.vlan_depth,
+        vlan_id: parsed.l2.vlan_id,
+        l2_flags: l2f,
+        arp_op: parsed.l2.arp_op as u8,
+        l3_proto: parsed.l3_proto as u8,
+        icmpv6_type: parsed.icmpv6_type as u8,
+        arp_sender_ip: parsed.l2.arp_sender_ip,
+        arp_target_ip: parsed.l2.arp_target_ip,
+        ipv6_ext_mask: parsed.ipv6_ext_mask,
+        _pad3: [0; 3],
+    };
+    // SAFETY: bounds checked; correct offset.
+    unsafe {
+        std::ptr::write_unaligned(
+            buf.as_mut_ptr().add(wire::FRAME_HEADER_SIZE) as *mut wire::PacketPayload,
+            pp,
+        );
+    }
+
+    let bytes_off = wire::FRAME_HEADER_SIZE + wire::PACKET_PAYLOAD_HEADER_SIZE;
+    buf[bytes_off..bytes_off + cap_len].copy_from_slice(&parsed.bytes[..cap_len]);
+    total
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Flow snapshot + heartbeat push
+// ───────────────────────────────────────────────────────────────────────────
+
+fn push_flow_snapshots(
+    writer: &IpcWriter,
+    flow: &mut FlowTable,
+    out: &mut Vec<FlowSnapshot>,
+    metrics: &Metrics,
+    now_ns: u64,
+) {
+    flow.drain_into(out, now_ns);
+    if out.is_empty() {
+        return;
+    }
+
+    let entry_size = wire::FLOW_SNAPSHOT_ENTRY_SIZE;
+    let frame_size = wire::FRAME_HEADER_SIZE + entry_size;
+    let mut buf = vec![0u8; frame_size];
+
+    for s in out.iter() {
+        let hdr = wire::FrameHeader {
+            magic: wire::MAGIC,
+            version: wire::VERSION,
+            frame_type: wire::FrameType::FlowSnapshot as u16,
+            flags: 0,
+            ts_ns: now_ns,
+            payload_len: entry_size as u32,
+            flow_hash: s.key.flow_hash(),
+        };
+        // SAFETY: buf is sized exactly `frame_size`.
+        unsafe {
+            std::ptr::write_unaligned(buf.as_mut_ptr() as *mut wire::FrameHeader, hdr);
+        }
+
+        let entry = wire::FlowSnapshotEntry {
+            src_ip: s.key.src_ip,
+            dst_ip: s.key.dst_ip,
+            src_port: s.key.src_port,
+            dst_port: s.key.dst_port,
+            protocol: s.key.protocol,
+            is_v6: s.key.is_v6 as u8,
+            _pad: [0; 4],
+            packets: s.packets,
+            bytes: s.bytes,
+            first_seen_ns: s.first_seen_ns,
+            last_seen_ns: s.last_seen_ns,
+            master_proto: s.cls.master_proto,
+            app_proto: s.cls.app_proto,
+            category: s.cls.category,
+            ndpi_flags: if s.cls.is_final { NDPI_FLAG_FINAL } else { 0 },
+            ndpi_risk: s.cls.risk,
+            host: s.host,
+            // v4 L2 fields from cached first-packet info
+            src_mac: s.l2.src_mac,
+            dst_mac: s.l2.dst_mac,
+            ether_type: s.l2.ether_type,
+            inner_ether_type: s.l2.inner_ether_type,
+            l2_proto: s.l2.l2_proto as u8,
+            vlan_depth: s.l2.vlan_depth,
+            vlan_id: s.l2.vlan_id,
+            l2_flags: (s.l2.is_broadcast as u8)
+                | ((s.l2.is_multicast as u8) << 1)
+                | (1u8 << 2), // has_l3 always true for flow table entries
+            l3_proto: s.l3_proto as u8,
+            icmpv6_type: s.icmpv6_type as u8,
+            ipv6_ext_mask: s.ipv6_ext_mask,
+        };
+        // SAFETY: offset within buf.
+        unsafe {
+            std::ptr::write_unaligned(
+                buf.as_mut_ptr().add(wire::FRAME_HEADER_SIZE) as *mut wire::FlowSnapshotEntry,
+                entry,
+            );
+        }
+
+        if writer.try_push(&buf).is_err() {
+            metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+fn push_heartbeat(writer: &IpcWriter, worker_id: u32, metrics: &Metrics) {
+    let payload_size = wire::HEARTBEAT_PAYLOAD_SIZE;
+    let total = wire::FRAME_HEADER_SIZE + payload_size;
+    let mut buf = vec![0u8; total];
+
+    let snap = metrics.snapshot();
+    let hdr = wire::FrameHeader {
+        magic: wire::MAGIC,
+        version: wire::VERSION,
+        frame_type: wire::FrameType::Heartbeat as u16,
+        flags: 0,
+        ts_ns: now_ns(),
+        payload_len: payload_size as u32,
+        flow_hash: 0,
+    };
+    // SAFETY: bounds checked.
+    unsafe {
+        std::ptr::write_unaligned(buf.as_mut_ptr() as *mut wire::FrameHeader, hdr);
+    }
+
+    let hb = wire::HeartbeatPayload {
+        worker_id,
+        _pad: 0,
+        rx_packets: snap.rx_packets,
+        rx_bytes: snap.rx_bytes,
+        ipc_pushed: snap.ipc_pushed,
+        ipc_drops: snap.ipc_drops,
+        flow_count: snap.flow_count,
+    };
+    // SAFETY: offset within buf.
+    unsafe {
+        std::ptr::write_unaligned(
+            buf.as_mut_ptr().add(wire::FRAME_HEADER_SIZE) as *mut wire::HeartbeatPayload,
+            hb,
+        );
+    }
+
+    let _ = writer.try_push(&buf);
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Utilities
+// ───────────────────────────────────────────────────────────────────────────
+
+fn pin_to_cpu(cpu: usize) {
+    if let Some(cores) = core_affinity::get_core_ids() {
+        if let Some(c) = cores.into_iter().find(|c| c.id == cpu) {
+            if !core_affinity::set_for_current(c) {
+                tracing::warn!(cpu, "failed to pin worker to CPU");
+            }
+        } else {
+            tracing::warn!(cpu, "CPU id not available, worker will float");
+        }
+    }
+}
+
+fn now_ns() -> u64 {
+    use std::time::SystemTime;
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}

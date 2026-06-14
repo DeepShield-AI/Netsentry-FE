@@ -1,0 +1,330 @@
+package main
+
+// config.go — single source of truth for every agent hyperparameter.
+//
+// The agent reads configs/agent.yaml at startup (path via --config). Every
+// tunable lives here: in-memory ring sizes, ClickHouse batch/queue knobs,
+// row-count retention caps, IPC poll intervals, alert TTL, etc.
+//
+// Precedence: explicit CLI flag > agent.yaml value > built-in default.
+// Flag overrides are applied in main() via flag.Visit so that only flags
+// the user actually passed win over the file.
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	yaml "go.yaml.in/yaml/v3"
+)
+
+// AgentConfig mirrors configs/agent.yaml. Unknown YAML keys are ignored so
+// the file can keep forward-looking sections (manager/ml/...) the agent
+// doesn't consume yet.
+type AgentConfig struct {
+	Agent struct {
+		Listen   string `yaml:"listen"`
+		TenantID string `yaml:"tenant_id"`
+		ProbeID  string `yaml:"probe_id"`
+		LogLevel string `yaml:"log_level"`
+		// Iface is the capture network interface; used to classify the
+		// link MEDIA (ethernet/wifi/cellular/...). Empty = media unknown.
+		Iface string `yaml:"iface"`
+	} `yaml:"agent"`
+
+	IPC struct {
+		ShmDir          string `yaml:"shm_dir"`
+		PollIdleUs      int    `yaml:"poll_idle_us"`
+		RescanIntervalS int    `yaml:"rescan_interval_s"`
+	} `yaml:"ipc"`
+
+	// PCAP is the full-traffic storage read side. The capture sidecar
+	// writes rotating PCAP segments here (see capture.toml [storage]); the
+	// agent reads them to report stats and serve per-IP extraction/download.
+	PCAP struct {
+		Dir          string `yaml:"dir"`            // segment directory (shared with capture storage.dir)
+		MaxExtractMB int    `yaml:"max_extract_mb"` // cap on a single /pcap/extract download
+	} `yaml:"pcap"`
+
+	// Flowfeat drives the lzprobe-based flow-feature extractor (probe/flowfeat/):
+	// a timer-driven worker that full-batch processes sealed PCAP segments and
+	// ingests per-connection feature vectors into the flow_features table.
+	// All extractor hyperparameters are configurable here.
+	Flowfeat struct {
+		Enabled         bool   `yaml:"enabled"`               // off by default (needs the built binary + ClickHouse)
+		BinPath         string `yaml:"bin_path"`              // path to the siteguard-flowfeat binary; empty disables
+		IntervalSeconds int    `yaml:"interval_seconds"`      // full-batch cadence
+		WorkDir         string `yaml:"work_dir"`              // scratch dir for per-segment conn.log + processed-state file
+		MaxSegsPerTick  int    `yaml:"max_segments_per_tick"` // 0 = process every new sealed segment each tick
+		// ── extractor hyperparameters (passed to the binary) ──────────────
+		UDPTimeoutS  int `yaml:"udp_timeout_s"`  // UDP flow idle timeout
+		ConnTimeoutS int `yaml:"conn_timeout_s"` // TCP/other connection cleanup timeout
+		FFTTopN      int `yaml:"fft_top_n"`      // number of top IAT FFT frequency features
+	} `yaml:"flowfeat"`
+
+	// Cache holds the in-memory ring capacities (number of entries kept
+	// for the live "since boot" views). Rounded up to a power of two.
+	Cache struct {
+		DNS      int `yaml:"dns"`
+		HTTP     int `yaml:"http"`
+		ICMP     int `yaml:"icmp"`
+		TLS      int `yaml:"tls"`
+		Alerts   int `yaml:"alerts"`
+		Flows    int `yaml:"flows"`
+		L2Events int `yaml:"l2_events"`
+		DNSTx    int `yaml:"dns_tx"`
+		HTTPTx   int `yaml:"http_tx"`
+	} `yaml:"cache"`
+
+	Alert struct {
+		TTLSeconds int `yaml:"ttl_seconds"`
+	} `yaml:"alert"`
+
+	Store struct {
+		L2Frames   bool `yaml:"l2_frames"`
+		ClickHouse struct {
+			Endpoint        string `yaml:"endpoint"`
+			Database        string `yaml:"database"`
+			Username        string `yaml:"username"`
+			Password        string `yaml:"password"`
+			QueueCap        int    `yaml:"queue_cap"`
+			BatchRows       int    `yaml:"batch_rows"`
+			FlushIntervalMs int    `yaml:"flush_interval_ms"`
+			DialTimeoutS    int    `yaml:"dial_timeout_s"`
+		} `yaml:"clickhouse"`
+		// Retention enforces a per-table maximum row count (newest rows
+		// kept, oldest pruned). 0 / missing = unlimited for that table.
+		Retention struct {
+			Enabled         bool           `yaml:"enabled"`
+			IntervalSeconds int            `yaml:"interval_seconds"`
+			MaxRows         map[string]int `yaml:"max_rows"`
+		} `yaml:"retention"`
+	} `yaml:"store"`
+}
+
+// DefaultAgentConfig returns the built-in defaults used when agent.yaml is
+// missing a value (or the file itself is absent).
+func DefaultAgentConfig() AgentConfig {
+	var c AgentConfig
+	c.Agent.Listen = ":7080"
+	c.Agent.TenantID = "default"
+	c.Agent.ProbeID = "" // resolved to probe-<hostname> at use site
+	c.Agent.LogLevel = "info"
+
+	c.IPC.ShmDir = "/dev/shm/siteguard"
+	c.IPC.PollIdleUs = 100
+	c.IPC.RescanIntervalS = 5
+
+	c.PCAP.Dir = "/var/lib/siteguard/pcap"
+	c.PCAP.MaxExtractMB = 200
+
+	c.Flowfeat.Enabled = false
+	c.Flowfeat.BinPath = ""
+	c.Flowfeat.IntervalSeconds = 300
+	c.Flowfeat.WorkDir = "/var/lib/siteguard/flowfeat"
+	c.Flowfeat.MaxSegsPerTick = 0
+	c.Flowfeat.UDPTimeoutS = 30
+	c.Flowfeat.ConnTimeoutS = 3600
+	c.Flowfeat.FFTTopN = 10
+
+	c.Cache.DNS = 2048
+	c.Cache.HTTP = 2048
+	c.Cache.ICMP = 1024
+	c.Cache.TLS = 2048
+	c.Cache.Alerts = 1024
+	c.Cache.Flows = 4096
+	c.Cache.L2Events = 512
+	c.Cache.DNSTx = 2048
+	c.Cache.HTTPTx = 2048
+
+	c.Alert.TTLSeconds = 60
+
+	c.Store.L2Frames = true
+	c.Store.ClickHouse.Endpoint = "tcp://127.0.0.1:9000"
+	c.Store.ClickHouse.Database = "siteguard"
+	c.Store.ClickHouse.Username = "default"
+	c.Store.ClickHouse.Password = ""
+	c.Store.ClickHouse.QueueCap = 4096
+	c.Store.ClickHouse.BatchRows = 5000
+	c.Store.ClickHouse.FlushIntervalMs = 1000
+	c.Store.ClickHouse.DialTimeoutS = 5
+
+	c.Store.Retention.Enabled = true
+	c.Store.Retention.IntervalSeconds = 300
+	c.Store.Retention.MaxRows = map[string]int{
+		"session_flows":     5_000_000,
+		"l2_frames":         2_000_000,
+		"dns_sessions":      2_000_000,
+		"http_sessions":     2_000_000,
+		"tls_sessions":      1_000_000,
+		"icmp_sessions":     500_000,
+		"dns_transactions":  2_000_000,
+		"http_transactions": 2_000_000,
+		"alert_logs":        1_000_000,
+	}
+	return c
+}
+
+// loadAgentConfig reads `path` and overlays it on the defaults. A missing
+// file is not an error — defaults are used and a notice is logged by the
+// caller. Zero-valued fields in the YAML fall back to defaults via merge.
+func loadAgentConfig(path string) (AgentConfig, error) {
+	cfg := DefaultAgentConfig()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return cfg, os.ErrNotExist
+		}
+		return cfg, err
+	}
+	// Unmarshal onto a fresh struct, then merge non-zero fields onto the
+	// defaults. yaml.Unmarshal already leaves untouched keys at their zero
+	// value; we treat zero as "use default" for the scalar tunables.
+	var file AgentConfig
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		return cfg, fmt.Errorf("parse %s: %w", path, err)
+	}
+	mergeAgentConfig(&cfg, &file)
+
+	// Booleans need an absent-vs-explicit-false distinction that the merged
+	// scalar struct can't express; decode them through a pointer overlay.
+	var b struct {
+		Store struct {
+			L2Frames  *bool `yaml:"l2_frames"`
+			Retention struct {
+				Enabled *bool `yaml:"enabled"`
+			} `yaml:"retention"`
+		} `yaml:"store"`
+		Flowfeat struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"flowfeat"`
+	}
+	if err := yaml.Unmarshal(data, &b); err == nil {
+		if b.Store.L2Frames != nil {
+			cfg.Store.L2Frames = *b.Store.L2Frames
+		}
+		if b.Store.Retention.Enabled != nil {
+			cfg.Store.Retention.Enabled = *b.Store.Retention.Enabled
+		}
+		if b.Flowfeat.Enabled != nil {
+			cfg.Flowfeat.Enabled = *b.Flowfeat.Enabled
+		}
+	}
+	return cfg, nil
+}
+
+// mergeAgentConfig overlays non-zero values from `f` onto `c` (the defaults).
+func mergeAgentConfig(c, f *AgentConfig) {
+	str := func(dst *string, v string) {
+		if strings.TrimSpace(v) != "" {
+			*dst = v
+		}
+	}
+	pos := func(dst *int, v int) {
+		if v > 0 {
+			*dst = v
+		}
+	}
+
+	str(&c.Agent.Listen, f.Agent.Listen)
+	str(&c.Agent.TenantID, f.Agent.TenantID)
+	str(&c.Agent.ProbeID, f.Agent.ProbeID)
+	str(&c.Agent.LogLevel, f.Agent.LogLevel)
+	str(&c.Agent.Iface, f.Agent.Iface)
+
+	str(&c.IPC.ShmDir, f.IPC.ShmDir)
+	pos(&c.IPC.PollIdleUs, f.IPC.PollIdleUs)
+	pos(&c.IPC.RescanIntervalS, f.IPC.RescanIntervalS)
+
+	str(&c.PCAP.Dir, f.PCAP.Dir)
+	pos(&c.PCAP.MaxExtractMB, f.PCAP.MaxExtractMB)
+
+	// Flowfeat.Enabled (bool) handled via pointer overlay in loadAgentConfig.
+	str(&c.Flowfeat.BinPath, f.Flowfeat.BinPath)
+	pos(&c.Flowfeat.IntervalSeconds, f.Flowfeat.IntervalSeconds)
+	str(&c.Flowfeat.WorkDir, f.Flowfeat.WorkDir)
+	pos(&c.Flowfeat.MaxSegsPerTick, f.Flowfeat.MaxSegsPerTick)
+	pos(&c.Flowfeat.UDPTimeoutS, f.Flowfeat.UDPTimeoutS)
+	pos(&c.Flowfeat.ConnTimeoutS, f.Flowfeat.ConnTimeoutS)
+	pos(&c.Flowfeat.FFTTopN, f.Flowfeat.FFTTopN)
+
+	pos(&c.Cache.DNS, f.Cache.DNS)
+	pos(&c.Cache.HTTP, f.Cache.HTTP)
+	pos(&c.Cache.ICMP, f.Cache.ICMP)
+	pos(&c.Cache.TLS, f.Cache.TLS)
+	pos(&c.Cache.Alerts, f.Cache.Alerts)
+	pos(&c.Cache.Flows, f.Cache.Flows)
+	pos(&c.Cache.L2Events, f.Cache.L2Events)
+	pos(&c.Cache.DNSTx, f.Cache.DNSTx)
+	pos(&c.Cache.HTTPTx, f.Cache.HTTPTx)
+
+	pos(&c.Alert.TTLSeconds, f.Alert.TTLSeconds)
+
+	// store.l2_frames and store.retention.enabled (bools) are handled
+	// separately via a pointer overlay in loadAgentConfig.
+
+	str(&c.Store.ClickHouse.Endpoint, f.Store.ClickHouse.Endpoint)
+	str(&c.Store.ClickHouse.Database, f.Store.ClickHouse.Database)
+	str(&c.Store.ClickHouse.Username, f.Store.ClickHouse.Username)
+	if f.Store.ClickHouse.Password != "" {
+		c.Store.ClickHouse.Password = f.Store.ClickHouse.Password
+	}
+	pos(&c.Store.ClickHouse.QueueCap, f.Store.ClickHouse.QueueCap)
+	pos(&c.Store.ClickHouse.BatchRows, f.Store.ClickHouse.BatchRows)
+	pos(&c.Store.ClickHouse.FlushIntervalMs, f.Store.ClickHouse.FlushIntervalMs)
+	pos(&c.Store.ClickHouse.DialTimeoutS, f.Store.ClickHouse.DialTimeoutS)
+
+	// Retention.Enabled handled via pointer overlay in loadAgentConfig.
+	pos(&c.Store.Retention.IntervalSeconds, f.Store.Retention.IntervalSeconds)
+	if len(f.Store.Retention.MaxRows) > 0 {
+		c.Store.Retention.MaxRows = f.Store.Retention.MaxRows
+	}
+}
+
+// dsn builds a clickhouse:// DSN from the store.clickhouse section. Returns
+// "" when no endpoint is configured (→ persistence disabled).
+func (c AgentConfig) dsn() string {
+	ep := strings.TrimSpace(c.Store.ClickHouse.Endpoint)
+	if ep == "" {
+		return ""
+	}
+	// endpoint is "tcp://host:port" (or "host:port"); strip any scheme.
+	hostport := ep
+	if i := strings.Index(hostport, "://"); i >= 0 {
+		hostport = hostport[i+3:]
+	}
+	user := c.Store.ClickHouse.Username
+	if user == "" {
+		user = "default"
+	}
+	db := c.Store.ClickHouse.Database
+	if db == "" {
+		db = "siteguard"
+	}
+	pass := url.QueryEscape(c.Store.ClickHouse.Password)
+	return fmt.Sprintf("clickhouse://%s:%s@%s/%s", url.QueryEscape(user), pass, hostport, db)
+}
+
+func (c AgentConfig) flushInterval() time.Duration {
+	return time.Duration(c.Store.ClickHouse.FlushIntervalMs) * time.Millisecond
+}
+func (c AgentConfig) dialTimeout() time.Duration {
+	return time.Duration(c.Store.ClickHouse.DialTimeoutS) * time.Second
+}
+func (c AgentConfig) pollIdle() time.Duration {
+	return time.Duration(c.IPC.PollIdleUs) * time.Microsecond
+}
+func (c AgentConfig) rescanInterval() time.Duration {
+	return time.Duration(c.IPC.RescanIntervalS) * time.Second
+}
+func (c AgentConfig) alertTTL() time.Duration {
+	return time.Duration(c.Alert.TTLSeconds) * time.Second
+}
+func (c AgentConfig) retentionInterval() time.Duration {
+	return time.Duration(c.Store.Retention.IntervalSeconds) * time.Second
+}
+func (c AgentConfig) flowfeatInterval() time.Duration {
+	return time.Duration(c.Flowfeat.IntervalSeconds) * time.Second
+}

@@ -1,0 +1,234 @@
+//! 流表（per-core，五元组 → 统计）。
+//!
+//! 由 PACKET_FANOUT_CPU 保证同一五元组永远落同一 worker，
+//! 因此本表无锁、无原子操作、单线程独享。
+
+use hashbrown::HashMap;
+
+use crate::ndpi::{Classification, FlowCtx};
+use crate::parser::{FiveTuple, Icmpv6Type, L2Info, L3Proto};
+
+/// Per-flow nDPI state. Held alongside FlowStats so we get one hashmap
+/// lookup per packet (not two). When the `ndpi` feature is disabled,
+/// `FlowCtx` is a zero-sized stub and this struct degenerates to ~0 bytes
+/// beyond the Option discriminant + Classification (small POD).
+pub struct NdpiState {
+    /// Lazily allocated per-flow context (~1.5 KB). None until first
+    /// packet of the flow.
+    pub ctx: Option<Box<FlowCtx>>,
+    /// Last classification from nDPI (cached on the flow so we don't have
+    /// to re-extract every packet).
+    pub cls: Classification,
+    /// True once nDPI committed to a final classification; the worker
+    /// stops feeding subsequent packets to nDPI for this flow.
+    pub finalised: bool,
+    /// Cached `ndpi_flow.host_server_name` after the first DPI pass.
+    /// NUL-padded; empty (`host[0] == 0`) when nDPI hasn't seen a hostname
+    /// yet (e.g. early in the handshake or for protocols without one).
+    pub host: [u8; 96],
+}
+
+impl Default for NdpiState {
+    fn default() -> Self {
+        Self {
+            ctx: None,
+            cls: Classification::default(),
+            finalised: false,
+            host: [0u8; 96],
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct FlowStats {
+    pub packets: u64,
+    pub bytes: u64,
+    pub first_seen_ns: u64,
+    pub last_seen_ns: u64,
+    pub ndpi: NdpiState,
+    /// L2 info from the first packet of this flow (cached once on creation).
+    pub l2: L2Info,
+    /// L3 protocol classification (cached from first packet).
+    pub l3_proto: L3Proto,
+    /// ICMPv6 message type (cached from first packet).
+    pub icmpv6_type: Icmpv6Type,
+    /// IPv6 extension header bitmask.
+    pub ipv6_ext_mask: u8,
+}
+
+#[derive(Clone, Copy)]
+pub struct FlowSnapshot {
+    pub key: FiveTuple,
+    pub packets: u64,
+    pub bytes: u64,
+    pub first_seen_ns: u64,
+    pub last_seen_ns: u64,
+    /// Last nDPI classification observed for the flow (may be UNKNOWN if
+    /// nDPI hadn't decided yet by the time of the snapshot).
+    pub cls: Classification,
+    /// Cached `host_server_name` extracted by nDPI. NUL-padded.
+    pub host: [u8; 96],
+    /// L2 info from the first packet of this flow.
+    pub l2: L2Info,
+    /// L3 protocol classification.
+    pub l3_proto: L3Proto,
+    /// ICMPv6 message type.
+    pub icmpv6_type: Icmpv6Type,
+    /// IPv6 extension header bitmask.
+    pub ipv6_ext_mask: u8,
+}
+
+pub struct FlowTable {
+    map: HashMap<FiveTuple, FlowStats>,
+    capacity: usize,
+    expire_ns: u64,
+    /// 上次惰性清理的扫描位置（下次从这里继续），避免每次都从头扫
+    evict_cursor: usize,
+}
+
+impl FlowTable {
+    pub fn new(capacity: usize, expire_seconds: u64) -> Self {
+        Self {
+            map: HashMap::with_capacity(capacity),
+            capacity,
+            expire_ns: expire_seconds.saturating_mul(1_000_000_000),
+            evict_cursor: 0,
+        }
+    }
+
+    /// 插入或更新。返回 true 表示新流。
+    pub fn upsert(&mut self, key: FiveTuple, bytes: u32, ts_ns: u64) -> bool {
+        if let Some(s) = self.map.get_mut(&key) {
+            s.packets += 1;
+            s.bytes += bytes as u64;
+            s.last_seen_ns = ts_ns;
+            return false;
+        }
+        if self.map.len() >= self.capacity {
+            self.evict_one(ts_ns);
+        }
+        let mut fs = FlowStats::default();
+        fs.packets = 1;
+        fs.bytes = bytes as u64;
+        fs.first_seen_ns = ts_ns;
+        fs.last_seen_ns = ts_ns;
+        self.map.insert(key, fs);
+        true
+    }
+
+    /// 缓存首包的 L2 和 L3 解析信息到流记录（仅在新流时调用一次）。
+    pub fn set_l2_info(&mut self, key: &FiveTuple, l2: L2Info,
+                       l3_proto: L3Proto, icmpv6_type: Icmpv6Type, ipv6_ext_mask: u8) {
+        if let Some(s) = self.map.get_mut(key) {
+            s.l2 = l2;
+            s.l3_proto = l3_proto;
+            s.icmpv6_type = icmpv6_type;
+            s.ipv6_ext_mask = ipv6_ext_mask;
+        }
+    }
+
+    /// 取一个流的可变 nDPI 状态。Worker 在 upsert 之后调一次。
+    /// 假设 key 之前已 upsert 过；返回 None 仅在被 evict 的并发场景下出现。
+    #[inline]
+    pub fn ndpi_state_mut(&mut self, key: &FiveTuple) -> Option<&mut NdpiState> {
+        self.map.get_mut(key).map(|s| &mut s.ndpi)
+    }
+
+    /// 删一个过期项；若无过期项则强删 cursor 处的一项（避免 OOM）。
+    fn evict_one(&mut self, now_ns: u64) {
+        let cutoff = now_ns.saturating_sub(self.expire_ns);
+        let mut victim: Option<FiveTuple> = None;
+        let mut scanned = 0usize;
+        const SCAN_LIMIT: usize = 64;
+        for (k, v) in self.map.iter().skip(self.evict_cursor) {
+            scanned += 1;
+            if v.last_seen_ns < cutoff {
+                victim = Some(*k);
+                break;
+            }
+            if scanned >= SCAN_LIMIT {
+                victim = Some(*k); // 强删
+                break;
+            }
+        }
+        self.evict_cursor = (self.evict_cursor + scanned) % self.capacity.max(1);
+        if let Some(k) = victim {
+            self.map.remove(&k);
+        } else if let Some((&k, _)) = self.map.iter().next() {
+            self.map.remove(&k); // fallback
+        }
+    }
+
+    /// 把当前所有流写进 `out`，同时清理过期流。
+    pub fn drain_into(&mut self, out: &mut Vec<FlowSnapshot>, now_ns: u64) {
+        let cutoff = now_ns.saturating_sub(self.expire_ns);
+        out.clear();
+        out.reserve(self.map.len());
+        let mut to_remove: Vec<FiveTuple> = Vec::new();
+        for (k, v) in self.map.iter() {
+            out.push(FlowSnapshot {
+                key: *k,
+                packets: v.packets,
+                bytes: v.bytes,
+                first_seen_ns: v.first_seen_ns,
+                last_seen_ns: v.last_seen_ns,
+                cls: v.ndpi.cls,
+                host: v.ndpi.host,
+                l2: v.l2,
+                l3_proto: v.l3_proto,
+                icmpv6_type: v.icmpv6_type,
+                ipv6_ext_mask: v.ipv6_ext_mask,
+            });
+            if v.last_seen_ns < cutoff {
+                to_remove.push(*k);
+            }
+        }
+        for k in to_remove {
+            self.map.remove(&k);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ft(port: u16) -> FiveTuple {
+        FiveTuple {
+            src_ip: [1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            dst_ip: [5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            src_port: port,
+            dst_port: 80,
+            protocol: 6,
+            is_v6: false,
+        }
+    }
+
+    #[test]
+    fn upsert_aggregates() {
+        let mut t = FlowTable::new(100, 60);
+        assert!(t.upsert(ft(1), 100, 1_000));
+        assert!(!t.upsert(ft(1), 200, 2_000));
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn drain_removes_expired() {
+        let mut t = FlowTable::new(100, 1);
+        t.upsert(ft(1), 100, 1_000_000_000);
+        t.upsert(ft(2), 100, 5_000_000_000);
+        let mut out = Vec::new();
+        t.drain_into(&mut out, 10_000_000_000);
+        assert_eq!(out.len(), 2);
+        // After drain at t=10s, both are expired (>1s old) → removed
+        assert_eq!(t.len(), 0);
+    }
+}

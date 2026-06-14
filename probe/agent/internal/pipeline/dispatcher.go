@@ -1,0 +1,646 @@
+// dispatcher.go: M1 实现 — 把 IPC frame 路由到 parser，把解析结果存到 cache。
+//
+// 设计原则：
+//   - 同步执行，handler 内完成解析；不 spawn goroutine（避免 NetVisor 的"每包
+//     5-7 个 goroutine"反模式）。
+//   - 解析失败静默丢弃（绝大多数包不是 DNS/HTTP），错误数走 metrics 计数器。
+//   - PacketFrame.Bytes 是 mmap 借用，handler 退出即失效；parser 同步消费没问题，
+//     但塞进 cache 的 *model.Session 不能引用任何 mmap 字节（Session 只有结构化
+//     字段，没有 raw bytes，天然安全）。
+//
+// 不在这层做的事：
+//   - TCP 流重组（M1-S2 单独包 reassembly/）
+//   - 异步 worker pool（M2 引入：当 store/alert 加重后再拆 channel）
+//   - intel 黑名单 lookup（M1 的下一步，在这个 dispatcher 里加一行调用即可）
+
+package pipeline
+
+import (
+	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"siteguard/probe/agent/internal/alert"
+	"siteguard/probe/agent/internal/cache"
+	"siteguard/probe/agent/internal/correlate"
+	"siteguard/probe/agent/internal/intel"
+	"siteguard/probe/agent/internal/ipc"
+	"siteguard/probe/agent/internal/parser"
+	"siteguard/probe/agent/internal/reassembly"
+	"siteguard/probe/agent/internal/store"
+	"siteguard/probe/agent/pkg/model"
+)
+
+// Caches 持有按协议分类的 ring buffer。容量在 New 时配置。
+type Caches struct {
+	DNS    *cache.Ring[model.Session]
+	HTTP   *cache.Ring[model.Session]
+	ICMP   *cache.Ring[model.Session]
+	TLS    *cache.Ring[model.Session] // M1-S2: 经 reassembly 后解析的 TLS 会话
+	Alerts *cache.Ring[model.Alert]   // M1-S3: 最近告警，供 dashboard 直接查看
+
+	// M1-S3.1: Flows ring caches all nDPI-classified flows. This is what
+	// surfaces the long tail of protocols (SSH/QUIC/SMB/Tor/...) that the
+	// agent does not have a dedicated parser for — nDPI gave us a name
+	// and we want the dashboard to display it.
+	Flows *cache.Ring[model.Flow]
+
+	// L2Events is a dedicated ring for L2-only frames (ARP/LLDP/STP/EAPOL
+	// etc.) that have no IP layer. These are per-packet events, much rarer
+	// than flow snapshots, so they need their own ring to avoid being
+	// immediately overwritten by the flood of IP flow snapshots.
+	L2Events *cache.Ring[model.Flow]
+
+	// M1-S3.2: paired request/response transactions. Populated by the
+	// correlator after every successful query+response match (or TTL
+	// timeout). DNSTx is keyed on (5-tuple, txid); HTTPTx pairs FIFO
+	// within a TCP flow.
+	DNSTx  *cache.Ring[model.DNSTransaction]
+	HTTPTx *cache.Ring[model.HTTPTransaction]
+}
+
+// CacheCaps holds every in-memory ring capacity. All fields are entry
+// counts; zero values are clamped to a small default by NewCachesFrom.
+type CacheCaps struct {
+	DNS, HTTP, ICMP, TLS, Alerts, Flows, L2Events, DNSTx, HTTPTx int
+}
+
+// NewCachesFrom builds the ring set from an explicit capacity struct. This
+// is the config-driven entrypoint used by the agent; capacities come from
+// agent.yaml's `cache:` section.
+func NewCachesFrom(c CacheCaps) *Caches {
+	d := func(v, def int) int {
+		if v <= 0 {
+			return def
+		}
+		return v
+	}
+	return &Caches{
+		DNS:      cache.New[model.Session](d(c.DNS, 1024)),
+		HTTP:     cache.New[model.Session](d(c.HTTP, 1024)),
+		ICMP:     cache.New[model.Session](d(c.ICMP, 512)),
+		TLS:      cache.New[model.Session](d(c.TLS, 1024)),
+		Alerts:   cache.New[model.Alert](d(c.Alerts, 512)),
+		Flows:    cache.New[model.Flow](d(c.Flows, 4096)),
+		L2Events: cache.New[model.Flow](d(c.L2Events, 512)),
+		DNSTx:    cache.New[model.DNSTransaction](d(c.DNSTx, 1024)),
+		HTTPTx:   cache.New[model.HTTPTransaction](d(c.HTTPTx, 1024)),
+	}
+}
+
+// NewCaches 创建一组 ring，按协议分类。容量自动向上取整到 2 的幂。
+// 保留旧签名供测试使用；L2Events/DNSTx/HTTPTx 取派生默认值。
+func NewCaches(dnsCap, httpCap, icmpCap, tlsCap, alertCap, flowCap int) *Caches {
+	return NewCachesFrom(CacheCaps{
+		DNS: dnsCap, HTTP: httpCap, ICMP: icmpCap, TLS: tlsCap,
+		Alerts: alertCap, Flows: flowCap,
+		L2Events: 512, DNSTx: dnsCap, HTTPTx: httpCap,
+	})
+}
+
+// Stats 是 dispatcher 暴露的累计计数器，atomic 安全。
+type Stats struct {
+	Packets     atomic.Uint64 // IPC OnPacket 调用次数
+	Bytes       atomic.Uint64 // 累计 OrigLen
+	Flows       atomic.Uint64 // FlowSnapshot 帧
+	Heartbeats  atomic.Uint64 // Heartbeat 帧
+	DNSParsed   atomic.Uint64 // 成功解析的 DNS 包数
+	HTTPParsed  atomic.Uint64
+	ICMPParsed  atomic.Uint64
+	TLSParsed   atomic.Uint64 // M1-S2: 经 reassembly 后解析的 TLS handshake 数
+	ParseErrors atomic.Uint64 // parser 返回的非 ErrNot* 错误（真正的格式错误）
+
+	// nDPI (wire v2). All zero when capture is built without the `ndpi` feature.
+	DNSTxPaired      atomic.Uint64 // DNS query+response 成功配对
+	DNSTxTimeout     atomic.Uint64 // DNS query 超时未收到 response
+	HTTPTxPaired     atomic.Uint64 // HTTP request+response 成功配对
+	HTTPTxTimeout    atomic.Uint64 // HTTP request 超时未收到 response
+	NdpiClassified   atomic.Uint64 // 数据包带非 0 app_proto
+	NdpiFinal        atomic.Uint64 // 数据包被 capture 端标记为 FINAL（首次分类完成）
+	NdpiRiskFlagged  atomic.Uint64 // 数据包带 NDPI_RISK_* 非 0
+	AlertsEmitted    atomic.Uint64 // 派发到 store 的告警数（经 limiter 通过）
+	AlertsSuppressed atomic.Uint64 // 被 (flow,rule) limiter 抑制的告警数
+
+	// Per-(master_proto, app_proto) packet counters. Keyed on uint32 =
+	// (master<<16 | app), values are *atomic.Uint64. Bounded by the number
+	// of distinct (master, app) pairs nDPI ever emits (~hundreds total).
+	NdpiProtoCounts sync.Map
+
+	LastHbWorker atomic.Uint32
+	LastHbRxPkts atomic.Uint64
+}
+
+// IncNdpiProto bumps the per-(master, app) counter and returns the new value.
+func (s *Stats) IncNdpiProto(master, app uint16) uint64 {
+	key := uint32(master)<<16 | uint32(app)
+	c, _ := s.NdpiProtoCounts.LoadOrStore(key, &atomic.Uint64{})
+	return c.(*atomic.Uint64).Add(1)
+}
+
+// SnapshotNdpiProtoCounts returns a stable map[uint32]uint64 of the
+// (master<<16 | app) → count histogram. Allocates O(unique-protocols).
+func (s *Stats) SnapshotNdpiProtoCounts() map[uint32]uint64 {
+	out := make(map[uint32]uint64)
+	s.NdpiProtoCounts.Range(func(k, v any) bool {
+		out[k.(uint32)] = v.(*atomic.Uint64).Load()
+		return true
+	})
+	return out
+}
+
+// Dispatcher 实现 ipc.Handler 接口（OnPacket / OnFlowSnapshot / OnHeartbeat）。
+type Dispatcher struct {
+	caches  *Caches
+	stats   *Stats
+	reasm   *reassembly.Manager
+	store   store.Store        // 可以为 Noop（未配置 DB 时）
+	limiter *alert.RateLimiter // 可以为 nil → 不限流（每告警都派发，仅测试用）
+
+	// M1-S3.2: request/response correlators. Both are nil-safe; when
+	// nil the dispatcher just skips correlation.
+	dnsCorr  *correlate.DNSCorrelator
+	httpCorr *correlate.HTTPCorrelator
+
+	// storeL2Frames gates whether link-layer frames (both L2-only events
+	// and the L2 view of IP flow snapshots) are persisted into the
+	// l2_frames table. Configurable via the agent's --store-l2-frames flag.
+	storeL2Frames bool
+
+	// media is the physical link medium of the capture interface
+	// (ethernet/wifi/cellular/loopback/other/unknown), classified once at
+	// startup and stamped onto every Flow. See cmd/agent/media.go.
+	media string
+
+	// localIPs is the set of IP literals (string keys, comparable
+	// against FiveTuple.SrcIP/DstIP after agent normalisation) that
+	// belong to the probe host. Used by dirFor() to label each session
+	// as outbound / inbound / internal / unknown. May be nil/empty when
+	// the agent could not enumerate interfaces — dirFor then returns
+	// "unknown".
+	localIPs map[string]struct{}
+}
+
+// SetStoreL2Frames toggles persistence of link-layer frames into the
+// l2_frames table. Call after New and before the IPC reader starts.
+func (d *Dispatcher) SetStoreL2Frames(on bool) { d.storeL2Frames = on }
+
+// SetMedia sets the capture interface's link medium, stamped onto every
+// Flow. Call after New and before the IPC reader starts. Empty/"" → unknown.
+func (d *Dispatcher) SetMedia(media string) {
+	if media == "" {
+		media = "unknown"
+	}
+	d.media = media
+}
+
+// SetLocalIPs configures the local-IP set used to label session direction.
+// Pass the IPv4/IPv6 strings from the probe interface(s). Call after New
+// and before the IPC reader is started.
+func (d *Dispatcher) SetLocalIPs(ips []string) {
+	m := make(map[string]struct{}, len(ips))
+	for _, s := range ips {
+		if s != "" {
+			m[s] = struct{}{}
+		}
+	}
+	d.localIPs = m
+}
+
+// dirFor returns the direction label for a (src,dst) pair relative to
+// the probe's local IP set:
+//
+//	outbound  src ∈ local, dst ∉ local
+//	inbound   src ∉ local, dst ∈ local
+//	internal  both local
+//	unknown   neither local (forwarded / mirrored / no local IPs known)
+func (d *Dispatcher) dirFor(srcIP, dstIP string) string {
+	if len(d.localIPs) == 0 {
+		return "unknown"
+	}
+	_, srcLocal := d.localIPs[srcIP]
+	_, dstLocal := d.localIPs[dstIP]
+	switch {
+	case srcLocal && dstLocal:
+		return "internal"
+	case srcLocal:
+		return "outbound"
+	case dstLocal:
+		return "inbound"
+	default:
+		return "unknown"
+	}
+}
+
+// New 创建 dispatcher。caches、stats、reasm、st 必须非 nil。
+// 调用方应该单独 go reasm.Run(ctx) 启动后台 sweeper。
+// 未配置 ClickHouse 时传 store.NewNoop()。
+// limiter 可为 nil（测试中用）；生产路径必须传一个真 limiter 以避免 alert 风暴。
+func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store, lim *alert.RateLimiter) *Dispatcher {
+	d := &Dispatcher{caches: caches, stats: stats, reasm: reasm, store: st, limiter: lim}
+	// Wire the DNS correlator: emit-callback writes into the in-memory
+	// ring (and stats counter); persistence is the caller's job via
+	// store.PushDNSTx if/when implemented.
+	if caches != nil && caches.DNSTx != nil {
+		d.dnsCorr = correlate.NewDNS(0, 0, func(tx *model.DNSTransaction) {
+			tx.Direction = d.dirFor(tx.ClientIP, tx.ServerIP)
+			caches.DNSTx.Push(tx)
+			// Persist to ClickHouse (Noop store silently drops).
+			st.PushDNSTx(tx)
+			if !tx.Timeout && tx.LatencyMs > 0 {
+				stats.DNSTxPaired.Add(1)
+			} else if tx.Timeout {
+				stats.DNSTxTimeout.Add(1)
+			}
+		})
+	}
+	if caches != nil && caches.HTTPTx != nil {
+		d.httpCorr = correlate.NewHTTP(0, 0, func(tx *model.HTTPTransaction) {
+			tx.Direction = d.dirFor(tx.ClientIP, tx.ServerIP)
+			caches.HTTPTx.Push(tx)
+			st.PushHTTPTx(tx)
+			if !tx.Timeout && tx.LatencyMs > 0 {
+				stats.HTTPTxPaired.Add(1)
+			} else if tx.Timeout {
+				stats.HTTPTxTimeout.Add(1)
+			}
+		})
+	}
+	return d
+}
+
+// SweepCorrelators is meant to be called periodically (e.g. once a
+// second from a goroutine in main) so DNS queries that never get a
+// response are still emitted as Timeout transactions on idle hosts.
+// Cheap when correlators are empty; bounded work otherwise.
+func (d *Dispatcher) SweepCorrelators(now time.Time) {
+	if d.dnsCorr != nil {
+		d.dnsCorr.Sweep(now)
+	}
+	if d.httpCorr != nil {
+		d.httpCorr.Sweep(now)
+	}
+}
+
+// OnPacket 是 hot path，每个数据包调一次。在这里完成 L7 解析并入 cache。
+func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
+	d.stats.Packets.Add(1)
+	d.stats.Bytes.Add(uint64(p.OrigLen))
+
+	// ── L2-only frames (ARP/LLDP/STP etc) — no flow table, push directly ──
+	// These go to the dedicated L2Events ring so they aren't overwritten
+	// by the much more frequent IP flow snapshots in the Flows ring.
+	if p.L2Flags&ipc.L2FlagHasL3 == 0 && p.L2Proto != 0 {
+		if d.caches != nil && d.caches.L2Events != nil {
+			now := time.Unix(0, int64(p.TsNs))
+			ft := fiveTupleFromIPC(p.SrcIP, p.DstIP, p.SrcPort, p.DstPort, p.Protocol, p.IsV6)
+			flow := &model.Flow{
+				Timestamp:   now,
+				FiveTuple:   ft,
+				FlowHash:    p.FlowHash,
+				PacketCount: 1,
+				BytesCount:  uint64(p.OrigLen),
+				SessionType: l2SessionType(p.L2Proto),
+				SrcMAC:      formatMAC(p.SrcMAC),
+				DstMAC:      formatMAC(p.DstMAC),
+				EtherType:   p.EtherType,
+				L2Proto:     p.L2Proto,
+				VlanID:      p.VlanID,
+				VlanDepth:   p.VlanDepth,
+				IsBroadcast: p.L2Flags&ipc.L2FlagBroadcast != 0,
+				IsMulticast: p.L2Flags&ipc.L2FlagMulticast != 0,
+				HasL3:       false,
+				Media:       d.media,
+				L3Proto:     p.L3Proto,
+				Icmpv6Type:  p.Icmpv6Type,
+				Ipv6ExtMask: p.Ipv6ExtMask,
+			}
+			d.caches.L2Events.Push(flow)
+			// Persist link-layer frame analysis (Noop store / disabled = no-op).
+			if d.storeL2Frames {
+				d.store.PushL2Frame(flow)
+			}
+		}
+		return
+	}
+
+	// ── nDPI metrics (wire v2; zero on v1 frames) ────────────────────
+	if p.AppProto != 0 || p.MasterProto != 0 {
+		d.stats.NdpiClassified.Add(1)
+		d.stats.IncNdpiProto(p.MasterProto, p.AppProto)
+	}
+	if p.NdpiFinal() {
+		d.stats.NdpiFinal.Add(1)
+	}
+	if p.NdpiRisk != 0 {
+		d.stats.NdpiRiskFlagged.Add(1)
+	}
+
+	// 没有 payload 字节则跳过解析（capture 端通常会带，理论上可能为 nil）
+	if len(p.Bytes) == 0 {
+		return
+	}
+
+	pkt := parser.FromIPC(&p)
+
+	switch p.Protocol {
+	case 17: // UDP
+		// DNS 是 UDP/53 上的主要解析目标
+		if p.SrcPort == 53 || p.DstPort == 53 {
+			if sess, err := parser.ParseDNS(pkt); err == nil {
+				sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
+				d.caches.DNS.Push(sess)
+				d.store.PushDNS(sess)
+				d.stats.DNSParsed.Add(1)
+				// Feed the correlator so paired query+response
+				// transactions land in the DNSTx ring with latency.
+				if d.dnsCorr != nil {
+					d.dnsCorr.Push(sess)
+				}
+			} else if !isExpectedParseSkip(err) {
+				d.stats.ParseErrors.Add(1)
+			}
+		}
+
+	case 6: // TCP
+		// HTTP/1.x（非 HTTPS）：短请求单包就能解析，先尝试直接解。
+		if isHTTPPort(p.SrcPort) || isHTTPPort(p.DstPort) {
+			if sess, err := parser.ParseHTTP(pkt); err == nil {
+				sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
+				d.caches.HTTP.Push(sess)
+				d.store.PushHTTP(sess)
+				d.stats.HTTPParsed.Add(1)
+				// Feed the correlator: requests get queued, responses
+				// get FIFO-paired with the matching pending request.
+				if d.httpCorr != nil {
+					d.httpCorr.Push(sess)
+				}
+			} else if !isExpectedParseSkip(err) {
+				d.stats.ParseErrors.Add(1)
+			}
+		}
+		// TLS（端口 443 或常见替代）走 reassembly + 流式解析。
+		// 大多数 Client Hello 单包能容下，但 GREASE/大量扩展时会跨包，必须重组。
+		if isTLSPort(p.SrcPort) || isTLSPort(p.DstPort) {
+			d.processTLSStream(&p, pkt)
+		}
+
+	case 1, 58: // ICMP / ICMPv6
+		if sess, err := parser.ParseICMP(pkt); err == nil {
+			sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
+			d.caches.ICMP.Push(sess)
+			d.store.PushICMP(sess)
+			d.stats.ICMPParsed.Add(1)
+		} else if !isExpectedParseSkip(err) {
+			d.stats.ParseErrors.Add(1)
+		}
+	}
+}
+
+// OnFlowSnapshot persists per-flow records (with nDPI classification) and
+// fires alerts for any NDPI_RISK_* bits set in the snapshot.
+//
+// One snapshot → at most one Flow row + N alert rows (one per risk bit).
+func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
+	d.stats.Flows.Add(1)
+
+	ft := fiveTupleFromIPC(f.SrcIP, f.DstIP, f.SrcPort, f.DstPort, f.Protocol, f.IsV6)
+	now := time.Unix(0, int64(f.TsNs))
+
+	master := intel.NdpiProto(f.MasterProto)
+	app := intel.NdpiProto(f.AppProto)
+	cat := intel.NdpiCategory(f.Category)
+	final := f.NdpiFlags&ipc.NdpiFlagFinal != 0
+
+	durMs := uint32(0)
+	if f.LastSeenNs > f.FirstSeenNs {
+		durMs = uint32((f.LastSeenNs - f.FirstSeenNs) / 1_000_000)
+	}
+
+	flow := &model.Flow{
+		Timestamp:   now,
+		FiveTuple:   ft,
+		FlowHash:    f.FlowHash,
+		PacketCount: f.Packets,
+		BytesCount:  f.Bytes,
+		DurationMs:  durMs,
+		SessionType: sessionTypeFromProto(master, app, ft.Protocol),
+		MasterProto: master,
+		AppProto:    app,
+		Category:    cat,
+		NdpiRisk:    f.NdpiRisk,
+		NdpiFinal:   final,
+		Host:        f.Host,
+		Direction:   d.dirFor(ft.SrcIP, ft.DstIP),
+		// L2 fields (v4)
+		SrcMAC:         formatMAC(f.SrcMAC),
+		DstMAC:         formatMAC(f.DstMAC),
+		EtherType:      f.EtherType,
+		InnerEtherType: f.InnerEtherType,
+		L2Proto:        f.L2Proto,
+		VlanID:         f.VlanID,
+		VlanDepth:      f.VlanDepth,
+		IsBroadcast:    f.L2Flags&ipc.L2FlagBroadcast != 0,
+		IsMulticast:    f.L2Flags&ipc.L2FlagMulticast != 0,
+		HasL3:          f.L2Flags&ipc.L2FlagHasL3 != 0,
+		Media:          d.media,
+		// L3 protocol classification (v4)
+		L3Proto:     f.L3Proto,
+		Icmpv6Type:  f.Icmpv6Type,
+		Ipv6ExtMask: f.Ipv6ExtMask,
+	}
+	d.store.PushFlow(flow)
+	// Mirror all flows to the in-memory ring so the dashboard can display
+	// link-layer information (MAC addresses, EtherType, VLAN, L2 proto)
+	// for every flow, not just nDPI-classified ones. The ring is sized to
+	// hold recent snapshots; older entries are naturally evicted.
+	if d.caches != nil && d.caches.Flows != nil {
+		d.caches.Flows.Push(flow)
+	}
+	// Persist the link-layer view of this flow into l2_frames (decoupled
+	// from session_flows). Noop store / disabled toggle = no-op.
+	if d.storeL2Frames {
+		d.store.PushL2Frame(flow)
+	}
+
+	// Fan out one alert per set risk bit, suppressing duplicates within
+	// the limiter TTL window (default 60s per (flow, rule)). Without this
+	// every FlowSnapshot tick re-emits the same alerts for long-lived
+	// flows and drowns alert_logs in duplicates.
+	if f.NdpiRisk != 0 {
+		intel.IterNdpiRisks(f.NdpiRisk, func(r intel.NdpiRisk) bool {
+			if d.limiter != nil && !d.limiter.TryAdmit(f.FlowHash, r.RuleID) {
+				d.stats.AlertsSuppressed.Add(1)
+				return true
+			}
+			alert := &model.Alert{
+				Timestamp:  now,
+				RuleID:     r.RuleID,
+				RuleName:   r.RuleName,
+				RuleType:   "ndpi",
+				AlertLevel: r.Severity,
+				FiveTuple:  ft,
+				FlowHash:   f.FlowHash,
+				Details:    "auto-detected by nDPI: " + master + "/" + app,
+			}
+			d.store.PushAlert(alert)
+			// Mirror to in-memory ring so the dashboard can show it without
+			// a round-trip through ClickHouse.
+			if d.caches != nil && d.caches.Alerts != nil {
+				d.caches.Alerts.Push(alert)
+			}
+			d.stats.AlertsEmitted.Add(1)
+			return true
+		})
+	}
+}
+
+// ───── helpers used by OnFlowSnapshot ─────────────────────────────────────
+
+// fiveTupleFromIPC converts the raw 16-byte IP buffers from an IPC frame
+// into our string-form model.FiveTuple. IPv4 addresses sit in the first 4
+// bytes of a 16-byte buffer with the rest zero-filled.
+func fiveTupleFromIPC(src, dst [16]byte, sp, dp uint16, proto uint8, isV6 bool) model.FiveTuple {
+	return model.FiveTuple{
+		SrcIP:    ipFromBytes(src, isV6),
+		DstIP:    ipFromBytes(dst, isV6),
+		SrcPort:  sp,
+		DstPort:  dp,
+		Protocol: protoName(proto),
+	}
+}
+
+func ipFromBytes(b [16]byte, isV6 bool) string {
+	if isV6 {
+		return net.IP(b[:]).String()
+	}
+	return net.IPv4(b[0], b[1], b[2], b[3]).String()
+}
+
+func protoName(p uint8) string {
+	switch p {
+	case 6:
+		return "TCP"
+	case 17:
+		return "UDP"
+	case 1:
+		return "ICMP"
+	case 58:
+		return "ICMPv6"
+	default:
+		return "OTHER"
+	}
+}
+
+// sessionTypeFromProto picks the high-level family used in
+// session_flows.session_type. Prefers nDPI master/app when available;
+// falls back to L4 proto otherwise.
+func sessionTypeFromProto(master, app, l4 string) string {
+	switch {
+	case master == "TLS" || app == "TLS":
+		return "TLS"
+	case master == "HTTP" || app == "HTTP":
+		return "HTTP"
+	case master == "DNS" || app == "DNS":
+		return "DNS"
+	case app == "IP_ICMP" || l4 == "ICMP" || l4 == "ICMPv6":
+		return "ICMP"
+	case master != "" && master != "UNKNOWN":
+		return master
+	case app != "" && app != "UNKNOWN":
+		return app
+	default:
+		return "Other"
+	}
+}
+
+// OnHeartbeat 记录最近一次 worker 心跳，用于健康监测。
+func (d *Dispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
+	d.stats.Heartbeats.Add(1)
+	d.stats.LastHbWorker.Store(hb.WorkerID)
+	d.stats.LastHbRxPkts.Store(hb.RxPackets)
+}
+
+func isHTTPPort(p uint16) bool {
+	return p == 80 || p == 8080 || p == 8000
+}
+
+func isTLSPort(p uint16) bool {
+	return p == 443 || p == 8443
+}
+
+// processTLSStream 把 TCP segment 喂给 reassembly，然后尝试从累积字节中解析
+// TLS handshake 消息（Client Hello → SNI/JA3，Certificate → cert SHA1）。
+//
+// 解析成功后调用 stream.Consume 释放已消费字节；当看到 Client Hello + 证书都
+// 拿到后调 MarkParsed 停止追踪这条流（节省内存）。
+func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
+	stream, buf := d.reasm.Process(p)
+	if stream == nil || len(buf) == 0 {
+		return
+	}
+	sessions, consumed := parser.ParseTLSStream(pkt, buf)
+	if consumed > 0 {
+		stream.Consume(consumed)
+	}
+	if len(sessions) == 0 {
+		return
+	}
+	for _, s := range sessions {
+		d.caches.TLS.Push(s)
+		d.store.PushTLS(s)
+		d.stats.TLSParsed.Add(1)
+	}
+	// 已经拿到 SNI/JA3/Cert，对 M1 来说这条半流的价值挖完了——停。
+	stream.MarkParsed()
+}
+
+// isExpectedParseSkip：parser 返回的 "不是这个协议" 错误是预期的（绝大多数包），
+// 不应计入 ParseErrors。这些是 ErrNotDNS / ErrNotHTTP / ErrNotICMP。
+func isExpectedParseSkip(err error) bool {
+	switch err {
+	case parser.ErrNotDNS, parser.ErrNotHTTP, parser.ErrNotICMP:
+		return true
+	}
+	return false
+}
+
+// formatMAC formats a 6-byte MAC address as "aa:bb:cc:dd:ee:ff".
+// Returns empty string for all-zero MACs.
+func formatMAC(mac [6]byte) string {
+	if mac == [6]byte{} {
+		return ""
+	}
+	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x",
+		mac[0], mac[1], mac[2], mac[3], mac[4], mac[5])
+}
+
+// l2SessionType maps L2Proto enum to a human-readable session type string
+// for L2-only frames (no IP layer).
+func l2SessionType(l2proto uint8) string {
+	switch l2proto {
+	case 1:
+		return "ARP"
+	case 2:
+		return "RARP"
+	case 3:
+		return "LLDP"
+	case 4:
+		return "EAPOL"
+	case 5:
+		return "VLAN"
+	case 6:
+		return "QinQ"
+	case 7:
+		return "MPLS"
+	case 8, 9:
+		return "PPPoE"
+	case 11:
+		return "STP"
+	case 12:
+		return "LLC"
+	default:
+		return "L2"
+	}
+}

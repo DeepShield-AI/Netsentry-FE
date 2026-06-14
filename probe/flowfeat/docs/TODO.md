@@ -1,0 +1,22 @@
+- TODO
+   - expired flows deletion
+   - https://github.com/stamparm/maltrail
+      - malicious traffic detection system
+   - https://github.com/CuriousLearnerDev/TrafficEye
+      - network traffic analysis & security detection tool
+   - pyod
+      - anomaly detection library
+   
+   - **open source dataset**
+      - application classification
+      - anomaly detection
+      - QoS
+         - video vs. downloading vs. 
+         - infer quality experience
+      - 10G pcaps
+      - 10 baselines
+       - oct 15.
+       - upload code
+      - single direction flow
+         - bi_direction
+   - only record flows that packets > 3 in each direaction?
