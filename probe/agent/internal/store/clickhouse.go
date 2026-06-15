@@ -340,6 +340,7 @@ func (c *ClickHouse) flushFlow(ctx context.Context, rows []*model.Flow) error {
 			f.Category,
 			f.NdpiRisk,
 			ndpiFinalInt(f.NdpiFinal),
+			f.Host,
 		); err != nil {
 			return fmt.Errorf("flow append: %w", err)
 		}

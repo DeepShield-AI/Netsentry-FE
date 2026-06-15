@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS siteguard.session_flows
     app_proto      LowCardinality(String) DEFAULT '',   -- e.g. "YOUTUBE"
     category       LowCardinality(String) DEFAULT '',   -- e.g. "MEDIA"/"VPN"/"MALWARE"
     ndpi_risk      UInt64                 DEFAULT 0,    -- NDPI_RISK_* bitmap
-    ndpi_final     UInt8                  DEFAULT 0     -- 1 = capture 已定型
+    ndpi_final     UInt8                  DEFAULT 0,    -- 1 = capture 已定型
+    host_server_name String               DEFAULT ''    -- nDPI 提取: DNS query / HTTP Host / TLS SNI / QUIC SNI
 )
 ENGINE = MergeTree
 PARTITION BY (tenant_id, toYYYYMM(timestamp))
@@ -51,6 +52,8 @@ SETTINGS index_granularity = 8192;
 -- don't fail with "Unknown expression identifier".
 ALTER TABLE siteguard.session_flows
     ADD COLUMN IF NOT EXISTS direction LowCardinality(String) DEFAULT '' AFTER process_name;
+ALTER TABLE siteguard.session_flows
+    ADD COLUMN IF NOT EXISTS host_server_name String DEFAULT '' AFTER ndpi_final;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
