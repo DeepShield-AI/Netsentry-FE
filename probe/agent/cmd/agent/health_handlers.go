@@ -22,6 +22,10 @@ type HealthSnapshot struct {
 	Timestamp time.Time `json:"timestamp"`
 	Status    string    `json:"status"` // ok / degraded / critical
 
+	// Uptime
+	UptimeSeconds      uint64 `json:"uptime_seconds"`       // system uptime (from /proc/uptime)
+	AgentUptimeSeconds uint64 `json:"agent_uptime_seconds"` // agent process uptime
+
 	// Capture sidecar
 	CaptureAlive     bool   `json:"capture_alive"`
 	RxPackets        uint64 `json:"rx_packets"`
@@ -62,10 +66,18 @@ type HealthSnapshot struct {
 
 // HealthCollector periodically collects health snapshots and persists them.
 type HealthCollector struct {
-	mu      sync.RWMutex
-	latest  *HealthSnapshot
-	history []HealthSnapshot // in-memory ring (last N snapshots)
-	maxHist int
+	mu        sync.RWMutex
+	latest    *HealthSnapshot
+	history   []HealthSnapshot // in-memory ring (last N snapshots)
+	maxHist   int
+	startTime time.Time // agent start time (for uptime calculation)
+
+	// Previous snapshot counters for delta-based degraded detection
+	prevWorkerRestarts  uint64
+	prevWorkerStalls    uint64
+	prevStoreBatchFail  uint64
+	prevIpcBackpressure uint64
+	prevPcapSkipped     uint64
 
 	stats    *pipeline.Stats
 	st       store.Store
@@ -82,14 +94,15 @@ func NewHealthCollector(
 	iface, tenantID, probeID string,
 ) *HealthCollector {
 	return &HealthCollector{
-		history:  make([]HealthSnapshot, 0, 360),
-		maxHist:  360, // ~30 minutes at 5s interval
-		stats:    stats,
-		st:       st,
-		iface:    iface,
-		tenantID: tenantID,
-		probeID:  probeID,
-		chQuery:  chQuery,
+		history:   make([]HealthSnapshot, 0, 360),
+		maxHist:   360, // ~30 minutes at 5s interval
+		startTime: time.Now(),
+		stats:     stats,
+		st:        st,
+		iface:     iface,
+		tenantID:  tenantID,
+		probeID:   probeID,
+		chQuery:   chQuery,
 	}
 }
 
@@ -123,8 +136,10 @@ func (hc *HealthCollector) Start(ctx context.Context, interval time.Duration) {
 func (hc *HealthCollector) collect() HealthSnapshot {
 	now := time.Now()
 	snap := HealthSnapshot{
-		Timestamp:  now,
-		AgentAlive: true,
+		Timestamp:          now,
+		AgentAlive:         true,
+		AgentUptimeSeconds: uint64(now.Sub(hc.startTime).Seconds()),
+		UptimeSeconds:      systemUptime(),
 	}
 
 	// Capture stats from pipeline
@@ -171,22 +186,36 @@ func (hc *HealthCollector) collect() HealthSnapshot {
 	snap.IfaceRxErrors, snap.IfaceTxErrors = ifaceErrors(hc.iface)
 
 	// Determine overall health status
-	snap.Status = determineHealthStatus(snap)
+	snap.Status = hc.determineHealthStatus(snap)
+	hc.updatePrevCounters(snap)
 
 	return snap
 }
 
-func determineHealthStatus(s HealthSnapshot) string {
+func (hc *HealthCollector) determineHealthStatus(s HealthSnapshot) string {
 	if !s.CaptureAlive {
 		return "critical"
 	}
-	if !s.IfaceLinkUp || s.WorkerStalls > 0 || s.StoreBatchFail > 0 {
+	if !s.IfaceLinkUp {
 		return "degraded"
 	}
-	if s.IpcBackpressure > 0 || s.PcapSkipped > 0 || s.WorkerRestarts > 0 {
+	// Delta-based: only degrade if NEW events happened since last check
+	if s.WorkerStalls > hc.prevWorkerStalls ||
+		s.StoreBatchFail > hc.prevStoreBatchFail ||
+		s.WorkerRestarts > hc.prevWorkerRestarts ||
+		s.IpcBackpressure > hc.prevIpcBackpressure ||
+		s.PcapSkipped > hc.prevPcapSkipped {
 		return "degraded"
 	}
 	return "ok"
+}
+
+func (hc *HealthCollector) updatePrevCounters(s HealthSnapshot) {
+	hc.prevWorkerRestarts = s.WorkerRestarts
+	hc.prevWorkerStalls = s.WorkerStalls
+	hc.prevStoreBatchFail = s.StoreBatchFail
+	hc.prevIpcBackpressure = s.IpcBackpressure
+	hc.prevPcapSkipped = s.PcapSkipped
 }
 
 func (hc *HealthCollector) persist(snap HealthSnapshot) {
@@ -365,4 +394,14 @@ func ifaceErrors(iface string) (rx, tx uint64) {
 	fmt.Sscanf(strings.TrimSpace(string(rxData)), "%d", &rx)
 	fmt.Sscanf(strings.TrimSpace(string(txData)), "%d", &tx)
 	return
+}
+
+func systemUptime() uint64 {
+	data, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return 0
+	}
+	var upSec float64
+	fmt.Sscanf(string(data), "%f", &upSec)
+	return uint64(upSec)
 }

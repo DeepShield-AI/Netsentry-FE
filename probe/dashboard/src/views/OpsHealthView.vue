@@ -2,7 +2,7 @@
   <div class="page">
     <!-- ── 健康总览 ──────────────────────────────────────────── -->
     <el-row :gutter="14" class="kpi-row">
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="24" :sm="12" :md="5">
         <el-card shadow="never" class="health-badge"
           :class="statusClass">
           <div class="badge-inner">
@@ -14,13 +14,16 @@
           </div>
         </el-card>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="24" :sm="12" :md="5">
+        <StatCard label="稳定运行" :value="agentUptimeText" :sub="sysUptimeText" tone="#06b6d4" />
+      </el-col>
+      <el-col :xs="24" :sm="12" :md="5">
         <StatCard label="CPU" :value="cpuText" :sub="memText" tone="#3b82f6" />
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="24" :sm="12" :md="5">
         <StatCard label="磁盘" :value="diskFreeText" :sub="diskTotalText" tone="#22c55e" />
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="24" :sm="12" :md="4">
         <StatCard label="网卡" :value="ifaceStatus" :sub="ifaceErrors" tone="#a855f7" />
       </el-col>
     </el-row>
@@ -171,6 +174,9 @@ const statusLabel = computed(() => {
   return m[healthStatus.value] ?? '未知'
 })
 
+const agentUptimeText = computed(() => fmtDuration(health.value?.agent_uptime_seconds ?? 0))
+const sysUptimeText = computed(() => `系统 ${fmtDuration(health.value?.uptime_seconds ?? 0)}`)
+
 const cpuText = computed(() => `${(health.value?.cpu_percent ?? 0).toFixed(1)}%`)
 const memText = computed(() => {
   const used = health.value?.mem_used_bytes ?? 0
@@ -185,6 +191,16 @@ const ifaceErrors = computed(() => {
   const tx = health.value?.iface_tx_errors ?? 0
   return `RX错误 ${rx} / TX错误 ${tx}`
 })
+
+function fmtDuration(seconds: number): string {
+  if (!seconds || seconds <= 0) return '—'
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  if (d > 0) return `${d}天${h}时${m}分`
+  if (h > 0) return `${h}时${m}分`
+  return `${m}分${seconds % 60}秒`
+}
 
 function fmt(v: number | undefined): string {
   if (v == null) return '—'
