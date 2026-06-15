@@ -50,3 +50,4 @@ probe/dashboard/dist/
 .env.local
 *.pem
 *.key
+probe/agent/agent

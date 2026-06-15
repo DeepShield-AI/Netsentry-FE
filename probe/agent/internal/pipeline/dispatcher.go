@@ -123,6 +123,15 @@ type Stats struct {
 	AlertsEmitted    atomic.Uint64 // 派发到 store 的告警数（经 limiter 通过）
 	AlertsSuppressed atomic.Uint64 // 被 (flow,rule) limiter 抑制的告警数
 
+	// Robustness/resilience counters (forwarded from capture heartbeat).
+	WorkerRestarts   atomic.Uint64
+	WorkerStalls     atomic.Uint64
+	IfaceDownSeconds atomic.Uint64
+	PcapSkipped      atomic.Uint64
+	IpcBackpressure  atomic.Uint64
+	FlowEvictions    atomic.Uint64
+	DroppedIPC       atomic.Uint64 // IPC ring drops reported by capture
+
 	// Per-(master_proto, app_proto) packet counters. Keyed on uint32 =
 	// (master<<16 | app), values are *atomic.Uint64. Bounded by the number
 	// of distinct (master, app) pairs nDPI ever emits (~hundreds total).

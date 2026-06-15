@@ -268,6 +268,16 @@ export const api = {
     return `${BASE}/pcap/sessions?${u.toString()}`
   },
 
+  // ── 运维健康 (Operations Health) ─────────────────────────────────
+  opsHealth: () => getJSON<any>('/ops/health'),
+  opsHealthHistory: (since?: string, until?: string) => {
+    const u = new URLSearchParams()
+    if (since) u.set('since', since)
+    if (until) u.set('until', until)
+    const qs = u.toString()
+    return getJSON<{ source: string; count: number; items: any[] }>(`/ops/health/history${qs ? '?' + qs : ''}`)
+  },
+
   // Cheap way to read the in-memory ring's `total` counter for each
   // session type (n=1 still returns the envelope's `total` field).
   // ── Config API ──────────────────────────────────────────────────

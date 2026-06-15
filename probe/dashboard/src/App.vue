@@ -98,7 +98,16 @@
           <span>系统状态</span>
         </el-menu-item>
 
-        <!-- 8. 系统配置 -->
+        <!-- 8. 运维管理 -->
+        <el-sub-menu index="ops">
+          <template #title>
+            <el-icon><FirstAidKit /></el-icon>
+            <span>运维管理</span>
+          </template>
+          <el-menu-item index="/ops/health">探针健康</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 9. 系统配置 -->
         <el-menu-item index="/config">
           <el-icon><Setting /></el-icon>
           <span>系统配置</span>
@@ -157,6 +166,7 @@ const openedMenus = computed(() => {
   if (p.startsWith('/protocol')) opened.push('protocol')
   if (p.startsWith('/tx')) opened.push('tx')
   if (p.startsWith('/app')) opened.push('app')
+  if (p.startsWith('/ops')) opened.push('ops')
   return opened
 })
 

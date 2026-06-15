@@ -408,3 +408,52 @@ ENGINE = MergeTree
 PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp)
 TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 探针健康状况（运维监控：定时采集，驱动实时+历史健康视图）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.probe_health
+(
+    tenant_id             LowCardinality(String),
+    probe_id              LowCardinality(String),
+    timestamp             DateTime64(3) CODEC(Delta, ZSTD(3)),
+    -- 整体健康：ok / degraded / critical
+    status                LowCardinality(String),
+    -- Capture 进程
+    capture_alive         UInt8,
+    rx_packets            UInt64 CODEC(Delta, ZSTD(3)),
+    rx_bytes              UInt64 CODEC(Delta, ZSTD(3)),
+    parse_errors          UInt64,
+    ipc_pushed            UInt64,
+    ipc_drops             UInt64,
+    flow_count            UInt64,
+    -- 鲁棒性指标
+    worker_restarts       UInt64,
+    worker_stalls         UInt64,
+    iface_down_seconds    UInt64,
+    pcap_skipped          UInt64,
+    ipc_backpressure      UInt64,
+    flow_evictions        UInt64,
+    -- Agent 进程
+    agent_alive           UInt8,
+    store_pushed          UInt64,
+    store_dropped         UInt64,
+    store_inserted        UInt64,
+    store_batch_fail      UInt64,
+    alerts_emitted        UInt64,
+    -- 系统资源
+    cpu_percent           Float32,
+    mem_used_bytes        UInt64,
+    mem_total_bytes       UInt64,
+    disk_free_bytes       UInt64,
+    disk_total_bytes      UInt64,
+    -- 网络接口
+    iface_link_up         UInt8,
+    iface_rx_errors       UInt64,
+    iface_tx_errors       UInt64
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;

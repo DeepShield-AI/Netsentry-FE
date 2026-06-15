@@ -143,7 +143,15 @@ const router = createRouter({
       meta: { title: '系统状态' },
     },
 
-    // ── 8. 系统配置 ──────────────────────────────────────────────────
+    // ── 8. 运维管理 ──────────────────────────────────────────────────
+    {
+      path: '/ops/health',
+      name: 'ops-health',
+      component: () => import('@/views/OpsHealthView.vue'),
+      meta: { title: '运维管理 — 探针健康' },
+    },
+
+    // ── 9. 系统配置 ──────────────────────────────────────────────────
     {
       path: '/config',
       name: 'config',

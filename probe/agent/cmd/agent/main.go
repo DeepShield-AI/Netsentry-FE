@@ -246,6 +246,12 @@ func main() {
 		}
 	})
 
+	// ─── 运维健康监控 ─────────────────────────────────────────────────────
+	healthCollector := NewHealthCollector(stats, st, chQuery, cfg.Agent.Iface, cfg.Agent.TenantID, cfg.Agent.ProbeID)
+	go healthCollector.Start(context.Background(), 5*time.Second)
+	mux.HandleFunc("/ops/health", healthSnapshotHandler(healthCollector))
+	mux.HandleFunc("/ops/health/history", healthHistoryHandler(healthCollector, chQuery))
+
 	// Optional: serve the built dashboard SPA at /ui/. We use HashHistory
 	// in the SPA so no server-side fallback is needed — every browser URL
 	// is /ui/index.html plus a #/route fragment that the SPA handles.
