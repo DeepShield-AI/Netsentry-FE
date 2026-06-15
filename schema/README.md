@@ -1,0 +1,205 @@
+# SiteGuard ClickHouse Schema
+
+本目录包含 SiteGuard 探针系统的全部 ClickHouse 数据库表定义。
+
+---
+
+## 快速加载
+
+```bash
+# 前提：ClickHouse 已安装且 clickhouse-client 可用
+clickhouse-client --multiquery < schema/clickhouse.sql
+```
+
+所有语句均使用 `CREATE TABLE IF NOT EXISTS` + `ALTER ... ADD COLUMN IF NOT EXISTS`，
+**可反复执行**（幂等），不会破坏已有数据。
+
+> `install.sh` 在安装完 ClickHouse 后会自动执行一次加载。
+
+---
+
+## 设计原则
+
+| 原则 | 说明 |
+|------|------|
+| **多租户** | 每张表第一列 `tenant_id`，分区键包含它，查询自动裁剪分区 |
+| **按月分区** | `PARTITION BY (tenant_id, toYYYYMM(timestamp))`，月粒度平衡分区数与裁剪效果 |
+| **TTL 自动过期** | 每张表指定保留天数，过期数据由 ClickHouse 后台 merge 自动物理删除 |
+| **列存压缩** | 时间戳/计数器列使用 `Delta + ZSTD(3)` 编码，典型压缩比 10:1 |
+| **低基数优化** | 枚举类字段统一使用 `LowCardinality(String)`，字典编码节省存储和加速过滤 |
+| **幂等迁移** | ALTER 语句补充新列，保证新旧部署执行同一脚本不报错 |
+| **M3 集群就绪** | 单机使用 MergeTree；切集群时仅需替换为 ReplicatedMergeTree |
+
+---
+
+## 数据表一览
+
+### 核心流量
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `session_flows` | 五元组聚合流（含 nDPI 分类） | 90 天 | Agent dispatcher |
+| `flow_features` | lzprobe 离线流特征（ML 消费） | 90 天 | Agent flowfeat worker |
+| `l2_frames` | 链路层帧明细（ARP/LLDP/L2+L3） | 14 天 | Agent dispatcher |
+
+### 协议会话
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `dns_sessions` | DNS 查询/响应基础会话 | 30 天 | Agent DNS parser |
+| `http_sessions` | HTTP 请求基础会话 | 30 天 | Agent HTTP parser |
+| `tls_sessions` | TLS 握手 + JA3 指纹 | 无 | Agent TLS parser |
+| `icmp_sessions` | ICMP echo/redirect 等 | 30 天 | Agent ICMP parser |
+
+### 事务配对
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `dns_transactions` | DNS 请求+响应配对（含 latency） | 30 天 | Agent DNSCorrelator |
+| `http_transactions` | HTTP 请求+响应配对（含 latency） | 30 天 | Agent HTTPCorrelator |
+
+### 安全告警
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `alert_logs` | 规则命中告警事件 | 180 天 | Agent alert engine |
+| `maltrail_events` | Maltrail 外部 sensor 上报 | 无 | 外部 collector |
+
+### 系统运维
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `process_stats` | 进程级流量统计（SummingMergeTree） | 无 | Agent dispatcher |
+| `probe_metrics` | 探针性能时序（pps/bps/cpu/mem） | 30 天 | Agent metrics reporter |
+| `probe_health` | 探针健康快照（运维监控面板） | 90 天 | Agent HealthCollector |
+
+---
+
+## 表详细说明
+
+### `session_flows` — 流量会话
+
+每条记录代表一个 **五元组聚合流**（src/dst IP + port + protocol）。  
+Capture 端 nDPI 引擎识别出的 master/app/category/risk 也一并写入。
+
+```
+ORDER BY (tenant_id, probe_id, timestamp, flow_hash)
+```
+
+`flow_hash` 是五元组的一致性哈希，用于跨表关联（如关联 flow_features、alert_logs）。
+
+---
+
+### `flow_features` — 流特征
+
+由 **lzprobe**（离线流特征抽取器）对全流量 PCAP 段分析产出，每个 TCP/UDP 连接一行。
+
+特征包含：
+- Zeek conn.log 风格基础字段（conn_state、history、service）
+- tcptrace 风格 TCP 统计（重传、RTT）
+- 包长 / IAT / RTT 分布的统计量（均值、偏度、峰度、分位数）
+- IAT 序列的 FFT top-10 频率特征
+- Bulk 传输模式特征
+
+高价值标量提升为独立列（便于 `WHERE` / `ORDER BY`）；完整特征向量存于 `features` 列（JSON String），保证 schema 稳定且 ML 消费方拿到全量。
+
+---
+
+### `l2_frames` — 链路层帧
+
+两类数据共存：
+1. **纯 L2 帧**（`has_l3=0`）：ARP、LLDP、STP、EAPOL、MPLS 等
+2. **IP 流的 L2 视图**（`has_l3=1`）：每个流快照对应的链路层信息
+
+`ip_version` 字段（4/6/0）方便前端按 IPv4/IPv6/纯L2 分标签页。
+
+---
+
+### `probe_health` — 探针健康
+
+Agent 的 HealthCollector 每 **5 秒**采集一次，记录：
+
+| 类别 | 字段 |
+|------|------|
+| 整体状态 | `status`（ok / degraded / critical） |
+| Capture 进程 | `capture_alive`、`rx_packets`、`rx_bytes`、`parse_errors`、`ipc_pushed`/`ipc_drops`、`flow_count` |
+| 鲁棒性 | `worker_restarts`、`worker_stalls`、`iface_down_seconds`、`pcap_skipped`、`ipc_backpressure`、`flow_evictions` |
+| Agent 进程 | `agent_alive`、`store_pushed`/`dropped`/`inserted`/`batch_fail`、`alerts_emitted` |
+| 系统资源 | `cpu_percent`、`mem_used_bytes`/`mem_total_bytes`、`disk_free_bytes`/`disk_total_bytes` |
+| 网络接口 | `iface_link_up`、`iface_rx_errors`/`iface_tx_errors` |
+
+Dashboard 的"运维管理 → 探针健康"页面即以此表为数据源。
+
+---
+
+## 数据流向
+
+```
+                    ┌─────────────┐
+  网络流量 ───────►│   Capture   │
+                    │ (AF_PACKET) │
+                    └──────┬──────┘
+                           │ IPC Ring (SHM)
+                    ┌──────▼──────┐
+                    │    Agent    │
+                    │ (dispatcher)│
+                    └──────┬──────┘
+                           │ Batch INSERT
+                    ┌──────▼──────┐
+                    │ ClickHouse  │
+                    │  siteguard  │
+                    └─────────────┘
+```
+
+---
+
+## 运维常用查询
+
+```sql
+-- 最近 1 小时告警
+SELECT * FROM siteguard.alert_logs
+WHERE timestamp > now() - INTERVAL 1 HOUR
+ORDER BY timestamp DESC LIMIT 100;
+
+-- 探针健康趋势（最近 30 分钟）
+SELECT timestamp, status, cpu_percent, rx_packets, ipc_drops
+FROM siteguard.probe_health
+WHERE timestamp > now() - INTERVAL 30 MINUTE
+ORDER BY timestamp;
+
+-- 各协议流量 Top-10（按字节）
+SELECT app_proto, sum(bytes_count) AS total_bytes
+FROM siteguard.session_flows
+WHERE timestamp > now() - INTERVAL 1 HOUR AND app_proto != ''
+GROUP BY app_proto
+ORDER BY total_bytes DESC LIMIT 10;
+
+-- 流特征中重传率最高的连接
+SELECT src_ip, dst_ip, dst_port, up_rexmt_data_pkts, down_rexmt_data_pkts
+FROM siteguard.flow_features
+WHERE timestamp > now() - INTERVAL 1 HOUR
+ORDER BY (up_rexmt_data_pkts + down_rexmt_data_pkts) DESC
+LIMIT 20;
+```
+
+---
+
+## 迁移与升级
+
+1. 新增列：在 `clickhouse.sql` 末尾加 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+2. 新增表：追加 `CREATE TABLE IF NOT EXISTS`
+3. 重新执行 `clickhouse-client --multiquery < schema/clickhouse.sql`
+
+**永远不要** 在此文件中使用 `DROP TABLE` 或 `ALTER TABLE ... DROP COLUMN`。
+破坏性变更请通过独立的迁移脚本执行，并在 CHANGELOG 中记录。
+
+---
+
+## 文件清单
+
+```
+schema/
+├── clickhouse.sql   # 全部 DDL（唯一 source-of-truth）
+├── postgres.sql     # PostgreSQL schema（保留，M2+ 管理面使用）
+└── README.md        # 本文档
+```
