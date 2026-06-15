@@ -20,6 +20,9 @@ SiteGuard/
 │   ├── clickhouse.sql         #   ClickHouse 表结构
 │   └── postgres.sql           #   PostgreSQL 表结构 (预留)
 │
+├── tools/
+│   └── traffic-tester/        # Python — L2/L3 协议发包测试工具 (Flask + Scapy)
+│
 ├── deploy/
 │   └── compose/               # Docker Compose 开发依赖栈 (ClickHouse/PG/Redis/Kafka/MinIO)
 │
@@ -109,6 +112,29 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 | `GET /api/config` | 当前配置 |
 | `POST /api/config` | 更新配置 (自动重启) |
 | `GET /ui/` | Dashboard 页面 |
+
+## 测试工具
+
+### Traffic Tester
+
+L2/L3 协议发包工具，用于验证探针协议解析能力。
+
+```bash
+cd tools/traffic-tester
+pip3 install -r requirements.txt
+sudo python3 app.py --port 8900 --iface eth0
+```
+
+支持 13 种 L2 协议（ARP/LLDP/STP/VLAN/EAPOL/广播风暴/MAC Flood 等）和 30 种 L3 协议（ICMP/ICMPv6/IGMP/IP 分片/DHCP 等）。
+
+提供 Web UI 和 REST API：
+
+```bash
+curl -X POST http://localhost:8900/api/generate -H "Content-Type: application/json" \
+  -d '{"protocol": "ARP-Request", "count": 10}'
+curl -X POST http://localhost:8900/api/suite/l2    # L2 全套测试
+curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
+```
 
 ## 技术栈
 
