@@ -24,6 +24,9 @@ Hash-routed (`createWebHashHistory`), lazy-loaded. Current nav:
 | `/alerts`                 | 威胁告警                                                         |
 | `/status`                 | 系统状态                                                         |
 | `/config`                 | 系统配置（含向 agent 下发配置，`POST /api/config`）              |
+| `/ops/health`             | 运维管理 — 探针健康（CPU/内存/磁盘/网卡/进程状态）              |
+| `/ops/database`           | 运维管理 — 数据库健康（ClickHouse 连通性/版本/表大小）           |
+| `/ops/storage`            | 运维管理 — 全流量存储状态（PCAP 磁盘用量/段文件数）             |
 
 > 旧路由 `/sessions`、`/transactions` 已重定向到新结构。
 
@@ -119,6 +122,9 @@ src/
 │   ├── ForensicsView.vue       取证检索（PCAP hunt + storage）
 │   ├── VpnView.vue             VPN 检测
 │   ├── AlertsView.vue          威胁告警
+│   ├── OpsHealthView.vue       运维 — 探针健康
+│   ├── OpsDbHealthView.vue     运维 — 数据库健康
+│   ├── OpsStorageHealthView.vue 运维 — 全流量存储
 │   ├── StatusView.vue          系统状态
 │   ├── ConfigView.vue          系统配置（下发）
 │   └── AboutView.vue

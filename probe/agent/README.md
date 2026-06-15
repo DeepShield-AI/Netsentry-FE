@@ -27,7 +27,7 @@ curl http://localhost:7080/health
 curl http://localhost:7080/stats
 ```
 
-> 通常不直接跑，用仓库根 `sudo bash start.sh` 一起拉起 capture + agent + dashboard。
+> 通常不直接跑，用仓库根 `sudo bash start.sh` 一起拉起 capture + agent + watchdog + dashboard。
 
 ## HTTP API（节选）
 
@@ -37,6 +37,7 @@ curl http://localhost:7080/stats
 /history/{dns,http,tls,icmp,alerts,flows,hunt,dns_transactions,http_transactions,l2*}
 /insights/transactions  /store/stats  /ndpi  /ndpi/named  /alert/limiter
 /pcap/{stats,files,extract,session,sessions}      # 全流量取证
+/ops/{health,database,storage}                    # 运维管理（探针健康/数据库/存储）
 /api/config                                       # 配置读取 / 下发
 /ui/                                              # 内置仪表盘（需 --ui-dir）
 ```
@@ -67,4 +68,4 @@ pkg/
 
 ## 路线图
 
-参见仓库根 `../../docs/ROADMAP.md`、`../../STATUS.md`，迁移清单见 `/root/SiteGuard-planning/asset-migration.md` §1。
+参见仓库根 `../../docs/ROADMAP.md`、`../../docs/ARCHITECTURE.md`。
