@@ -19,8 +19,9 @@ import (
 
 // HealthSnapshot is a point-in-time capture of the probe's overall health.
 type HealthSnapshot struct {
-	Timestamp time.Time `json:"timestamp"`
-	Status    string    `json:"status"` // ok / degraded / critical
+	Timestamp     time.Time `json:"timestamp"`
+	Status        string    `json:"status"`         // ok / degraded / critical
+	StatusReasons []string  `json:"status_reasons"` // why degraded/critical (empty when ok)
 
 	// Uptime
 	UptimeSeconds      uint64 `json:"uptime_seconds"`       // system uptime (from /proc/uptime)
@@ -186,28 +187,48 @@ func (hc *HealthCollector) collect() HealthSnapshot {
 	snap.IfaceRxErrors, snap.IfaceTxErrors = ifaceErrors(hc.iface)
 
 	// Determine overall health status
-	snap.Status = hc.determineHealthStatus(snap)
+	hc.determineHealthStatus(&snap)
 	hc.updatePrevCounters(snap)
 
 	return snap
 }
 
-func (hc *HealthCollector) determineHealthStatus(s HealthSnapshot) string {
+func (hc *HealthCollector) determineHealthStatus(s *HealthSnapshot) {
+	var reasons []string
+
 	if !s.CaptureAlive {
-		return "critical"
+		reasons = append(reasons, "Capture 进程未响应")
+		s.Status = "critical"
+		s.StatusReasons = reasons
+		return
 	}
 	if !s.IfaceLinkUp {
-		return "degraded"
+		reasons = append(reasons, "网卡 link down")
 	}
 	// Delta-based: only degrade if NEW events happened since last check
-	if s.WorkerStalls > hc.prevWorkerStalls ||
-		s.StoreBatchFail > hc.prevStoreBatchFail ||
-		s.WorkerRestarts > hc.prevWorkerRestarts ||
-		s.IpcBackpressure > hc.prevIpcBackpressure ||
-		s.PcapSkipped > hc.prevPcapSkipped {
-		return "degraded"
+	if s.WorkerStalls > hc.prevWorkerStalls {
+		reasons = append(reasons, fmt.Sprintf("Worker 卡死 (+%d)", s.WorkerStalls-hc.prevWorkerStalls))
 	}
-	return "ok"
+	if s.WorkerRestarts > hc.prevWorkerRestarts {
+		reasons = append(reasons, fmt.Sprintf("Worker 重启 (+%d)", s.WorkerRestarts-hc.prevWorkerRestarts))
+	}
+	if s.StoreBatchFail > hc.prevStoreBatchFail {
+		reasons = append(reasons, fmt.Sprintf("存储写入失败 (+%d)", s.StoreBatchFail-hc.prevStoreBatchFail))
+	}
+	if s.IpcBackpressure > hc.prevIpcBackpressure {
+		reasons = append(reasons, fmt.Sprintf("IPC 背压 (+%d)", s.IpcBackpressure-hc.prevIpcBackpressure))
+	}
+	if s.PcapSkipped > hc.prevPcapSkipped {
+		reasons = append(reasons, fmt.Sprintf("PCAP 写入跳过 (+%d)", s.PcapSkipped-hc.prevPcapSkipped))
+	}
+
+	if len(reasons) > 0 {
+		s.Status = "degraded"
+		s.StatusReasons = reasons
+	} else {
+		s.Status = "ok"
+		s.StatusReasons = nil
+	}
 }
 
 func (hc *HealthCollector) updatePrevCounters(s HealthSnapshot) {

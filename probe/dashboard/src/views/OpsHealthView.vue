@@ -10,6 +10,9 @@
             <div>
               <div class="badge-label">探针状态</div>
               <div class="badge-value">{{ statusLabel }}</div>
+              <div v-if="statusReasons.length" class="badge-reasons">
+                <span v-for="r in statusReasons" :key="r" class="reason-tag">{{ r }}</span>
+              </div>
             </div>
           </div>
         </el-card>
@@ -173,6 +176,7 @@ const statusLabel = computed(() => {
   const m: Record<string, string> = { ok: '正常', degraded: '降级', critical: '严重', unknown: '未知' }
   return m[healthStatus.value] ?? '未知'
 })
+const statusReasons = computed(() => health.value?.status_reasons ?? [])
 
 const agentUptimeText = computed(() => fmtDuration(health.value?.agent_uptime_seconds ?? 0))
 const sysUptimeText = computed(() => `系统 ${fmtDuration(health.value?.uptime_seconds ?? 0)}`)
@@ -279,6 +283,26 @@ onBeforeUnmount(() => {
 .badge-ok .badge-value { color: #22c55e; }
 .badge-degraded .badge-value { color: #f59e0b; }
 .badge-critical .badge-value { color: #ef4444; }
+
+.badge-reasons {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.reason-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  line-height: 1.5;
+}
+.badge-critical .reason-tag {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
+}
 
 .text-danger { color: #ef4444; font-weight: 600; }
 .text-warning { color: #f59e0b; font-weight: 600; }
