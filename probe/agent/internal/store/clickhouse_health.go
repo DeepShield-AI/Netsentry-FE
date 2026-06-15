@@ -149,3 +149,58 @@ func (ch *ClickHouse) QueryProbeHealth(ctx context.Context, since, until string)
 	}
 	return result, nil
 }
+
+// ─── Database diagnostics (for ops/database endpoint) ───────────────────────
+
+// Ping verifies ClickHouse connectivity.
+func (ch *ClickHouse) Ping(ctx context.Context) error {
+	return ch.conn.Ping(ctx)
+}
+
+// ServerVersion returns the ClickHouse server version string.
+func (ch *ClickHouse) ServerVersion(ctx context.Context) (string, error) {
+	var ver string
+	row := ch.conn.QueryRow(ctx, "SELECT version()")
+	err := row.Scan(&ver)
+	return ver, err
+}
+
+// ServerUptime returns how long ClickHouse has been running (seconds).
+func (ch *ClickHouse) ServerUptime(ctx context.Context) (uint64, error) {
+	var up uint64
+	row := ch.conn.QueryRow(ctx, "SELECT uptime()")
+	err := row.Scan(&up)
+	return up, err
+}
+
+// TableSizeInfo holds per-table storage statistics.
+type TableSizeInfo struct {
+	Table string
+	Rows  uint64
+	Bytes uint64
+	Parts uint64
+}
+
+// TableSizes returns row counts and byte sizes for all siteguard.* tables.
+func (ch *ClickHouse) TableSizes(ctx context.Context) ([]TableSizeInfo, error) {
+	rows, err := ch.conn.Query(ctx, `
+		SELECT table, sum(rows), sum(bytes), count()
+		FROM system.parts
+		WHERE database = 'siteguard' AND active = 1
+		GROUP BY table
+		ORDER BY table`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []TableSizeInfo
+	for rows.Next() {
+		var t TableSizeInfo
+		if err := rows.Scan(&t.Table, &t.Rows, &t.Bytes, &t.Parts); err != nil {
+			return nil, err
+		}
+		result = append(result, t)
+	}
+	return result, nil
+}

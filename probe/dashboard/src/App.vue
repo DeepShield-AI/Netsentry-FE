@@ -105,6 +105,8 @@
             <span>运维管理</span>
           </template>
           <el-menu-item index="/ops/health">探针健康</el-menu-item>
+          <el-menu-item index="/ops/database">数据库健康</el-menu-item>
+          <el-menu-item index="/ops/storage">全流量存储</el-menu-item>
         </el-sub-menu>
 
         <!-- 9. 系统配置 -->

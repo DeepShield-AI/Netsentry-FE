@@ -251,6 +251,8 @@ func main() {
 	go healthCollector.Start(context.Background(), 5*time.Second)
 	mux.HandleFunc("/ops/health", healthSnapshotHandler(healthCollector))
 	mux.HandleFunc("/ops/health/history", healthHistoryHandler(healthCollector, chQuery))
+	mux.HandleFunc("/ops/database", opsDbHealthHandler(chQuery))
+	mux.HandleFunc("/ops/storage", opsStorageHealthHandler(cfg.PCAP.Dir))
 
 	// Optional: serve the built dashboard SPA at /ui/. We use HashHistory
 	// in the SPA so no server-side fallback is needed — every browser URL

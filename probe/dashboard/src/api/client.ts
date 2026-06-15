@@ -277,6 +277,8 @@ export const api = {
     const qs = u.toString()
     return getJSON<{ source: string; count: number; items: any[] }>(`/ops/health/history${qs ? '?' + qs : ''}`)
   },
+  opsDatabase: () => getJSON<any>('/ops/database'),
+  opsStorage: () => getJSON<any>('/ops/storage'),
 
   // Cheap way to read the in-memory ring's `total` counter for each
   // session type (n=1 still returns the envelope's `total` field).

@@ -150,6 +150,18 @@ const router = createRouter({
       component: () => import('@/views/OpsHealthView.vue'),
       meta: { title: '运维管理 — 探针健康' },
     },
+    {
+      path: '/ops/database',
+      name: 'ops-database',
+      component: () => import('@/views/OpsDbHealthView.vue'),
+      meta: { title: '运维管理 — 数据库健康' },
+    },
+    {
+      path: '/ops/storage',
+      name: 'ops-storage',
+      component: () => import('@/views/OpsStorageHealthView.vue'),
+      meta: { title: '运维管理 — 全流量存储' },
+    },
 
     // ── 9. 系统配置 ──────────────────────────────────────────────────
     {
