@@ -132,6 +132,18 @@ type Stats struct {
 	FlowEvictions    atomic.Uint64
 	DroppedIPC       atomic.Uint64 // IPC ring drops reported by capture
 
+	// Capture-side aggregate stats (accumulated from all worker heartbeats).
+	// These represent what capture reports: total rx, ipc pushed, ipc dropped.
+	CaptureRxPackets atomic.Uint64 // sum of all workers' rx_packets
+	CaptureRxBytes   atomic.Uint64 // sum of all workers' rx_bytes
+	CaptureIpcPushed atomic.Uint64 // sum of all workers' ipc_pushed
+	CaptureIpcDrops  atomic.Uint64 // sum of all workers' ipc_drops
+	CaptureFlowCount atomic.Uint64 // sum of all workers' active flow counts
+
+	// Per-worker latest heartbeat values (to compute deltas on next beat).
+	workerMu     sync.Mutex
+	workerPrevHb map[uint32]workerHbSnap
+
 	// Per-(master_proto, app_proto) packet counters. Keyed on uint32 =
 	// (master<<16 | app), values are *atomic.Uint64. Bounded by the number
 	// of distinct (master, app) pairs nDPI ever emits (~hundreds total).
@@ -139,6 +151,15 @@ type Stats struct {
 
 	LastHbWorker atomic.Uint32
 	LastHbRxPkts atomic.Uint64
+}
+
+// workerHbSnap stores the last heartbeat snapshot for delta computation.
+type workerHbSnap struct {
+	RxPackets uint64
+	RxBytes   uint64
+	IpcPushed uint64
+	IpcDrops  uint64
+	FlowCount uint64
 }
 
 // IncNdpiProto bumps the per-(master, app) counter and returns the new value.
@@ -565,10 +586,46 @@ func sessionTypeFromProto(master, app, l4 string) string {
 }
 
 // OnHeartbeat 记录最近一次 worker 心跳，用于健康监测。
+// Accumulates per-worker deltas into capture-side aggregate counters.
 func (d *Dispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
 	d.stats.Heartbeats.Add(1)
 	d.stats.LastHbWorker.Store(hb.WorkerID)
 	d.stats.LastHbRxPkts.Store(hb.RxPackets)
+
+	// Delta-accumulate: each worker sends cumulative counters in its heartbeat.
+	// We compute the delta since the last heartbeat and add to the aggregates.
+	d.stats.workerMu.Lock()
+	if d.stats.workerPrevHb == nil {
+		d.stats.workerPrevHb = make(map[uint32]workerHbSnap)
+	}
+	prev := d.stats.workerPrevHb[hb.WorkerID]
+	if hb.RxPackets >= prev.RxPackets {
+		d.stats.CaptureRxPackets.Add(hb.RxPackets - prev.RxPackets)
+	}
+	if hb.RxBytes >= prev.RxBytes {
+		d.stats.CaptureRxBytes.Add(hb.RxBytes - prev.RxBytes)
+	}
+	if hb.IPCPushed >= prev.IpcPushed {
+		d.stats.CaptureIpcPushed.Add(hb.IPCPushed - prev.IpcPushed)
+	}
+	if hb.IPCDrops >= prev.IpcDrops {
+		d.stats.CaptureIpcDrops.Add(hb.IPCDrops - prev.IpcDrops)
+	}
+	// FlowCount is a gauge (not cumulative), store the latest sum.
+	d.stats.workerPrevHb[hb.WorkerID] = workerHbSnap{
+		RxPackets: hb.RxPackets,
+		RxBytes:   hb.RxBytes,
+		IpcPushed: hb.IPCPushed,
+		IpcDrops:  hb.IPCDrops,
+		FlowCount: hb.FlowCount,
+	}
+	// Recompute total flow count across all workers.
+	var totalFlows uint64
+	for _, w := range d.stats.workerPrevHb {
+		totalFlows += w.FlowCount
+	}
+	d.stats.workerMu.Unlock()
+	d.stats.CaptureFlowCount.Store(totalFlows)
 }
 
 func isHTTPPort(p uint16) bool {

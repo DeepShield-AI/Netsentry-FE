@@ -397,9 +397,23 @@ type statsSnap struct {
 	AlertsSuppressed uint64 `json:"alerts_suppressed"`
 	LastHbWorkerID   uint32 `json:"last_hb_worker_id"`
 	LastHbRxPackets  uint64 `json:"last_hb_rx_packets"`
+
+	// Capture-side aggregate stats (from all worker heartbeats).
+	CaptureRxPackets uint64  `json:"capture_rx_packets"`
+	CaptureRxBytes   uint64  `json:"capture_rx_bytes"`
+	CaptureIpcPushed uint64  `json:"capture_ipc_pushed"`
+	CaptureIpcDrops  uint64  `json:"capture_ipc_drops"`
+	CaptureFlowCount uint64  `json:"capture_flow_count"`
+	IpcDropRate      float64 `json:"ipc_drop_rate"` // capture_ipc_drops / (pushed+drops)
 }
 
 func snapshotStats(s *pipeline.Stats) statsSnap {
+	pushed := s.CaptureIpcPushed.Load()
+	drops := s.CaptureIpcDrops.Load()
+	var dropRate float64
+	if total := pushed + drops; total > 0 {
+		dropRate = float64(drops) / float64(total)
+	}
 	return statsSnap{
 		Packets:          s.Packets.Load(),
 		Bytes:            s.Bytes.Load(),
@@ -421,6 +435,12 @@ func snapshotStats(s *pipeline.Stats) statsSnap {
 		AlertsSuppressed: s.AlertsSuppressed.Load(),
 		LastHbWorkerID:   s.LastHbWorker.Load(),
 		LastHbRxPackets:  s.LastHbRxPkts.Load(),
+		CaptureRxPackets: s.CaptureRxPackets.Load(),
+		CaptureRxBytes:   s.CaptureRxBytes.Load(),
+		CaptureIpcPushed: pushed,
+		CaptureIpcDrops:  drops,
+		CaptureFlowCount: s.CaptureFlowCount.Load(),
+		IpcDropRate:      dropRate,
 	}
 }
 
