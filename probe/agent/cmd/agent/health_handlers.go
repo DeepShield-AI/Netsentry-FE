@@ -126,10 +126,9 @@ func (hc *HealthCollector) Start(ctx context.Context, interval time.Duration) {
 			}
 			hc.mu.Unlock()
 
-			// Persist to ClickHouse if available
-			if hc.chQuery != nil {
-				hc.persist(snap)
-			}
+			// NOTE: persistence is now handled exclusively by the watchdog process.
+			// The watchdog scrapes /stats + /store/stats and writes to probe_health.
+			// Agent retains in-memory ring for real-time /ops/health endpoint only.
 		}
 	}
 }

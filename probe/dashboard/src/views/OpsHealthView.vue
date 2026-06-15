@@ -75,10 +75,17 @@
     <el-row :gutter="14" class="body-row">
       <el-col :xs="24" :md="12">
         <el-card shadow="never">
-          <template #header><span class="card-title">Agent 健康</span></template>
+          <template #header><span class="card-title">Agent + 存储</span></template>
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item label="Agent 存活">
-              <el-tag type="success" size="small">正常</el-tag>
+              <el-tag :type="health?.agent_alive ? 'success' : 'danger'" size="small">
+                {{ health?.agent_alive ? '正常' : '异常' }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="ClickHouse">
+              <el-tag :type="health?.clickhouse_alive ? 'success' : 'danger'" size="small">
+                {{ health?.clickhouse_alive ? '正常' : '异常' }}
+              </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="Store 推送">{{ fmt(health?.store_pushed) }}</el-descriptions-item>
             <el-descriptions-item label="Store 丢弃">
@@ -89,6 +96,9 @@
               <span :class="{ 'text-danger': (health?.store_batch_fail ?? 0) > 0 }">{{ fmt(health?.store_batch_fail) }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="告警已发出">{{ fmt(health?.alerts_emitted) }}</el-descriptions-item>
+            <el-descriptions-item label="IPC 丢包率">
+              <span :class="{ 'text-danger': ipcDropRate > 1, 'text-warning': ipcDropRate > 0 }">{{ ipcDropRate.toFixed(3) }}%</span>
+            </el-descriptions-item>
           </el-descriptions>
         </el-card>
       </el-col>
@@ -194,6 +204,13 @@ const ifaceErrors = computed(() => {
   const rx = health.value?.iface_rx_errors ?? 0
   const tx = health.value?.iface_tx_errors ?? 0
   return `RX错误 ${rx} / TX错误 ${tx}`
+})
+const ipcDropRate = computed(() => {
+  const pushed = health.value?.ipc_pushed ?? 0
+  const drops = health.value?.ipc_drops ?? 0
+  const total = pushed + drops
+  if (total === 0) return 0
+  return (drops / total) * 100
 })
 
 function fmtDuration(seconds: number): string {

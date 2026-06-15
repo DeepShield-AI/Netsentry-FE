@@ -61,5 +61,8 @@ alerting:
   # 告警静默期（同类告警间隔）
   silence_duration: 60s
 
+# Agent scrape 地址（watchdog 从 agent 拉取 pipeline/store 统计）
+agent_url: "http://127.0.0.1:7080"
+
 # 健康检查间隔
 check_interval: 5s

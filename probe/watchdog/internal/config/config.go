@@ -13,6 +13,7 @@ type Config struct {
 	ClickHouse    CHConfig                 `yaml:"clickhouse"`
 	Alerting      AlertConfig              `yaml:"alerting"`
 	CheckInterval time.Duration            `yaml:"check_interval"`
+	AgentURL      string                   `yaml:"agent_url"` // e.g. "http://127.0.0.1:7080"
 }
 
 type ProcessConfig struct {

@@ -9,8 +9,9 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
-	"siteguard/probe/watchdog/internal/sysmon"
+	"siteguard/probe/watchdog/internal/scrape"
 	"siteguard/probe/watchdog/internal/supervisor"
+	"siteguard/probe/watchdog/internal/sysmon"
 )
 
 // Writer persists health snapshots to ClickHouse.
@@ -41,15 +42,14 @@ func New(dsn, tenantID, probeID string) (*Writer, error) {
 	return &Writer{conn: conn, tenantID: tenantID, probeID: probeID}, nil
 }
 
-// WriteHealth inserts one health snapshot row.
-func (w *Writer) WriteHealth(ctx context.Context, status string, reasons []string, sys sysmon.Snapshot, procs map[string]supervisor.ProcessState) {
+// WriteHealth inserts one health snapshot row with full pipeline + system data.
+func (w *Writer) WriteHealth(ctx context.Context, status string, sys sysmon.Snapshot, procs map[string]supervisor.ProcessState, agent scrape.AgentStats) {
 	if w == nil {
 		return
 	}
 
 	captureAlive := uint8(0)
 	agentAlive := uint8(0)
-	var workerRestarts, storePushed, storeDropped, storeInserted, storeBatchFail, alertsEmitted uint64
 
 	if ps, ok := procs["capture"]; ok && ps.Alive {
 		captureAlive = 1
@@ -69,6 +69,7 @@ func (w *Writer) WriteHealth(ctx context.Context, status string, reasons []strin
 		ipc_pushed, ipc_drops, flow_count,
 		worker_restarts, worker_stalls, iface_down_seconds,
 		pcap_skipped, ipc_backpressure, flow_evictions,
+		clickhouse_alive,
 		agent_alive, store_pushed, store_dropped, store_inserted, store_batch_fail, alerts_emitted,
 		cpu_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes, disk_total_bytes,
 		iface_link_up, iface_rx_errors, iface_tx_errors
@@ -80,11 +81,12 @@ func (w *Writer) WriteHealth(ctx context.Context, status string, reasons []strin
 
 	err = batch.Append(
 		w.tenantID, w.probeID, time.Now(), status,
-		captureAlive, uint64(0), uint64(0), uint64(0),
-		uint64(0), uint64(0), uint64(0),
-		workerRestarts, uint64(0), uint64(0),
-		uint64(0), uint64(0), uint64(0),
-		agentAlive, storePushed, storeDropped, storeInserted, storeBatchFail, alertsEmitted,
+		captureAlive, agent.CaptureRxPackets, agent.CaptureRxBytes, agent.ParseErrors,
+		agent.CaptureIpcPushed, agent.CaptureIpcDrops, agent.CaptureFlowCount,
+		agent.WorkerRestarts, agent.WorkerStalls, agent.IfaceDownSeconds,
+		agent.PcapSkipped, agent.IpcBackpressure, agent.FlowEvictions,
+		uint8(1), // clickhouse_alive: if we're inserting, it's alive
+		agentAlive, agent.StorePushed, agent.StoreDropped, agent.StoreInserted, agent.StoreBatchFail, agent.AlertsEmitted,
 		sys.CPUPercent, sys.MemUsedBytes, sys.MemTotalBytes, sys.DiskFreeBytes, sys.DiskTotalBytes,
 		ifaceLinkUp, sys.IfaceRxErrors, sys.IfaceTxErrors,
 	)

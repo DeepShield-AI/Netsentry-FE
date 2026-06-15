@@ -437,6 +437,8 @@ CREATE TABLE IF NOT EXISTS siteguard.probe_health
     pcap_skipped          UInt64,
     ipc_backpressure      UInt64,
     flow_evictions        UInt64,
+    -- ClickHouse 存储
+    clickhouse_alive      UInt8  DEFAULT 1,
     -- Agent 进程
     agent_alive           UInt8,
     store_pushed          UInt64,

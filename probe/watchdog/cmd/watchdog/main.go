@@ -23,6 +23,7 @@ import (
 	"siteguard/probe/watchdog/internal/alerter"
 	"siteguard/probe/watchdog/internal/config"
 	"siteguard/probe/watchdog/internal/persistence"
+	"siteguard/probe/watchdog/internal/scrape"
 	"siteguard/probe/watchdog/internal/supervisor"
 	"siteguard/probe/watchdog/internal/sysmon"
 )
@@ -56,6 +57,13 @@ func main() {
 	// Initialize supervisor
 	sup := supervisor.New(cfg.Processes, alt.Send)
 
+	// Initialize agent scraper
+	agentURL := cfg.AgentURL
+	if agentURL == "" {
+		agentURL = "http://127.0.0.1:7080"
+	}
+	agentScraper := scrape.New(agentURL)
+
 	// Initialize persistence (optional)
 	pw, err := persistence.New(cfg.ClickHouse.DSN, cfg.ClickHouse.TenantID, cfg.ClickHouse.ProbeID)
 	if err != nil {
@@ -72,7 +80,7 @@ func main() {
 
 	// Start HTTP status server
 	mux := http.NewServeMux()
-	mux.HandleFunc("/status", statusHandler(sup, cfg))
+	mux.HandleFunc("/status", statusHandler(sup, cfg, agentScraper))
 	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 3 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
@@ -96,13 +104,18 @@ func main() {
 			// 1. Check processes
 			sup.Check(ctx)
 
-			// 2. Collect system resources
+			// 2. Scrape agent pipeline + store stats
+			scrapeCtx, scrapeCancel := context.WithTimeout(ctx, 3*time.Second)
+			agentStats := agentScraper.Fetch(scrapeCtx)
+			scrapeCancel()
+
+			// 3. Collect system resources
 			sys := sysmon.Collect(cfg.Sysmon.Iface, cfg.Sysmon.PcapDir)
 
-			// 3. Determine overall status
-			status, reasons := determineStatus(sup, sys, cfg)
+			// 4. Determine overall status
+			status, reasons := determineStatus(sup, sys, cfg, agentStats)
 
-			// 4. Alert on issues
+			// 5. Alert on issues
 			for _, r := range reasons {
 				level := "warning"
 				if status == "critical" {
@@ -111,18 +124,18 @@ func main() {
 				alt.Send(level, r)
 			}
 
-			// 5. Persist to ClickHouse
+			// 6. Persist to ClickHouse
 			if pw != nil {
 				states := sup.States()
 				pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-				pw.WriteHealth(pCtx, status, reasons, sys, states)
+				pw.WriteHealth(pCtx, status, sys, states, agentStats)
 				cancel()
 			}
 		}
 	}
 }
 
-func determineStatus(sup *supervisor.Supervisor, sys sysmon.Snapshot, cfg *config.Config) (string, []string) {
+func determineStatus(sup *supervisor.Supervisor, sys sysmon.Snapshot, cfg *config.Config, agent scrape.AgentStats) (string, []string) {
 	var reasons []string
 
 	states := sup.States()
@@ -130,6 +143,11 @@ func determineStatus(sup *supervisor.Supervisor, sys sysmon.Snapshot, cfg *confi
 		if !ps.Alive {
 			reasons = append(reasons, fmt.Sprintf("%s 进程未响应 (连续失败 %d 次, 已重启 %d 次)", key, ps.ConsecFails, ps.TotalRestarts))
 		}
+	}
+
+	// IPC drop rate check (from agent scrape)
+	if agent.OK && agent.IpcDropRate > 0.01 {
+		reasons = append(reasons, fmt.Sprintf("IPC 丢包率高 (%.2f%%)", agent.IpcDropRate*100))
 	}
 
 	// Disk checks
@@ -156,10 +174,12 @@ func determineStatus(sup *supervisor.Supervisor, sys sysmon.Snapshot, cfg *confi
 	return "ok", nil
 }
 
-func statusHandler(sup *supervisor.Supervisor, cfg *config.Config) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
+func statusHandler(sup *supervisor.Supervisor, cfg *config.Config, agentScraper *scrape.Scraper) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		sys := sysmon.Collect(cfg.Sysmon.Iface, cfg.Sysmon.PcapDir)
-		status, reasons := determineStatus(sup, sys, cfg)
+		agentStats := agentScraper.Fetch(ctx)
+		status, reasons := determineStatus(sup, sys, cfg, agentStats)
 		states := sup.States()
 
 		procs := make(map[string]any)
@@ -183,7 +203,8 @@ func statusHandler(sup *supervisor.Supervisor, cfg *config.Config) http.HandlerF
 			"mem_total_bytes":  sys.MemTotalBytes,
 			"disk_free_bytes":  sys.DiskFreeBytes,
 			"disk_total_bytes": sys.DiskTotalBytes,
-			"iface_link_up":   sys.IfaceLinkUp,
+			"iface_link_up":    sys.IfaceLinkUp,
+			"agent_stats":      agentStats,
 		}
 
 		w.Header().Set("Content-Type", "application/json")
