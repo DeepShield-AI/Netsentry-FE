@@ -121,7 +121,8 @@ Agent 的 HealthCollector 每 **5 秒**采集一次，记录：
 
 | 类别 | 字段 |
 |------|------|
-| 整体状态 | `status`（ok / degraded / critical） |
+| 整体状态 | `status`（ok / degraded / critical）、`status_reasons`（降级/严重的具体原因） |
+| 运行时间 | `uptime_seconds`（系统 uptime）、`agent_uptime_seconds`（Agent 运行时长） |
 | Capture 进程 | `capture_alive`、`rx_packets`、`rx_bytes`、`parse_errors`、`ipc_pushed`/`ipc_drops`、`flow_count` |
 | 鲁棒性 | `worker_restarts`、`worker_stalls`、`iface_down_seconds`、`pcap_skipped`、`ipc_backpressure`、`flow_evictions` |
 | Agent 进程 | `agent_alive`、`store_pushed`/`dropped`/`inserted`/`batch_fail`、`alerts_emitted` |
@@ -132,18 +133,79 @@ Dashboard 的"运维管理 → 探针健康"页面即以此表为数据源。
 
 ---
 
+## 运维监控体系
+
+Dashboard 侧边栏「运维管理」分为三个子页面，各自关注不同维度：
+
+### 1. 探针健康 (`/ops/health`)
+
+监控 Capture + Agent 进程及其宿主机资源。
+
+- **API**: `GET /ops/health`（实时快照）、`GET /ops/health/history?since=&until=`（历史）
+- **数据源**: `probe_health` 表 + 内存 ring（最近 30 分钟）
+- **状态判定**（基于增量检测，恢复后自动回归 ok）：
+
+| 状态 | 触发条件 |
+|------|----------|
+| **critical** | Capture 进程无心跳 |
+| **degraded** | 网卡 link down / 本周期新增 Worker 卡死 / Worker 重启 / 存储写入失败 / IPC 背压 / PCAP 跳过 |
+| **ok** | 以上均无 |
+
+降级时 `status_reasons` 数组会列出具体问题，如 `["Worker 卡死 (+1)", "IPC 背压 (+3)"]`。
+
+### 2. 数据库健康 (`/ops/database`)
+
+监控 ClickHouse 连通性与存储状况。
+
+- **API**: `GET /ops/database`
+- **数据源**: ClickHouse 系统表 (`system.parts`) + 实时 ping
+- **状态判定**：
+
+| 状态 | 触发条件 |
+|------|----------|
+| **unreachable** | Ping 失败（连接断开） |
+| **degraded** | 延迟 > 500ms |
+| **ok** | Ping 成功且延迟正常 |
+
+展示内容：
+- ClickHouse 版本、服务运行时间
+- 各表行数、字节数、活跃分区数
+- 总数据量统计
+
+### 3. 全流量存储 (`/ops/storage`)
+
+监控 PCAP 全流量段文件的存储目录健康。
+
+- **API**: `GET /ops/storage`
+- **数据源**: 文件系统 (`statfs` + 目录扫描)
+- **状态判定**：
+
+| 状态 | 触发条件 |
+|------|----------|
+| **critical** | 磁盘剩余 < 512 MB |
+| **degraded** | 磁盘剩余 < 2 GB |
+| **ok** | 空间充足 |
+
+展示内容：
+- 磁盘使用率、可用空间
+- PCAP 段文件数量和总大小
+- 最老/最新段文件名（反映时间跨度）
+- 容量规划建议
+
+---
+
 ## 数据流向
 
 ```
                     ┌─────────────┐
-  网络流量 ───────►│   Capture   │
-                    │ (AF_PACKET) │
+  网络流量 ───────►│   Capture   │───────► /var/lib/siteguard/pcap/
+                    │ (AF_PACKET) │          (全流量 PCAP 段)
                     └──────┬──────┘
                            │ IPC Ring (SHM)
                     ┌──────▼──────┐
-                    │    Agent    │
-                    │ (dispatcher)│
-                    └──────┬──────┘
+                    │    Agent    │───────► /ops/health    (探针健康)
+                    │ (dispatcher)│───────► /ops/database  (数据库健康)
+                    └──────┬──────┘───────► /ops/storage   (全流量存储)
                            │ Batch INSERT
                     ┌──────▼──────┐
                     │ ClickHouse  │
@@ -180,6 +242,15 @@ FROM siteguard.flow_features
 WHERE timestamp > now() - INTERVAL 1 HOUR
 ORDER BY (up_rexmt_data_pkts + down_rexmt_data_pkts) DESC
 LIMIT 20;
+
+-- 数据库健康：各表占用空间
+SELECT table, sum(rows) AS rows, formatReadableSize(sum(bytes)) AS size
+FROM system.parts
+WHERE database = 'siteguard' AND active = 1
+GROUP BY table ORDER BY sum(bytes) DESC;
+
+-- ClickHouse 自身状态
+SELECT version(), uptime() AS uptime_seconds;
 ```
 
 ---
@@ -192,6 +263,19 @@ LIMIT 20;
 
 **永远不要** 在此文件中使用 `DROP TABLE` 或 `ALTER TABLE ... DROP COLUMN`。
 破坏性变更请通过独立的迁移脚本执行，并在 CHANGELOG 中记录。
+
+---
+
+## API 端点汇总
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/ops/health` | GET | 探针实时健康快照 |
+| `/ops/health/history?since=&until=` | GET | 探针健康历史（RFC3339） |
+| `/ops/database` | GET | ClickHouse 连通/表存储统计 |
+| `/ops/storage` | GET | 全流量 PCAP 存储目录健康 |
+| `/store/stats` | GET | Agent 写入队列计数器 |
+| `/pcap/stats` | GET | PCAP 目录基础统计 |
 
 ---
 
