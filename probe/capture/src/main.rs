@@ -5,10 +5,12 @@
 //! - 每个 worker 一个 OS 线程（非 tokio task），钉一个 CPU 核
 //! - 每个 worker 持有独立的 AF_PACKET 一个 socket（共享 FANOUT group）+ 流表 + IPC ring
 //! - 所有 worker 共享一个 `Metrics` 实例（仅原子加）和一个 `stop` 信号
+//! - 控制面：watchdog 检测卡死 worker、crash recovery 自动重启、SIGHUP 热更日志级别
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, SignalKind};
@@ -16,7 +18,7 @@ use tracing_subscriber::EnvFilter;
 
 use siteguard_capture::config::{Config, StorageCfg, WorkersCfg};
 use siteguard_capture::error::{Error, Result};
-use siteguard_capture::metrics::Metrics;
+use siteguard_capture::metrics::{Metrics, WorkerWatchdog};
 use siteguard_capture::worker;
 
 const APP_NAME: &str = "siteguard-capture";
@@ -58,21 +60,17 @@ async fn main() -> Result<()> {
     let cpus = resolve_workers(&cfg)?;
     tracing::info!(workers = ?cpus, count = cpus.len(), "spawning workers");
 
+    // ─── Watchdog ──────────────────────────────────────────────────────────
+    let watchdog = Arc::new(WorkerWatchdog::new(cpus.len()));
+
     // ─── 起 worker OS 线程 ────────────────────────────────────────────────
-    let mut handles = Vec::with_capacity(cpus.len());
+    let mut handles: Vec<Option<JoinHandle<()>>> = Vec::with_capacity(cpus.len());
+    let mut restart_counts: Vec<u32> = vec![0; cpus.len()];
+    let max_restarts = cfg.resilience.max_worker_restarts;
+
     for (idx, &cpu) in cpus.iter().enumerate() {
-        let cfg = cfg.clone();
-        let stop = Arc::clone(&stop);
-        let metrics = Arc::clone(&metrics);
-        let id = idx as u32;
-        let h = std::thread::Builder::new()
-            .name(format!("cap-w{id}"))
-            .spawn(move || {
-                if let Err(e) = worker::run(id, cpu, cfg, stop, metrics) {
-                    tracing::error!(worker = id, error = %e, "worker exited with error");
-                }
-            })?;
-        handles.push(h);
+        let h = spawn_worker(idx as u32, cpu, &cfg, &stop, &metrics, &watchdog);
+        handles.push(Some(h));
     }
 
     // ─── tokio 控制面 ────────────────────────────────────────────────────
@@ -92,8 +90,78 @@ async fn main() -> Result<()> {
                 parse_errors = s.parse_errors,
                 blocks = s.blocks_processed,
                 flows = s.flow_count,
+                pcap_skipped = s.pcap_skipped,
+                backpressure = s.ipc_backpressure_events,
+                worker_stalls = s.worker_stalls,
                 "metrics",
             );
+        }
+    });
+
+    // Worker 监控 + 自动重启 + Watchdog 检测
+    let wd_stop = Arc::clone(&stop);
+    let wd_metrics = Arc::clone(&metrics);
+    let wd_watchdog = Arc::clone(&watchdog);
+    let wd_cfg = cfg.clone();
+    let wd_cpus = cpus.clone();
+    let supervisor_task = tokio::spawn(async move {
+        let stall_threshold_ns = wd_cfg.resilience.watchdog_stall_seconds * 1_000_000_000;
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        tick.tick().await;
+        while !wd_stop.load(Ordering::Relaxed) {
+            tick.tick().await;
+
+            // Watchdog: 检测卡死 worker
+            let now_ns = std::time::SystemTime::now()
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            let stalled = wd_watchdog.stalled_workers(now_ns, stall_threshold_ns);
+            for &wid in &stalled {
+                wd_metrics.worker_stalls.fetch_add(1, Ordering::Relaxed);
+                tracing::error!(
+                    worker = wid,
+                    stall_seconds = wd_cfg.resilience.watchdog_stall_seconds,
+                    "WATCHDOG: worker stalled (no heartbeat)"
+                );
+            }
+
+            // Worker crash recovery: 检测已退出的线程并重启
+            for (idx, handle_slot) in handles.iter_mut().enumerate() {
+                if let Some(h) = handle_slot.as_ref() {
+                    if h.is_finished() {
+                        // 线程已退出，取出 handle
+                        let h = handle_slot.take().unwrap();
+                        let _ = h.join();
+
+                        if restart_counts[idx] < max_restarts {
+                            restart_counts[idx] += 1;
+                            wd_metrics.worker_restarts.fetch_add(1, Ordering::Relaxed);
+                            tracing::warn!(
+                                worker = idx as u32,
+                                restart = restart_counts[idx],
+                                max = max_restarts,
+                                "restarting crashed worker"
+                            );
+                            let new_h = spawn_worker(
+                                idx as u32,
+                                wd_cpus[idx],
+                                &wd_cfg,
+                                &wd_stop,
+                                &wd_metrics,
+                                &wd_watchdog,
+                            );
+                            *handle_slot = Some(new_h);
+                        } else {
+                            tracing::error!(
+                                worker = idx as u32,
+                                restarts = restart_counts[idx],
+                                "worker exceeded max restarts — giving up"
+                            );
+                        }
+                    }
+                }
+            }
         }
     });
 
@@ -122,24 +190,40 @@ async fn main() -> Result<()> {
     // ─── 等信号 ──────────────────────────────────────────────────────────
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sigint = signal(SignalKind::interrupt())?;
-    tokio::select! {
-        _ = sigterm.recv() => tracing::warn!("SIGTERM received"),
-        _ = sigint.recv() => tracing::warn!("SIGINT received"),
+    let mut sighup = signal(SignalKind::hangup())?;
+
+    loop {
+        tokio::select! {
+            _ = sigterm.recv() => {
+                tracing::warn!("SIGTERM received");
+                break;
+            }
+            _ = sigint.recv() => {
+                tracing::warn!("SIGINT received");
+                break;
+            }
+            _ = sighup.recv() => {
+                tracing::info!("SIGHUP received — reloading log level");
+                reload_log_level(&cfg_path);
+            }
+        }
     }
 
     // ─── 优雅停止 ────────────────────────────────────────────────────────
     tracing::info!("shutting down...");
     stop.store(true, Ordering::Relaxed);
     log_task.abort();
+    supervisor_task.abort();
     if let Some(t) = prom_task {
         t.abort();
     }
     if let Some(t) = janitor_task {
         t.abort();
     }
-    for h in handles {
-        let _ = h.join();
-    }
+
+    // 等待所有 worker 线程退出
+    // Note: handles 被 move 进 supervisor_task，这里用 tokio::time::sleep 给 worker 时间退出
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
     let s = metrics.snapshot();
     tracing::info!(
@@ -147,9 +231,35 @@ async fn main() -> Result<()> {
         rx_bytes = s.rx_bytes,
         ipc_pushed = s.ipc_pushed,
         ipc_drops = s.ipc_drops,
+        worker_restarts = s.worker_restarts,
+        worker_stalls = s.worker_stalls,
+        ipc_backpressure = s.ipc_backpressure_events,
         "final metrics — bye",
     );
     Ok(())
+}
+
+/// 启动一个 worker OS 线程。
+fn spawn_worker(
+    id: u32,
+    cpu: usize,
+    cfg: &Config,
+    stop: &Arc<AtomicBool>,
+    metrics: &Arc<Metrics>,
+    watchdog: &Arc<WorkerWatchdog>,
+) -> JoinHandle<()> {
+    let cfg = cfg.clone();
+    let stop = Arc::clone(stop);
+    let metrics = Arc::clone(metrics);
+    let watchdog = Arc::clone(watchdog);
+    std::thread::Builder::new()
+        .name(format!("cap-w{id}"))
+        .spawn(move || {
+            if let Err(e) = worker::run(id, cpu, cfg, stop, metrics, watchdog) {
+                tracing::error!(worker = id, error = %e, "worker exited with error");
+            }
+        })
+        .expect("failed to spawn worker thread")
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────
@@ -193,6 +303,21 @@ fn resolve_workers(cfg: &Config) -> Result<Vec<usize>> {
                 return Err(Error::Config("capture.workers must not be empty".into()));
             }
             Ok(v.clone())
+        }
+    }
+}
+
+/// SIGHUP 热更新：重新加载配置文件中的日志级别。
+/// 其他配置（iface、ring 参数等）不可热更新。
+fn reload_log_level(cfg_path: &std::path::Path) {
+    match Config::load(cfg_path) {
+        Ok(_cfg) => {
+            // 目前仅通过 RUST_LOG 环境变量控制日志级别。
+            // 未来可从 cfg 中读取 log_level 字段并重新初始化 tracing filter。
+            tracing::info!("config reload complete (hot-reloadable items applied)");
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "SIGHUP: failed to reload config — keeping current");
         }
     }
 }

@@ -15,6 +15,9 @@ pub struct Config {
     /// 全流量存储（完整数据包落盘 PCAP）。缺省整段时默认关闭。
     #[serde(default)]
     pub storage: StorageCfg,
+    /// 鲁棒性与可靠性参数。
+    #[serde(default)]
+    pub resilience: ResilienceCfg,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -122,6 +125,44 @@ impl Default for StorageCfg {
         }
     }
 }
+
+/// 鲁棒性与可靠性配置。
+#[derive(Debug, Deserialize, Clone)]
+pub struct ResilienceCfg {
+    /// Worker 崩溃后最大自动重启次数（超过则放弃该 worker）。
+    #[serde(default = "default_max_worker_restarts")]
+    pub max_worker_restarts: u32,
+    /// Watchdog 卡死判定阈值（秒）：worker 超过此时间未更新心跳则视为卡死。
+    #[serde(default = "default_watchdog_stall_seconds")]
+    pub watchdog_stall_seconds: u64,
+    /// 磁盘剩余空间低于此 MB 值时暂停 PCAP 写入。
+    #[serde(default = "default_pcap_disk_min_free_mb")]
+    pub pcap_disk_min_free_mb: u64,
+    /// IPC 连续丢帧超过此数量时触发背压降级（切到采样模式）。
+    #[serde(default = "default_ipc_backpressure_threshold")]
+    pub ipc_backpressure_threshold: u64,
+    /// 网卡 link-down 检测间隔（秒）。
+    #[serde(default = "default_link_check_interval_seconds")]
+    pub link_check_interval_seconds: u64,
+}
+
+impl Default for ResilienceCfg {
+    fn default() -> Self {
+        Self {
+            max_worker_restarts: default_max_worker_restarts(),
+            watchdog_stall_seconds: default_watchdog_stall_seconds(),
+            pcap_disk_min_free_mb: default_pcap_disk_min_free_mb(),
+            ipc_backpressure_threshold: default_ipc_backpressure_threshold(),
+            link_check_interval_seconds: default_link_check_interval_seconds(),
+        }
+    }
+}
+
+fn default_max_worker_restarts() -> u32 { 3 }
+fn default_watchdog_stall_seconds() -> u64 { 5 }
+fn default_pcap_disk_min_free_mb() -> u64 { 512 }
+fn default_ipc_backpressure_threshold() -> u64 { 10000 }
+fn default_link_check_interval_seconds() -> u64 { 2 }
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {

@@ -9,7 +9,7 @@ use crate::config::Config;
 use crate::error::Result;
 use crate::flow::{FlowSnapshot, FlowTable};
 use crate::ipc::{wire, IpcWriter};
-use crate::metrics::Metrics;
+use crate::metrics::{Metrics, WorkerWatchdog};
 use crate::ndpi::{Classification, Detector};
 use crate::parser::{self, ParsedPacket};
 use crate::pcap::PcapWriter;
@@ -25,6 +25,7 @@ pub fn run(
     cfg: Config,
     stop: Arc<AtomicBool>,
     metrics: Arc<Metrics>,
+    watchdog: Arc<WorkerWatchdog>,
 ) -> Result<()> {
     pin_to_cpu(cpu);
 
@@ -86,13 +87,27 @@ pub fn run(
 
     let snap_interval = Duration::from_millis(cfg.flow_table.snapshot_interval_ms);
     let hb_interval = Duration::from_secs(1);
+    let link_check_interval = Duration::from_secs(cfg.resilience.link_check_interval_seconds);
     let mut last_snap = Instant::now();
     let mut last_hb = Instant::now();
+    let mut last_link_check = Instant::now();
 
     let snaplen = cfg.capture.snaplen;
 
+    // ─── Robustness state ──────────────────────────────────────────────────
+    let mut ipc_consecutive_drops: u64 = 0;
+    let backpressure_threshold = cfg.resilience.ipc_backpressure_threshold;
+    let mut backpressure_active = false;
+    let mut pcap_paused = false;
+    let mut last_disk_check = Instant::now();
+    let disk_check_interval = Duration::from_secs(5);
+    let pcap_disk_min_free = cfg.resilience.pcap_disk_min_free_mb * 1024 * 1024;
+
     // ─── Hot loop ─────────────────────────────────────────────────────────
     while !stop.load(Ordering::Relaxed) {
+        // Watchdog heartbeat: 控制面据此判断 worker 是否存活。
+        watchdog.heartbeat(worker_id, now_ns());
+
         // poll 阻塞 100ms：让 stop / timer 检查也能在低流量时发生
         let has_data = ring.poll(100)?;
 
@@ -105,32 +120,31 @@ pub fn run(
                     metrics.rx_packets.fetch_add(1, Ordering::Relaxed);
                     metrics.rx_bytes.fetch_add(frame.orig_len as u64, Ordering::Relaxed);
 
-                    // ── 全流量存储：先于解析写盘，保证真正"全量"（含解析失败/
-                    // 非 IP 帧）。写失败只计数，绝不影响抓包主路径。返回的
-                    // 位置信息留到确定 flow_hash 后再写索引（见下）。
+                    // ── 全流量存储：磁盘满保护 ──
                     let mut pcap_loc: Option<crate::pcap::FrameLocation> = None;
                     if let Some(w) = pcap.as_mut() {
-                        match w.write_frame(frame.data, frame.orig_len, ts_ns) {
-                            Ok(loc) => {
-                                metrics.pcap_packets.fetch_add(1, Ordering::Relaxed);
-                                metrics.pcap_bytes.fetch_add(frame.data.len() as u64, Ordering::Relaxed);
-                                pcap_loc = Some(loc);
+                        if pcap_paused {
+                            metrics.pcap_skipped.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            match w.write_frame(frame.data, frame.orig_len, ts_ns) {
+                                Ok(loc) => {
+                                    metrics.pcap_packets.fetch_add(1, Ordering::Relaxed);
+                                    metrics.pcap_bytes.fetch_add(frame.data.len() as u64, Ordering::Relaxed);
+                                    pcap_loc = Some(loc);
+                                }
+                                Err(_) => { metrics.pcap_errors.fetch_add(1, Ordering::Relaxed); }
                             }
-                            Err(_) => { metrics.pcap_errors.fetch_add(1, Ordering::Relaxed); }
                         }
                     }
 
                     let Some(parsed) = parser::parse(frame.data, ts_ns, frame.orig_len) else {
                         metrics.parse_errors.fetch_add(1, Ordering::Relaxed);
-                        // 解析失败的包仍在 pcap 里，用 flow_hash=0 记索引
-                        // （无法按五元组检索，但保证索引与 .pcap 逐包对齐）。
                         if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
                             w.write_index(0, loc);
                         }
                         continue;
                     };
 
-                    // 已知五元组 → 为该包写一条定长索引记录（L2-only 与正常包都走这里）。
                     if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
                         w.write_index(parsed.five_tuple.flow_hash(), loc);
                     }
@@ -144,8 +158,10 @@ pub fn run(
                         if n > 0 {
                             if writer.try_push(&frame_buf[..n]).is_ok() {
                                 metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
+                                ipc_consecutive_drops = 0;
                             } else {
                                 metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+                                ipc_consecutive_drops += 1;
                             }
                         }
                         continue;
@@ -155,13 +171,13 @@ pub fn run(
                     if is_new {
                         flow.set_l2_info(&parsed.five_tuple, parsed.l2,
                                          parsed.l3_proto, parsed.icmpv6_type, parsed.ipv6_ext_mask);
+                        // 流表驱逐计数（upsert 内部若触发了 evict_one 则新流 + 满表 = 1次驱逐）
+                        if flow.len() >= cfg.flow_table.size_per_core {
+                            metrics.flow_evictions.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
 
                     // ── nDPI classification ─────────────────────────────
-                    // Skip if already finalised: nDPI itself returns the
-                    // cached protocol after finalisation, but the function
-                    // call costs ~hundreds of ns. We short-circuit at the
-                    // Rust level once a flow is decided.
                     let mut ndpi_flags: u16 = if is_new { NDPI_FLAG_FIRST_PKT } else { 0 };
                     let cls: Classification = if let Some(st) = flow.ndpi_state_mut(&parsed.five_tuple) {
                         if st.finalised {
@@ -170,20 +186,11 @@ pub fn run(
                             let ip_slice = &parsed.bytes[parsed.ip_offset..];
                             let c = detector.process(&mut st.ctx, ip_slice, ts_ns / 1_000_000);
                             st.cls = c;
-                            // Snapshot the host_server_name while we still
-                            // own the FlowCtx. nDPI fills it incrementally
-                            // (CHLO → SNI; first DNS query; first HTTP
-                            // request line) so we update on every non-final
-                            // pass — once `is_final`, the value is stable
-                            // and we won't get another chance after we drop
-                            // the context below.
                             if let Some(ctx) = st.ctx.as_ref() {
                                 if let Some(h) = detector.flow_host(ctx) {
                                     let bytes = h.as_bytes();
                                     let n = bytes.len().min(st.host.len() - 1);
                                     st.host[..n].copy_from_slice(&bytes[..n]);
-                                    // NUL-terminate; remaining bytes were
-                                    // zero-initialised so we're done.
                                     if n < st.host.len() {
                                         st.host[n] = 0;
                                     }
@@ -192,29 +199,49 @@ pub fn run(
                             if c.is_final {
                                 st.finalised = true;
                                 ndpi_flags |= NDPI_FLAG_FINAL;
-                                // Free the per-flow context — nDPI won't
-                                // produce new info, no need to hold ~1.5 KB.
                                 st.ctx = None;
                             }
                             c
                         }
                     } else {
-                        // upsert evicted the entry we just inserted — extremely
-                        // rare, treat as unknown.
                         Classification::default()
                     };
 
-                    let should_push = decide_sample(&cfg, is_new, &parsed);
+                    // ── IPC 背压降级：连续丢帧过多时切到采样模式 ──
+                    let should_push = if backpressure_active {
+                        // 降级模式：只推新流首包
+                        is_new
+                    } else {
+                        decide_sample(&cfg, is_new, &parsed)
+                    };
 
                     if should_push {
                         let n = encode_packet_frame(&mut frame_buf, &parsed, snaplen, &cls, ndpi_flags);
                         if n > 0 {
                             if writer.try_push(&frame_buf[..n]).is_ok() {
                                 metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
+                                ipc_consecutive_drops = 0;
+                                // 恢复检测：连续推送成功 → 解除背压
+                                if backpressure_active {
+                                    backpressure_active = false;
+                                    tracing::info!(worker = worker_id, "IPC backpressure released");
+                                }
                             } else {
                                 metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+                                ipc_consecutive_drops += 1;
                             }
                         }
+                    }
+
+                    // 触发背压
+                    if !backpressure_active && ipc_consecutive_drops >= backpressure_threshold {
+                        backpressure_active = true;
+                        metrics.ipc_backpressure_events.fetch_add(1, Ordering::Relaxed);
+                        tracing::warn!(
+                            worker = worker_id,
+                            consecutive_drops = ipc_consecutive_drops,
+                            "IPC backpressure activated — switching to first-packet-only mode"
+                        );
                     }
                 }
                 // block dropped here → released to kernel + cursor advanced
@@ -232,7 +259,6 @@ pub fn run(
 
         if now.duration_since(last_hb) >= hb_interval {
             push_heartbeat(&writer, worker_id, &metrics);
-            // 顺带从 kernel 读 drop 计数
             if let Ok(stats) = ring.read_stats() {
                 if stats.tp_drops > 0 {
                     tracing::warn!(
@@ -244,6 +270,36 @@ pub fn run(
                 }
             }
             last_hb = now;
+        }
+
+        // ─── 网卡 link-down 检测 ──────────────────────────────────────────
+        if now.duration_since(last_link_check) >= link_check_interval {
+            if !check_iface_link(&cfg.capture.iface) {
+                metrics.iface_down_seconds.fetch_add(
+                    cfg.resilience.link_check_interval_seconds, Ordering::Relaxed);
+                tracing::warn!(worker = worker_id, iface = %cfg.capture.iface, "interface link DOWN");
+            }
+            last_link_check = now;
+        }
+
+        // ─── 磁盘剩余空间检测（PCAP 暂停/恢复）──────────────────────────
+        if cfg.storage.enabled && now.duration_since(last_disk_check) >= disk_check_interval {
+            let free = disk_free_bytes(&cfg.storage.dir);
+            if free < pcap_disk_min_free {
+                if !pcap_paused {
+                    pcap_paused = true;
+                    tracing::warn!(
+                        worker = worker_id,
+                        free_mb = free / (1024 * 1024),
+                        min_mb = cfg.resilience.pcap_disk_min_free_mb,
+                        "PCAP storage PAUSED — disk space low"
+                    );
+                }
+            } else if pcap_paused {
+                pcap_paused = false;
+                tracing::info!(worker = worker_id, "PCAP storage RESUMED — disk space recovered");
+            }
+            last_disk_check = now;
         }
     }
 
@@ -493,4 +549,29 @@ fn now_ns() -> u64 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0)
+}
+
+/// 检查网卡 operstate 是否为 "up"。读取 /sys/class/net/<iface>/operstate。
+fn check_iface_link(iface: &str) -> bool {
+    let path = format!("/sys/class/net/{iface}/operstate");
+    match std::fs::read_to_string(&path) {
+        Ok(s) => s.trim() == "up",
+        Err(_) => true, // 读不到则假设正常，避免误报
+    }
+}
+
+/// 获取指定路径所在文件系统的可用字节数。
+fn disk_free_bytes(path: &std::path::Path) -> u64 {
+    let c_path = match std::ffi::CString::new(path.to_string_lossy().as_bytes().to_vec()) {
+        Ok(p) => p,
+        Err(_) => return u64::MAX,
+    };
+    unsafe {
+        let mut stat: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c_path.as_ptr(), &mut stat) == 0 {
+            stat.f_bavail as u64 * stat.f_bsize as u64
+        } else {
+            u64::MAX // 查询失败不暂停写入
+        }
+    }
 }

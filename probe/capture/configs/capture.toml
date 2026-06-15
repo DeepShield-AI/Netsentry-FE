@@ -38,3 +38,10 @@ retention_seconds = 0
 segment_mb = 256
 segment_seconds = 300
 snaplen = 65535
+
+[resilience]
+max_worker_restarts = 3
+watchdog_stall_seconds = 5
+pcap_disk_min_free_mb = 512
+ipc_backpressure_threshold = 10000
+link_check_interval_seconds = 2
