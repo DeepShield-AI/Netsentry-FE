@@ -42,6 +42,7 @@ curl http://localhost:7080/stats
 /history/{dns,http,tls,icmp,alerts,flows,hunt,dns_transactions,http_transactions,l2*}
 /insights/transactions  /store/stats  /ndpi  /ndpi/named  /alert/limiter
 /pcap/{stats,files,extract,session,sessions}      # 全流量取证
+/zeek/{conn,dns,http,ssl,files,stats}             # Zeek 协议分析结果查询
 /ops/{health,database,storage}                    # 运维管理（探针健康/数据库/存储）
 /api/config                                       # 配置读取 / 下发
 /ui/                                              # 内置仪表盘（需 --ui-dir）
@@ -61,6 +62,7 @@ internal/
   anomaly/        时间窗异常检测（MAZU 派生）
   intel/          威胁情报匹配
   store/          ClickHouse 写入 / 批量 / 查询 / 历史 / janitor（+ Noop 降级）
+  zeek/           Zeek 批处理调度 + JSON 日志解析 + ClickHouse 入库
   cache/          内存环形缓冲（recent/* 数据源）
   api/            HTTP/对外接口辅助
   manager/        与 Manager 通信占位（🚧 M2）

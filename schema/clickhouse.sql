@@ -462,3 +462,176 @@ PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp)
 TTL toDateTime(timestamp) + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Zeek 协议日志（离线 PCAP 段分析产出）
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- Zeek conn.log — 连接级记录
+CREATE TABLE IF NOT EXISTS siteguard.zeek_conn
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
+    uid            String,
+    src_ip         IPv6,
+    src_port       UInt16,
+    dst_ip         IPv6,
+    dst_port       UInt16,
+    proto          LowCardinality(String),    -- tcp / udp / icmp
+    service        LowCardinality(String),    -- http / dns / ssl / ...
+    duration_ms    Float64,
+    orig_bytes     Int64,
+    resp_bytes     Int64,
+    orig_pkts      UInt64,
+    resp_pkts      UInt64,
+    conn_state     LowCardinality(String),    -- S0/S1/SF/REJ/...
+    missed_bytes   Int64,
+    history        String,                    -- ShADad...
+    tunnel_parents String,
+    pcap_segment   String                     -- 来源 PCAP 段文件名
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, uid)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;
+
+-- Zeek dns.log — DNS 查询/响应
+CREATE TABLE IF NOT EXISTS siteguard.zeek_dns
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
+    uid            String,
+    src_ip         IPv6,
+    src_port       UInt16,
+    dst_ip         IPv6,
+    dst_port       UInt16,
+    proto          LowCardinality(String),
+    trans_id       UInt16,
+    query          String,
+    qclass         UInt16,
+    qclass_name    LowCardinality(String),
+    qtype          UInt16,
+    qtype_name     LowCardinality(String),
+    rcode          UInt16,
+    rcode_name     LowCardinality(String),
+    aa             UInt8,
+    tc             UInt8,
+    rd             UInt8,
+    ra             UInt8,
+    z              UInt8,
+    answers        String,                    -- JSON array
+    ttls           String,                    -- JSON array
+    rejected       UInt8,
+    pcap_segment   String
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, query)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;
+
+-- Zeek http.log — HTTP 请求/响应
+CREATE TABLE IF NOT EXISTS siteguard.zeek_http
+(
+    tenant_id         LowCardinality(String),
+    probe_id          LowCardinality(String),
+    timestamp         DateTime64(3) CODEC(Delta, ZSTD(3)),
+    uid               String,
+    src_ip            IPv6,
+    src_port          UInt16,
+    dst_ip            IPv6,
+    dst_port          UInt16,
+    trans_depth       UInt16,
+    method            LowCardinality(String),
+    host              String,
+    uri               String,
+    referrer          String,
+    version           LowCardinality(String),
+    user_agent        String,
+    origin            String,
+    request_body_len  Int64,
+    response_body_len Int64,
+    status_code       UInt16,
+    status_msg        String,
+    info_code         UInt16,
+    info_msg          String,
+    tags              String,                  -- JSON array
+    resp_fuids        String,                  -- JSON array
+    resp_mime_types   String,                  -- JSON array
+    pcap_segment      String
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, host)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;
+
+-- Zeek ssl.log — TLS/SSL 握手
+CREATE TABLE IF NOT EXISTS siteguard.zeek_ssl
+(
+    tenant_id          LowCardinality(String),
+    probe_id           LowCardinality(String),
+    timestamp          DateTime64(3) CODEC(Delta, ZSTD(3)),
+    uid                String,
+    src_ip             IPv6,
+    src_port           UInt16,
+    dst_ip             IPv6,
+    dst_port           UInt16,
+    version            LowCardinality(String),   -- TLSv12 / TLSv13
+    cipher             String,
+    curve              LowCardinality(String),
+    server_name        String,                   -- SNI
+    resumed            UInt8,
+    established        UInt8,
+    ssl_history        String,
+    cert_chain_fps     String,                   -- JSON array of SHA256 fingerprints
+    client_cert_chain_fps String,
+    subject            String,
+    issuer             String,
+    validation_status  LowCardinality(String),
+    ja3                String,                   -- JA3 fingerprint
+    ja3s               String,                   -- JA3S fingerprint
+    pcap_segment       String
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, server_name)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;
+
+-- Zeek files.log — 文件传输记录
+CREATE TABLE IF NOT EXISTS siteguard.zeek_files
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
+    fuid           String,
+    uid            String,
+    src_ip         IPv6,
+    dst_ip         IPv6,
+    conn_uids      String,                    -- JSON array
+    source         LowCardinality(String),    -- HTTP / SSL / SMTP / ...
+    depth          UInt16,
+    analyzers      String,                    -- JSON array
+    mime_type      LowCardinality(String),
+    filename       String,
+    duration_ms    Float64,
+    is_orig        UInt8,
+    seen_bytes     Int64,
+    total_bytes    Int64,
+    missing_bytes  Int64,
+    overflow_bytes Int64,
+    timedout       UInt8,
+    md5            String,
+    sha1           String,
+    sha256         String,
+    pcap_segment   String
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, mime_type)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY
+SETTINGS index_granularity = 8192;

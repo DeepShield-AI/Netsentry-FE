@@ -9,7 +9,8 @@
 #   4.  从源码构建 nDPI (>= 4.10, 深度协议识别)
 #   5.  (可选) 安装 ClickHouse (持久化流特征/历史数据)
 #   6.  从源码构建 PcapPlusPlus (流特征抽取器依赖)
-#   7.  编译 SiteGuard 全部组件:
+#   7.  从源码构建 Zeek (深度协议分析引擎)
+#   8.  编译 SiteGuard 全部组件:
 #         - capture (Rust, AF_PACKET + nDPI)
 #         - agent   (Go, IPC + API + ClickHouse)
 #         - flowfeat (C++, lzprobe 流特征抽取器)
@@ -440,7 +441,7 @@ fi
 
 # ─── 8.  PcapPlusPlus (for flow-feature extractor) ───────────────────────
 PCAPPP_SRC="/usr/local/src/PcapPlusPlus"
-step "8/9  PcapPlusPlus (for flow-feature extractor)"
+step "8/10  PcapPlusPlus (for flow-feature extractor)"
 
 need_pcappp=1
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists PcapPlusPlus 2>/dev/null; then
@@ -480,8 +481,49 @@ elif [ "$need_pcappp" = "1" ]; then
     info "(check-only) PcapPlusPlus missing — would build from source"
 fi
 
-# ─── 9.  BUILD + DEPLOY ──────────────────────────────────────────────────
-step "9/9  Build & Deploy SiteGuard"
+# ─── 9.  Zeek (from source) ──────────────────────────────────────────────
+step "9/10  Zeek (deep protocol analysis engine)"
+
+SKIP_ZEEK=${SKIP_ZEEK:-0}
+for arg in "$@"; do
+    [ "$arg" = "--skip-zeek" ] && SKIP_ZEEK=1
+done
+
+if [ "$SKIP_ZEEK" = "1" ]; then
+    warn "Zeek install skipped (--skip-zeek). Zeek analysis will be disabled."
+elif [ -x /opt/zeek/bin/zeek ]; then
+    ok "Zeek already installed ($(/opt/zeek/bin/zeek --version 2>/dev/null | head -1))"
+elif [ "$CHECK_ONLY" = "1" ]; then
+    info "(check-only) would build Zeek from source"
+else
+    # Install Zeek build dependencies.
+    case "$PKG" in
+        apt)
+            apt-get install -y cmake make gcc g++ flex bison libpcap-dev libssl-dev \
+                zlib1g-dev python3 python3-dev swig >/dev/null 2>&1 || true
+            ;;
+        dnf)
+            dnf install -y cmake make gcc gcc-c++ flex bison libpcap-devel openssl-devel \
+                zlib-devel python3 python3-devel swig >/dev/null 2>&1 || true
+            ;;
+    esac
+
+    info "Building Zeek from source (this takes 10-30 min)..."
+    ZEEK_LOCAL="$SCRIPT_DIR/third_party/zeek"
+    if [ -f "$ZEEK_LOCAL/build.sh" ]; then
+        ( cd "$ZEEK_LOCAL" && bash build.sh ) >"$LOG_DIR/09-zeek-build.log" 2>&1
+        if [ -x /opt/zeek/bin/zeek ]; then
+            ok "Zeek installed at /opt/zeek/bin/zeek"
+        else
+            warn "Zeek build may have failed — see $LOG_DIR/09-zeek-build.log"
+        fi
+    else
+        warn "third_party/zeek/build.sh not found — skip Zeek build"
+    fi
+fi
+
+# ─── 10. BUILD + DEPLOY ──────────────────────────────────────────────────
+step "10/10  Build & Deploy SiteGuard"
 
 if [ "$CHECK_ONLY" = "1" ]; then
     info "(check-only) skipping build"

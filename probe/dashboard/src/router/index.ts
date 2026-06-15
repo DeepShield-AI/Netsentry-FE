@@ -103,6 +103,42 @@ const router = createRouter({
       component: () => import('@/views/FlowFeaturesView.vue'),
       meta: { title: '流特征 · lzprobe' },
     },
+    {
+      path: '/traffic/zeek',
+      name: 'traffic-zeek',
+      component: () => import('@/views/zeek/ZeekOverview.vue'),
+      meta: { title: 'Zeek 协议分析' },
+    },
+    {
+      path: '/traffic/zeek/conn',
+      name: 'zeek-conn',
+      component: () => import('@/views/zeek/ZeekConnView.vue'),
+      meta: { title: 'Zeek — 连接日志' },
+    },
+    {
+      path: '/traffic/zeek/dns',
+      name: 'zeek-dns',
+      component: () => import('@/views/zeek/ZeekDnsView.vue'),
+      meta: { title: 'Zeek — DNS' },
+    },
+    {
+      path: '/traffic/zeek/http',
+      name: 'zeek-http',
+      component: () => import('@/views/zeek/ZeekHttpView.vue'),
+      meta: { title: 'Zeek — HTTP' },
+    },
+    {
+      path: '/traffic/zeek/ssl',
+      name: 'zeek-ssl',
+      component: () => import('@/views/zeek/ZeekSslView.vue'),
+      meta: { title: 'Zeek — TLS/SSL' },
+    },
+    {
+      path: '/traffic/zeek/files',
+      name: 'zeek-files',
+      component: () => import('@/views/zeek/ZeekFilesView.vue'),
+      meta: { title: 'Zeek — 文件传输' },
+    },
     // Legacy paths merged into the tabbed forensics page.
     { path: '/traffic/hunt', redirect: '/traffic/forensics' },
     { path: '/traffic/storage', redirect: { path: '/traffic/forensics', query: { tab: 'storage' } } },

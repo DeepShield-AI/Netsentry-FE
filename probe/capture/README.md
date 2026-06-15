@@ -69,6 +69,10 @@ sudo setcap cap_net_raw,cap_net_admin+ep ./target/release/siteguard-capture
 > `config/config.yaml` 的 `capture:` / `ipc:` / `pcap:` section，`start.sh`
 > 启动时自动生成 TOML 并传给 capture 进程。
 
+capture 写出的 PCAP 段文件（`pcap.dir`）会被两个下游引擎消费：
+- **flowfeat** — 提取数值流特征向量（ML 模型输入）
+- **Zeek** — 离线深度协议分析（conn/dns/http/ssl/files 结构化日志）
+
 ## 验证
 
 ```bash

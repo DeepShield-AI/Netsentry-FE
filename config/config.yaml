@@ -112,6 +112,11 @@ clickhouse:
       dns_transactions: 2000000
       http_transactions: 2000000
       alert_logs: 1000000
+      zeek_conn: 5000000
+      zeek_dns: 3000000
+      zeek_http: 3000000
+      zeek_ssl: 2000000
+      zeek_files: 2000000
 
 # ─── Agent 内部参数 ───────────────────────────────────────────────────────────
 agent:
@@ -139,6 +144,24 @@ flowfeat:
   udp_timeout_s: 30
   conn_timeout_s: 3600
   fft_top_n: 10
+
+# ─── Zeek（深度协议分析）───────────────────────────────────────────────────────
+zeek:
+  enabled: true
+  # Zeek 二进制路径（install.sh 自动安装到 /opt/zeek）
+  bin_path: "/opt/zeek/bin/zeek"
+  # SiteGuard 自定义 Zeek 脚本目录
+  scripts_dir: "/root/SiteGuard/third_party/zeek/scripts"
+  # 批处理间隔（与 flowfeat 相同周期；秒）
+  interval_seconds: 300
+  # Zeek 工作目录（JSON 日志输出位置）
+  work_dir: "/var/lib/siteguard/zeek"
+  # 日志格式：json（必须 json，agent 依赖此格式）
+  log_format: "json"
+  # 每次最多处理多少封存段（0 = 全部）
+  max_segments_per_tick: 5
+  # 保留 Zeek 原始日志天数（0 = 不保留，仅写入 ClickHouse）
+  retain_logs_days: 7
 
 # ─── Watchdog ─────────────────────────────────────────────────────────────────
 watchdog:

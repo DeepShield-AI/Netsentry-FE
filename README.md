@@ -19,7 +19,8 @@ SiteGuard/
 │
 ├── third_party/               # 预置第三方源码 (离线编译，无需联网)
 │   ├── nDPI/                  #   nDPI 4.12 — 深度包协议识别库
-│   └── PcapPlusPlus/          #   PcapPlusPlus — C++ 数据包解析库
+│   ├── PcapPlusPlus/          #   PcapPlusPlus — C++ 数据包解析库
+│   └── zeek/                  #   Zeek 7.0 — 深度协议分析引擎（源码编译）
 │
 ├── schema/                    # 数据库 DDL
 │   ├── clickhouse.sql         #   ClickHouse 表结构
@@ -110,7 +111,8 @@ ipc:          # SHM 目录、ring 容量
 pcap:         # 全流量存储开关、目录、段轮转
 clickhouse:   # 端点、库名、批量写入、行数保留
 agent:        # 内存环大小、告警 TTL
-flowfeat:     # 流特征抽取开关、二进制路径、周期
+flowfeat:     # 流特征抽取（数值向量 → ML）
+zeek:         # 深度协议分析（conn/dns/http/ssl/files → 审计）
 watchdog:     # 进程监控、重启策略、系统告警阈值
 dashboard:    # 前端构建产物目录
 ```
@@ -189,7 +191,8 @@ curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
 | **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管 |
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
-| **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + 告警 |
+| **深度分析** | Zeek 7.0 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
+| **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
 
 ## License

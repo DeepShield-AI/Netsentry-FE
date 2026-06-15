@@ -1,0 +1,6 @@
+# Zeek build artifacts (source is kept for offline compilation)
+src/build/
+src/auxil/
+*.o
+*.a
+*.so

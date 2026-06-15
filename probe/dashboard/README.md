@@ -20,6 +20,7 @@ Hash-routed (`createWebHashHistory`), lazy-loaded. Current nav:
 | `/vpn`                    | VPN 检测                                                         |
 | `/traffic`                | 全流量分析 — recent sessions                                     |
 | `/traffic/forensics`      | 取证检索 — 全流量 PCAP hunt + storage                            |
+| `/traffic/zeek`           | Zeek 协议分析 — 总览 + conn/dns/http/ssl/files 子页面             |
 | `/app/{file-transfer,video,chat}` | 应用识别 — 文件传输 / 视频 / 聊天                         |
 | `/alerts`                 | 威胁告警                                                         |
 | `/status`                 | 系统状态                                                         |

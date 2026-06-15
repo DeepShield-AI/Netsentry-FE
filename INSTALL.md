@@ -20,7 +20,7 @@ sudo bash install.sh --yes --cn     # 自动使用国内镜像 (Go/Rust/npm)
 ## 安装选项
 
 ```bash
-sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-clickhouse]
+sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--skip-clickhouse]
 ```
 
 | 参数 | 说明 |
@@ -29,6 +29,7 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-clickhouse]
 | `--cn` | 强制使用国内镜像 (不指定时自动探测网络) |
 | `--check` | 仅检测已安装工具链，不执行安装 |
 | `--skip-ndpi` | 不编译 nDPI，capture 退化为端口号识别 |
+| `--skip-zeek` | 不编译 Zeek，离线协议分析功能禁用 |
 | `--skip-clickhouse` | 不安装 ClickHouse，agent 使用内存存储 (重启后数据丢失) |
 
 脚本幂等，可重复运行。日志输出到 `.install-logs/` 目录。
@@ -45,6 +46,7 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-clickhouse]
 | Node.js | ≥ 18 LTS | 系统路径 | 编译 dashboard |
 | nDPI | 4.12 (本地源码) | `/usr/local` | 协议识别，从 `third_party/nDPI` 编译 |
 | PcapPlusPlus | latest (本地源码) | `/usr/local` | 流特征提取，从 `third_party/PcapPlusPlus` 编译 |
+| Zeek | 7.0 (本地源码) | `/opt/zeek` | 深度协议分析，从 `third_party/zeek/src` 编译 |
 | ClickHouse | stable (可选) | systemd 服务 | 持久化存储 |
 
 ### 支持的发行版

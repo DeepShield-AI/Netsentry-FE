@@ -25,6 +25,9 @@ NIC → capture (AF_PACKET v3 + nDPI, L2-L4) → SHM ring → agent
         → 全流量 PCAP 落盘（段轮转）
         → HTTP API (:7080) → dashboard (/ui/)
 
+封存 PCAP 段 → flowfeat（数值特征向量）→ ClickHouse flow_features 表
+            → Zeek（结构化协议日志）→ ClickHouse zeek_* 表 → Dashboard /traffic/zeek/
+
 watchdog（独立进程）→ 监控 capture/agent 存活
         → 自动重启 + 告警
         → 刮取 agent /stats 数据 → 写入 ClickHouse probe_health 表

@@ -342,6 +342,9 @@ echo "              http://127.0.0.1:$PORT/alert/limiter"
 echo
 echo "  Watchdog:   http://127.0.0.1:7090/status"
 echo
+echo "  Zeek:       $([ -x /opt/zeek/bin/zeek ] && echo 'enabled (batch mode)' || echo 'not installed')"
+echo "  FlowFeat:   $([ -x "$SCRIPT_DIR/probe/flowfeat/siteguard-flowfeat" ] && echo 'enabled' || echo 'not available')"
+echo
 echo "  Logs:       ls $LOG_TODAY/"
 echo
 echo "  PIDs:       capture=$CAPTURE_PID  agent=$AGENT_PID  watchdog=${WATCHDOG_PID:-N/A}"

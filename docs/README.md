@@ -22,4 +22,8 @@
 - 统一配置：`config/config.yaml`（所有组件参数的单一来源）
 - 日志目录：`log/YYYY-MM-DD/component-HHMMSS.log`（按天分文件夹）
 
+**离线分析引擎**：
+- flowfeat — 数值特征向量提取（ML 输入）
+- Zeek 7.0 — 结构化协议日志（conn/dns/http/ssl/files → ClickHouse zeek_* 表）
+
 迁移参考：`/root/SiteGuard-planning/asset-migration.md`
