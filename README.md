@@ -9,6 +9,7 @@ SiteGuard/
 ├── probe/                     # 探针主体
 │   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别
 │   ├── agent/                 # Go  — L7 解析、告警、ClickHouse 入库、REST API、Dashboard 托管
+│   ├── watchdog/              # Go  — 独立守护进程：监控进程存活、自动重启、系统资源采集、告警
 │   ├── dashboard/             # Vue 3 + Element Plus — 本地仪表盘 (agent 内置 /ui/ 路由)
 │   └── flowfeat/              # C++ — 离线流特征提取 (PcapPlusPlus + FFTW3)
 │
@@ -27,8 +28,8 @@ SiteGuard/
 │   └── compose/               # Docker Compose 开发依赖栈 (ClickHouse/PG/Redis/Kafka/MinIO)
 │
 ├── install.sh                 # 一键安装：依赖下载 + 编译 + systemd 部署
-├── start.sh                   # 启动脚本：读配置 → 编译 → 启动 capture + agent
-├── go.work                    # Go workspace
+├── start.sh                   # 启动脚本：读配置 → 编译 → 启动 capture + agent + watchdog
+├── go.work                    # Go workspace (agent + watchdog)
 └── Makefile                   # 顶层构建入口
 ```
 
@@ -97,10 +98,13 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 |------|------|
 | `probe/capture/configs/capture.toml` | 抓包参数：网卡、SHM、采样率、存储 |
 | `probe/agent/configs/agent.yaml` | Agent 参数：监听地址、ClickHouse DSN、告警规则、流特征开关 |
+| `probe/watchdog/configs/watchdog.yaml` | Watchdog：监控进程列表、重启策略、告警 webhook、ClickHouse 持久化 |
 
 通过 Dashboard 修改配置后会自动重启。
 
 ## API
+
+### Agent (:7080)
 
 | 端点 | 说明 |
 |------|------|
@@ -109,9 +113,18 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 | `GET /recent/alerts?n=50` | 最近告警 |
 | `GET /ndpi/named` | nDPI 协议分布 |
 | `GET /history/flow-features?limit=50` | 流特征历史 |
+| `GET /ops/health` | 探针健康快照 |
+| `GET /ops/database` | 数据库健康 |
+| `GET /ops/storage` | 全流量存储状态 |
 | `GET /api/config` | 当前配置 |
 | `POST /api/config` | 更新配置 (自动重启) |
 | `GET /ui/` | Dashboard 页面 |
+
+### Watchdog (:7090)
+
+| 端点 | 说明 |
+|------|------|
+| `GET /status` | 进程存活 + 系统资源 JSON |
 
 ## 测试工具
 
@@ -142,6 +155,7 @@ curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
 |------|------|------|
 | **capture** | Rust + AF_PACKET v3 + mmap | 零拷贝抓包，多线程 worker |
 | **agent** | Go + net/http | L7 解析、告警引擎、REST API |
+| **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、告警 |
 | **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管 |
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |

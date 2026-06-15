@@ -40,7 +40,7 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-clickhouse]
 | 构建工具 | gcc/make/cmake/pkg-config/autotools | 系统包管理器 | 编译依赖 |
 | libpcap-dev | 系统默认 | 系统包管理器 | 抓包库 |
 | FFTW3 | 系统默认 | 系统包管理器 | 流特征 FFT |
-| Go | ≥ 1.24.1 | `/usr/local/go` | 编译 agent |
+| Go | ≥ 1.24.1 | `/usr/local/go` | 编译 agent + watchdog |
 | Rust | stable | `~/.cargo` | 编译 capture |
 | Node.js | ≥ 18 LTS | 系统路径 | 编译 dashboard |
 | nDPI | 4.12 (本地源码) | `/usr/local` | 协议识别，从 `third_party/nDPI` 编译 |
@@ -66,7 +66,7 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-clickhouse]
 6. **编译 nDPI 4.12** — 从 `third_party/nDPI` 本地源码编译安装到 `/usr/local`
 7. **安装 ClickHouse** — 可选，官方仓库安装 + 自动建表
 8. **编译 PcapPlusPlus** — 从 `third_party/PcapPlusPlus` 本地源码编译
-9. **编译部署** — capture + agent + flowfeat + dashboard → systemd 服务
+9. **编译部署** — capture + agent + watchdog + flowfeat + dashboard → systemd 服务
 
 ## 服务管理
 
@@ -94,6 +94,7 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 |------|------|
 | `probe/capture/configs/capture.toml` | 抓包：网卡、SHM 路径、采样率、全流量存储 |
 | `probe/agent/configs/agent.yaml` | Agent：监听地址、ClickHouse DSN、告警规则、流特征开关 |
+| `probe/watchdog/configs/watchdog.yaml` | Watchdog：被监控进程列表、重启策略、告警 webhook、ClickHouse 持久化 |
 
 通过 Dashboard 页面修改配置后会自动重启生效。
 
@@ -106,10 +107,15 @@ systemctl is-active siteguard
 # API 测试
 curl -s http://127.0.0.1:7080/stats | jq .
 curl -s http://127.0.0.1:7080/recent/dns?n=5 | jq .
+curl -s http://127.0.0.1:7080/ops/health | jq .
+
+# Watchdog 状态
+curl -s http://127.0.0.1:7090/status | jq .
 
 # 编译产物
 ls -lh probe/capture/target/release/siteguard-capture \
        bin/siteguard-agent \
+       bin/siteguard-watchdog \
        probe/flowfeat/siteguard-flowfeat \
        probe/dashboard/dist/index.html
 ```
@@ -123,7 +129,7 @@ sudo systemctl disable siteguard
 sudo rm /etc/systemd/system/siteguard.service
 
 # 清除编译产物
-sudo rm -rf bin probe/capture/target probe/dashboard/{dist,node_modules}
+sudo rm -rf bin probe/capture/target probe/watchdog/watchdog probe/dashboard/{dist,node_modules}
 
 # 清除 ClickHouse (可选)
 sudo systemctl stop clickhouse-server

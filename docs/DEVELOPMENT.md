@@ -34,6 +34,7 @@ sudo apt install -y protobuf-compiler libpcap-dev
 ```
 probe/capture   Rust 抓包 sidecar      ✅ 可运行（AF_PACKET v3 + nDPI；AF_XDP/eBPF 占位）
 probe/agent     Go 主进程            ✅ 可运行（L7 解析 / 告警 / 异常 / 情报 / CH 入库 / PCAP）
+probe/watchdog  Go 独立守护进程       ✅ 可运行（进程监控 / 自动重启 / 资源采集 / 告警）
 probe/dashboard Vue 3 探针本地仪表盘   ✅ 可运行（agent 内置 /ui/ 托管）
 probe/ml        Python 推理服务       🚧 骨架
 manager         Go 控制面            🚧 仅 healthcheck 骨架
@@ -61,8 +62,9 @@ make probe-capture      # Rust 抓包 sidecar（已可运行；nDPI 需 --featur
 ### 最快：整套探针一键起（推荐）
 
 ```bash
-sudo bash start.sh                 # 读 capture.toml + agent.yaml，起 capture + agent + dashboard
+sudo bash start.sh                 # 读配置，起 capture + agent + watchdog + dashboard
 # Dashboard: http://127.0.0.1:7080/ui/
+# Watchdog:  http://127.0.0.1:7090/status
 ```
 
 ClickHouse 不可用时 agent 自动降级到内存 Noop store（仪表盘照常，重启不持久化）。
@@ -92,7 +94,9 @@ cd console && pnpm dev                                            # :5173（骨�
 ```bash
 curl http://localhost:7080/health   # probe agent（可运行）
 curl http://localhost:7080/stats    # 实时统计
-curl http://localhost:7090/health   # manager（骨架）
+curl http://localhost:7080/ops/health  # 探针健康快照
+curl http://localhost:7090/status   # watchdog 状态（可运行）
+curl http://localhost:7090/health   # manager（骨架，注意：manager 端口规划后续调整）
 curl http://localhost:7100/health   # ml server（骨架，需手动起）
 ```
 

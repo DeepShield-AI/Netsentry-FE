@@ -1,11 +1,11 @@
 # SiteGuard Architecture
 
-**Status**: 单探针纵切可运行；M2 集中管控为目标态设计
-**Last updated**: 2026-06-11
+**Status**: 单探针纵切可运行 + 独立 Watchdog；M2 集中管控为目标态设计
+**Last updated**: 2026-06-15
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
 > 当前真实进度见 `../STATUS.md`，要点：
-> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / ClickHouse 入库 / 全流量 PCAP) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管)。单机 `install.sh` + `start.sh` 一键起。
+> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / ClickHouse 入库 / 全流量 PCAP) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
 > - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager/ml 的 gRPC、Kafka 告警总线、Redis 规则缓存、probe/ml ONNX 推理。这些组件下文图中标注为「(M2+ 目标)」。
 > - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP/eBPF 为占位，待 M2）。
 
@@ -16,7 +16,8 @@
 ### 1.1 当前已实现（单探针纵切 · 单机 install.sh / start.sh 一键起）
 
 实际跑起来的就是这条纵切：Rust 抓包+nDPI → 共享内存 → Go agent → ClickHouse，
-agent 同时内置托管 dashboard 并提供全流量 PCAP 取证。**无 Manager / Kafka / Redis / ml**。
+agent 同时内置托管 dashboard 并提供全流量 PCAP 取证。
+watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**无 Manager / Kafka / Redis / ml**。
 
 ```
                        eth0（镜像 / 被监控流量）
@@ -41,6 +42,14 @@ agent 同时内置托管 dashboard 并提供全流量 PCAP 取证。**无 Manage
 │  │   - 批量写 / 查询 ClickHouse│                                   │
 │  │   - HTTP API + 内置 /ui 托管 dashboard                       │ │
 │  └───────┬─────────────────────────────┬────────────────────────┘ │
+│                                                                    │
+│  ┌────────────────────────────────────────────────────────────┐  │
+│  │ siteguard-watchdog (Go) :7090                               │  │
+│  │   - 监控 capture/agent 进程存活（/proc 扫描 + HTTP 探测）   │  │
+│  │   - 异常自动重启（退避 + 次数限制）                          │  │
+│  │   - 系统资源采集（CPU/内存/磁盘/网卡）+ 告警/持久化         │  │
+│  └────────────────────────────────────────────────────────────┘  │
+│                                                                    │
 └──────────┼─────────────────────────────┼──────────────────────────┘
            │ 批量写 / 查询                │ HTTP :7080（API + /ui/）
            ▼                              ▼
@@ -112,6 +121,7 @@ agent 同时内置托管 dashboard 并提供全流量 PCAP 取证。**无 Manage
 |---|---|---|---|
 | **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 分类、全流量 PCAP+`.idx` 落盘（eBPF/AF_XDP 为 M2 目标） | 探针节点单进程，绑核 |
 | **probe/agent** | Go | L7 解析、告警引擎、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、（M2）与 Manager 通信 | 探针节点单进程 |
+| **probe/watchdog** | Go | 进程存活监控、自动重启、系统资源采集、告警通知、健康持久化 | 探针节点单进程 (:7090) |
 | **probe/ml** | Python | 应用分类、异常检测推理 | 探针节点旁置 gRPC 服务 |
 | **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |
 | **console** | Vue 3 | 浏览器 UI | manager 内置静态文件托管 |

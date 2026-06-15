@@ -2,6 +2,27 @@
 
 **运维 SOP**（Standard Operating Procedures），面向客户运维 / SOC 团队。
 
+## 当前可用
+
+### Watchdog 自动监控
+
+SiteGuard 包含独立 watchdog 守护进程（`probe/watchdog/`），已实现：
+
+- **进程监控**：每 5s 检查 capture/agent 存活（`/proc` 进程名扫描 + HTTP 探测）
+- **自动重启**：连续 N 次失败后自动 kill+restart，带退避间隔和最大重启次数
+- **系统资源采集**：CPU / 内存 / 磁盘 / 网卡状态 / 系统 uptime
+- **告警**：写日志 `log/watchdog.log` + 可选 webhook（静默期防刷）
+- **健康持久化**：写 ClickHouse `probe_health` 表
+- **HTTP 状态端点**：`GET :7090/status` 返回所有进程 + 系统资源 JSON
+
+配置文件：`probe/watchdog/configs/watchdog.yaml`
+
+### Dashboard 运维页面
+
+- **探针健康** `/ops/health`：CPU / 内存 / 磁盘 / 网卡 / 进程状态 / uptime
+- **数据库健康** `/ops/database`：ClickHouse 连通性 / 版本 / 运行时间 / 表大小
+- **全流量存储** `/ops/storage`：PCAP 磁盘用量 / 段文件数 / 容量规划
+
 ## 计划文档（M3 GA 起填充）
 
 | 文档 | 内容 |

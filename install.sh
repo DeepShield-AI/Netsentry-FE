@@ -512,6 +512,12 @@ else
         fail "agent build failed — see $LOG_DIR/build-agent.log"; exit 1; }
     ok "agent → bin/siteguard-agent"
 
+    say "▶ Building watchdog (Go)"
+    ( cd probe/watchdog && go build -o ../../bin/siteguard-watchdog ./cmd/watchdog ) \
+        >"$LOG_DIR/build-watchdog.log" 2>&1 || {
+        fail "watchdog build failed — see $LOG_DIR/build-watchdog.log"; exit 1; }
+    ok "watchdog → bin/siteguard-watchdog"
+
     # Flow-feature extractor (vendored lzprobe, C++). OPTIONAL: requires
     # PcapPlusPlus + libpcap + libfftw3. If PcapPlusPlus isn't found we skip it
     # (flow_features stays disabled) rather than failing the whole install.
@@ -587,6 +593,7 @@ UNITEOF
     # Start the service (stop any manual instance first)
     pkill -f 'siteguard-capture' 2>/dev/null || true
     pkill -f 'siteguard-agent' 2>/dev/null || true
+    pkill -f 'siteguard/watchdog' 2>/dev/null || true
     sleep 1
 
     say "▶ Starting SiteGuard..."
@@ -620,12 +627,16 @@ ${BOLD}API:${RESET}
     http://127.0.0.1:7080/recent/alerts?n=50
     http://127.0.0.1:7080/history/flow-features?limit=50
 
+${BOLD}Watchdog:${RESET}
+    http://127.0.0.1:7090/status
+
 ${BOLD}配置文件:${RESET}
-    capture: $SCRIPT_DIR/probe/capture/configs/capture.toml
-    agent:   $SCRIPT_DIR/probe/agent/configs/agent.yaml
+    capture:  $SCRIPT_DIR/probe/capture/configs/capture.toml
+    agent:    $SCRIPT_DIR/probe/agent/configs/agent.yaml
+    watchdog: $SCRIPT_DIR/probe/watchdog/configs/watchdog.yaml
 
 ${BOLD}日志:${RESET}
-    tail -f $SCRIPT_DIR/log/{capture,agent}.log
+    tail -f $SCRIPT_DIR/log/{capture,agent,watchdog}.log
 
 ${DIM}安装日志: $LOG_DIR${RESET}
 EOF
