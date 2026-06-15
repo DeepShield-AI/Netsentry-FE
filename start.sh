@@ -133,15 +133,18 @@ fi
 # ─── 进程清理 ──────────────────────────────────────────────────────────
 CAPTURE_PID=""
 AGENT_PID=""
+WATCHDOG_PID=""
 cleanup() {
     echo
     echo "▶ 停止 ..."
-    [ -n "$CAPTURE_PID" ] && kill -TERM "$CAPTURE_PID" 2>/dev/null || true
-    [ -n "$AGENT_PID"   ] && kill -TERM "$AGENT_PID"   2>/dev/null || true
+    [ -n "$CAPTURE_PID"  ] && kill -TERM "$CAPTURE_PID"  2>/dev/null || true
+    [ -n "$AGENT_PID"    ] && kill -TERM "$AGENT_PID"    2>/dev/null || true
+    [ -n "$WATCHDOG_PID" ] && kill -TERM "$WATCHDOG_PID" 2>/dev/null || true
     sleep 0.5
-    [ -n "$CAPTURE_PID" ] && kill -KILL "$CAPTURE_PID" 2>/dev/null || true
-    [ -n "$AGENT_PID"   ] && kill -KILL "$AGENT_PID"   2>/dev/null || true
-    echo "✓ 已退出。日志：$LOG_DIR/{capture,agent}.log"
+    [ -n "$CAPTURE_PID"  ] && kill -KILL "$CAPTURE_PID"  2>/dev/null || true
+    [ -n "$AGENT_PID"    ] && kill -KILL "$AGENT_PID"    2>/dev/null || true
+    [ -n "$WATCHDOG_PID" ] && kill -KILL "$WATCHDOG_PID" 2>/dev/null || true
+    echo "✓ 已退出。日志：$LOG_DIR/{capture,agent,watchdog}.log"
 }
 trap cleanup EXIT INT TERM
 
@@ -149,6 +152,7 @@ trap cleanup EXIT INT TERM
 pkill -f 'siteguard-capture' 2>/dev/null || true
 pkill -f 'siteguard-agent'   2>/dev/null || true   # 进程名形式
 pkill -f 'siteguard/agent'   2>/dev/null || true   # 路径形式（本脚本构建产物）
+pkill -f 'siteguard/watchdog' 2>/dev/null || true
 sleep 0.3
 
 # 强制释放监听端口（防止旧实例仍占用 → bind: address already in use）
@@ -180,6 +184,9 @@ if [ -z "$GO_BIN" ]; then
 fi
 echo "▶ 构建 agent (Go) — 使用 $GO_BIN ($("$GO_BIN" version 2>/dev/null | awk '{print $3}'))..."
 ( cd "$PROBE_DIR/agent" && "$GO_BIN" build -o "$RUN_DIR/agent" ./cmd/agent )
+
+echo "▶ 构建 watchdog (Go)..."
+( cd "$PROBE_DIR/watchdog" && "$GO_BIN" build -o "$RUN_DIR/watchdog" ./cmd/watchdog )
 
 # ─── dashboard ─────────────────────────────────────────────────────────
 if [ ! -d "$DIST_DIR" ] || [ -z "$(ls "$DIST_DIR" 2>/dev/null)" ]; then
@@ -253,6 +260,17 @@ if ! kill -0 "$AGENT_PID" 2>/dev/null; then
     exit 1
 fi
 
+# ─── 启动 watchdog ─────────────────────────────────────────────────────
+WATCHDOG_CONF="${PROBE_DIR}/watchdog/configs/watchdog.yaml"
+echo "▶ 启动 watchdog --config $WATCHDOG_CONF --listen :7090"
+"$RUN_DIR/watchdog" --config "$WATCHDOG_CONF" --listen :7090 >"$LOG_DIR/watchdog.log" 2>&1 &
+WATCHDOG_PID=$!
+sleep 1
+if ! kill -0 "$WATCHDOG_PID" 2>/dev/null; then
+    echo "WARN: watchdog 启动失败（非致命），agent/capture 仍正常运行"
+    WATCHDOG_PID=""
+fi
+
 # ─── 打印访问地址 ──────────────────────────────────────────────────────
 PORT="${LISTEN##*:}"
 LAN_IP="$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
@@ -270,9 +288,11 @@ echo "              http://127.0.0.1:$PORT/recent/alerts?n=50"
 echo "              http://127.0.0.1:$PORT/ndpi/named"
 echo "              http://127.0.0.1:$PORT/alert/limiter"
 echo
-echo "  Logs:       tail -f $LOG_DIR/{capture,agent}.log"
+echo "  Watchdog:   http://127.0.0.1:7090/status"
 echo
-echo "  PIDs:       capture=$CAPTURE_PID  agent=$AGENT_PID"
+echo "  Logs:       tail -f $LOG_DIR/{capture,agent,watchdog}.log"
+echo
+echo "  PIDs:       capture=$CAPTURE_PID  agent=$AGENT_PID  watchdog=${WATCHDOG_PID:-N/A}"
 echo
 echo "  Press Ctrl-C to stop."
 echo "═══════════════════════════════════════════════════════════════════"
@@ -294,9 +314,11 @@ while true; do
             # 确保两个子进程都停掉
             kill -TERM "$CAPTURE_PID" 2>/dev/null || true
             kill -TERM "$AGENT_PID"   2>/dev/null || true
+            [ -n "$WATCHDOG_PID" ] && kill -TERM "$WATCHDOG_PID" 2>/dev/null || true
             sleep 0.5
             kill -KILL "$CAPTURE_PID" 2>/dev/null || true
             kill -KILL "$AGENT_PID"   2>/dev/null || true
+            [ -n "$WATCHDOG_PID" ] && kill -KILL "$WATCHDOG_PID" 2>/dev/null || true
             # 清理 trap 防止 EXIT 再跑 cleanup
             trap - EXIT
             # 用新参数重新执行自身（in-place 重启，单实例）

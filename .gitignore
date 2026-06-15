@@ -51,3 +51,4 @@ probe/dashboard/dist/
 *.pem
 *.key
 probe/agent/agent
+probe/watchdog/watchdog
