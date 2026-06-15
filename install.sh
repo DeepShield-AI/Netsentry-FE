@@ -631,12 +631,10 @@ ${BOLD}Watchdog:${RESET}
     http://127.0.0.1:7090/status
 
 ${BOLD}配置文件:${RESET}
-    capture:  $SCRIPT_DIR/probe/capture/configs/capture.toml
-    agent:    $SCRIPT_DIR/probe/agent/configs/agent.yaml
-    watchdog: $SCRIPT_DIR/probe/watchdog/configs/watchdog.yaml
+    统一配置: $SCRIPT_DIR/config/config.yaml
 
 ${BOLD}日志:${RESET}
-    tail -f $SCRIPT_DIR/log/{capture,agent,watchdog}.log
+    ls $SCRIPT_DIR/log/\$(date +%Y-%m-%d)/
 
 ${DIM}安装日志: $LOG_DIR${RESET}
 EOF

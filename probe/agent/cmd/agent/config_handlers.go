@@ -299,7 +299,7 @@ segment_mb = ` + itoa(cfg.StorageSegmentMB) + `
 segment_seconds = ` + itoa(cfg.StorageSegmentSc) + `
 snaplen = ` + itoa(cfg.StorageSnaplen) + `
 `
-	path := "/root/SiteGuard/probe/capture/configs/capture.toml"
+	path := "/tmp/siteguard-capture.toml"
 	return os.WriteFile(path, []byte(toml), 0644)
 }
 

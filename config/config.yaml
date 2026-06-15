@@ -1,0 +1,189 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# SiteGuard 统一配置文件（Single Source of Truth）
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# 系统所有组件（agent、watchdog、capture、start.sh）从此文件读取全部参数。
+# 不再分散到各子目录的独立配置文件中。
+#
+# 路径：/root/SiteGuard/config/config.yaml
+# 启动方式：sudo bash start.sh  (自动读取本文件)
+# 覆盖方式：CONFIG=/path/to/custom.yaml sudo -E bash start.sh
+
+# ─── 全局 ─────────────────────────────────────────────────────────────────────
+global:
+  # 多租户标识
+  tenant_id: "default"
+  # 探针标识（留空则启动时自动生成 probe-<hostname>）
+  probe_id: ""
+  # 日志级别: debug / info / warn / error
+  log_level: "info"
+  # 日志根目录（每天自动创建子文件夹 YYYY-MM-DD/）
+  log_dir: "/root/SiteGuard/log"
+  # 数据存储根目录
+  data_dir: "/var/lib/siteguard"
+
+# ─── 网络 ─────────────────────────────────────────────────────────────────────
+network:
+  # 抓包网卡
+  iface: "eth0"
+  # Agent HTTP 监听
+  agent_listen: ":7080"
+  # Watchdog HTTP 监听
+  watchdog_listen: ":7090"
+
+# ─── Capture (Rust 进程) ──────────────────────────────────────────────────────
+capture:
+  # 可执行文件路径
+  bin_path: "/root/SiteGuard/probe/capture/target/release/siteguard-capture"
+  # AF_PACKET 参数
+  fanout_id: 0xC0DE
+  block_size: 1048576
+  block_count: 64
+  frame_size: 2048
+  block_timeout_ms: 10
+  snaplen: 1500
+  # Worker 数量："auto" = CPU 核数，或 [0,1,2,3] 指定核列表
+  workers: "auto"
+  # 流表
+  flow_table_size_per_core: 65536
+  flow_expire_seconds: 60
+  flow_snapshot_interval_ms: 100
+  # 采样策略：all / first_n / periodic
+  sample_strategy: "all"
+  sample_first_n: 10
+  sample_periodic_every: 100
+  # 控制面
+  control_socket: "/var/run/siteguard/capture-ctl.sock"
+  prometheus_port: 9201
+  # IPC 背压
+  ipc_backpressure_threshold: 10000
+  max_worker_restarts: 5
+
+# ─── IPC（共享内存） ──────────────────────────────────────────────────────────
+ipc:
+  shm_dir: "/dev/shm/siteguard"
+  ring_capacity: 4096
+  ring_slot_size: 2048
+  # Agent 侧空闲轮询间隔（微秒）
+  poll_idle_us: 100
+  # 重新扫描 SHM 目录发现新 ring 的间隔（秒）
+  rescan_interval_s: 5
+
+# ─── 全流量存储（PCAP）────────────────────────────────────────────────────────
+pcap:
+  enabled: true
+  dir: "/var/lib/siteguard/pcap"
+  max_disk_mb: 4096
+  retention_seconds: 0
+  segment_mb: 256
+  segment_seconds: 300
+  snaplen: 65535
+  # Agent 侧提取下载体积上限（MB）
+  max_extract_mb: 200
+
+# ─── ClickHouse ───────────────────────────────────────────────────────────────
+clickhouse:
+  endpoint: "tcp://127.0.0.1:9000"
+  database: "siteguard"
+  username: "default"
+  password: ""
+  # 写入缓冲通道大小（条）
+  queue_cap: 4096
+  # 累计多少行触发一次批量写入
+  batch_rows: 5000
+  # 距上一批多久强制刷新（毫秒）
+  flush_interval_ms: 1000
+  # 初次连接超时（秒）
+  dial_timeout_s: 5
+  # 是否持久化链路层帧到 l2_frames 表
+  l2_frames: true
+  # 行数保留策略
+  retention:
+    enabled: true
+    interval_seconds: 300
+    max_rows:
+      session_flows: 5000000
+      flow_features: 5000000
+      l2_frames: 2000000
+      dns_sessions: 2000000
+      http_sessions: 2000000
+      tls_sessions: 1000000
+      icmp_sessions: 500000
+      dns_transactions: 2000000
+      http_transactions: 2000000
+      alert_logs: 1000000
+
+# ─── Agent 内部参数 ───────────────────────────────────────────────────────────
+agent:
+  # 内存环容量（条目数，自动向上取整到 2 的幂）
+  cache:
+    dns: 2048
+    http: 2048
+    icmp: 1024
+    tls: 2048
+    alerts: 1024
+    flows: 4096
+    l2_events: 512
+    dns_tx: 2048
+    http_tx: 2048
+  # 告警限流：同一 (flow_hash, rule_id) 在窗口内只发一次
+  alert_ttl_seconds: 60
+
+# ─── FlowFeat（流特征抽取）────────────────────────────────────────────────────
+flowfeat:
+  enabled: true
+  bin_path: "/root/SiteGuard/probe/flowfeat/siteguard-flowfeat"
+  interval_seconds: 300
+  work_dir: "/var/lib/siteguard/flowfeat"
+  max_segments_per_tick: 0
+  udp_timeout_s: 30
+  conn_timeout_s: 3600
+  fft_top_n: 10
+
+# ─── Watchdog ─────────────────────────────────────────────────────────────────
+watchdog:
+  # 可执行文件路径
+  bin_path: "/root/SiteGuard/probe/watchdog/.run/watchdog"
+  # 健康检查间隔
+  check_interval_s: 5
+  # 进程监控
+  processes:
+    capture:
+      check: "process_name"
+      fail_threshold: 3
+      max_restarts: 10
+      restart_delay_s: 2
+    agent:
+      check: "http"
+      http_url: "http://127.0.0.1:7080/health"
+      fail_threshold: 3
+      max_restarts: 10
+      restart_delay_s: 2
+    clickhouse:
+      check: "systemd"
+      systemd_unit: "clickhouse-server"
+      fail_threshold: 2
+      max_restarts: 5
+      restart_delay_s: 5
+  # 系统资源监控
+  sysmon:
+    disk_warn_gb: 2
+    disk_critical_mb: 512
+  # 告警
+  alerting:
+    webhook_url: ""
+    silence_duration_s: 60
+
+# ─── Dashboard ────────────────────────────────────────────────────────────────
+dashboard:
+  # 构建产物目录（agent 从此目录 serve /ui/）
+  dist_dir: "/root/SiteGuard/probe/dashboard/dist"
+
+# ─── 后续阶段（预留）─────────────────────────────────────────────────────────
+manager:
+  endpoint: "grpc://127.0.0.1:7100"
+  token: ""
+  heartbeat_interval_s: 10
+ml:
+  endpoint: "grpc://127.0.0.1:7200"
+  enabled: false

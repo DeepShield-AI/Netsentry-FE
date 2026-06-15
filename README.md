@@ -96,9 +96,7 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 
 | 文件 | 说明 |
 |------|------|
-| `probe/capture/configs/capture.toml` | 抓包参数：网卡、SHM、采样率、存储 |
-| `probe/agent/configs/agent.yaml` | Agent 参数：监听地址、ClickHouse DSN、告警规则、流特征开关 |
-| `probe/watchdog/configs/watchdog.yaml` | Watchdog：监控进程列表、重启策略、告警 webhook、ClickHouse 持久化 |
+| `config/config.yaml` | **统一配置**（Single Source of Truth）：网卡、IPC、ClickHouse、Agent、Watchdog、FlowFeat 全部参数 |
 
 通过 Dashboard 修改配置后会自动重启。
 

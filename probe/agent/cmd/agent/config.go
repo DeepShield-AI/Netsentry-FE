@@ -170,6 +170,7 @@ func DefaultAgentConfig() AgentConfig {
 // loadAgentConfig reads `path` and overlays it on the defaults. A missing
 // file is not an error — defaults are used and a notice is logged by the
 // caller. Zero-valued fields in the YAML fall back to defaults via merge.
+// Supports both the legacy agent.yaml format and the unified config/config.yaml.
 func loadAgentConfig(path string) (AgentConfig, error) {
 	cfg := DefaultAgentConfig()
 	data, err := os.ReadFile(path)
@@ -179,9 +180,23 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 		}
 		return cfg, err
 	}
-	// Unmarshal onto a fresh struct, then merge non-zero fields onto the
-	// defaults. yaml.Unmarshal already leaves untouched keys at their zero
-	// value; we treat zero as "use default" for the scalar tunables.
+
+	// Detect unified config format (has top-level "global:" key)
+	var detect struct {
+		Global struct {
+			TenantID string `yaml:"tenant_id"`
+			LogLevel string `yaml:"log_level"`
+		} `yaml:"global"`
+		Network struct {
+			AgentListen string `yaml:"agent_listen"`
+			Iface       string `yaml:"iface"`
+		} `yaml:"network"`
+	}
+	if err := yaml.Unmarshal(data, &detect); err == nil && detect.Network.AgentListen != "" {
+		return loadUnifiedConfig(data, cfg)
+	}
+
+	// Legacy agent.yaml format
 	var file AgentConfig
 	if err := yaml.Unmarshal(data, &file); err != nil {
 		return cfg, fmt.Errorf("parse %s: %w", path, err)
@@ -327,4 +342,191 @@ func (c AgentConfig) retentionInterval() time.Duration {
 }
 func (c AgentConfig) flowfeatInterval() time.Duration {
 	return time.Duration(c.Flowfeat.IntervalSeconds) * time.Second
+}
+
+// loadUnifiedConfig maps the unified config/config.yaml into the agent's AgentConfig.
+func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
+	var u struct {
+		Global struct {
+			TenantID string `yaml:"tenant_id"`
+			ProbeID  string `yaml:"probe_id"`
+			LogLevel string `yaml:"log_level"`
+			LogDir   string `yaml:"log_dir"`
+			DataDir  string `yaml:"data_dir"`
+		} `yaml:"global"`
+		Network struct {
+			Iface       string `yaml:"iface"`
+			AgentListen string `yaml:"agent_listen"`
+		} `yaml:"network"`
+		IPC struct {
+			ShmDir          string `yaml:"shm_dir"`
+			PollIdleUs      int    `yaml:"poll_idle_us"`
+			RescanIntervalS int    `yaml:"rescan_interval_s"`
+		} `yaml:"ipc"`
+		PCAP struct {
+			Enabled      bool   `yaml:"enabled"`
+			Dir          string `yaml:"dir"`
+			MaxExtractMB int    `yaml:"max_extract_mb"`
+		} `yaml:"pcap"`
+		ClickHouse struct {
+			Endpoint        string `yaml:"endpoint"`
+			Database        string `yaml:"database"`
+			Username        string `yaml:"username"`
+			Password        string `yaml:"password"`
+			QueueCap        int    `yaml:"queue_cap"`
+			BatchRows       int    `yaml:"batch_rows"`
+			FlushIntervalMs int    `yaml:"flush_interval_ms"`
+			DialTimeoutS    int    `yaml:"dial_timeout_s"`
+			L2Frames        bool   `yaml:"l2_frames"`
+			Retention       struct {
+				Enabled         bool           `yaml:"enabled"`
+				IntervalSeconds int            `yaml:"interval_seconds"`
+				MaxRows         map[string]int `yaml:"max_rows"`
+			} `yaml:"retention"`
+		} `yaml:"clickhouse"`
+		Agent struct {
+			Cache struct {
+				DNS      int `yaml:"dns"`
+				HTTP     int `yaml:"http"`
+				ICMP     int `yaml:"icmp"`
+				TLS      int `yaml:"tls"`
+				Alerts   int `yaml:"alerts"`
+				Flows    int `yaml:"flows"`
+				L2Events int `yaml:"l2_events"`
+				DNSTX    int `yaml:"dns_tx"`
+				HTTPTX   int `yaml:"http_tx"`
+			} `yaml:"cache"`
+			AlertTTLSeconds int `yaml:"alert_ttl_seconds"`
+		} `yaml:"agent"`
+		FlowFeat struct {
+			Enabled         bool   `yaml:"enabled"`
+			BinPath         string `yaml:"bin_path"`
+			IntervalSeconds int    `yaml:"interval_seconds"`
+			WorkDir         string `yaml:"work_dir"`
+			MaxSegsPerTick  int    `yaml:"max_segments_per_tick"`
+			UDPTimeoutS     int    `yaml:"udp_timeout_s"`
+			ConnTimeoutS    int    `yaml:"conn_timeout_s"`
+			FFTTopN         int    `yaml:"fft_top_n"`
+		} `yaml:"flowfeat"`
+		Dashboard struct {
+			DistDir string `yaml:"dist_dir"`
+		} `yaml:"dashboard"`
+	}
+	if err := yaml.Unmarshal(data, &u); err != nil {
+		return cfg, fmt.Errorf("parse unified config: %w", err)
+	}
+
+	// Map to AgentConfig
+	if u.Network.AgentListen != "" {
+		cfg.Agent.Listen = u.Network.AgentListen
+	}
+	if u.Global.TenantID != "" {
+		cfg.Agent.TenantID = u.Global.TenantID
+	}
+	if u.Global.ProbeID != "" {
+		cfg.Agent.ProbeID = u.Global.ProbeID
+	}
+	if u.Global.LogLevel != "" {
+		cfg.Agent.LogLevel = u.Global.LogLevel
+	}
+	if u.Network.Iface != "" {
+		cfg.Agent.Iface = u.Network.Iface
+	}
+	if u.IPC.ShmDir != "" {
+		cfg.IPC.ShmDir = u.IPC.ShmDir
+	}
+	if u.IPC.PollIdleUs > 0 {
+		cfg.IPC.PollIdleUs = u.IPC.PollIdleUs
+	}
+	if u.IPC.RescanIntervalS > 0 {
+		cfg.IPC.RescanIntervalS = u.IPC.RescanIntervalS
+	}
+	if u.PCAP.Dir != "" {
+		cfg.PCAP.Dir = u.PCAP.Dir
+	}
+	if u.PCAP.MaxExtractMB > 0 {
+		cfg.PCAP.MaxExtractMB = u.PCAP.MaxExtractMB
+	}
+	if u.ClickHouse.Endpoint != "" {
+		cfg.Store.ClickHouse.Endpoint = u.ClickHouse.Endpoint
+	}
+	if u.ClickHouse.Database != "" {
+		cfg.Store.ClickHouse.Database = u.ClickHouse.Database
+	}
+	if u.ClickHouse.Username != "" {
+		cfg.Store.ClickHouse.Username = u.ClickHouse.Username
+	}
+	cfg.Store.ClickHouse.Password = u.ClickHouse.Password
+	if u.ClickHouse.QueueCap > 0 {
+		cfg.Store.ClickHouse.QueueCap = u.ClickHouse.QueueCap
+	}
+	if u.ClickHouse.BatchRows > 0 {
+		cfg.Store.ClickHouse.BatchRows = u.ClickHouse.BatchRows
+	}
+	if u.ClickHouse.FlushIntervalMs > 0 {
+		cfg.Store.ClickHouse.FlushIntervalMs = u.ClickHouse.FlushIntervalMs
+	}
+	if u.ClickHouse.DialTimeoutS > 0 {
+		cfg.Store.ClickHouse.DialTimeoutS = u.ClickHouse.DialTimeoutS
+	}
+	cfg.Store.L2Frames = u.ClickHouse.L2Frames
+	cfg.Store.Retention.Enabled = u.ClickHouse.Retention.Enabled
+	if u.ClickHouse.Retention.IntervalSeconds > 0 {
+		cfg.Store.Retention.IntervalSeconds = u.ClickHouse.Retention.IntervalSeconds
+	}
+	if len(u.ClickHouse.Retention.MaxRows) > 0 {
+		cfg.Store.Retention.MaxRows = u.ClickHouse.Retention.MaxRows
+	}
+	// Cache
+	if u.Agent.Cache.DNS > 0 {
+		cfg.Cache.DNS = u.Agent.Cache.DNS
+	}
+	if u.Agent.Cache.HTTP > 0 {
+		cfg.Cache.HTTP = u.Agent.Cache.HTTP
+	}
+	if u.Agent.Cache.ICMP > 0 {
+		cfg.Cache.ICMP = u.Agent.Cache.ICMP
+	}
+	if u.Agent.Cache.TLS > 0 {
+		cfg.Cache.TLS = u.Agent.Cache.TLS
+	}
+	if u.Agent.Cache.Alerts > 0 {
+		cfg.Cache.Alerts = u.Agent.Cache.Alerts
+	}
+	if u.Agent.Cache.Flows > 0 {
+		cfg.Cache.Flows = u.Agent.Cache.Flows
+	}
+	if u.Agent.Cache.L2Events > 0 {
+		cfg.Cache.L2Events = u.Agent.Cache.L2Events
+	}
+	if u.Agent.Cache.DNSTX > 0 {
+		cfg.Cache.DNSTx = u.Agent.Cache.DNSTX
+	}
+	if u.Agent.Cache.HTTPTX > 0 {
+		cfg.Cache.HTTPTx = u.Agent.Cache.HTTPTX
+	}
+	if u.Agent.AlertTTLSeconds > 0 {
+		cfg.Alert.TTLSeconds = u.Agent.AlertTTLSeconds
+	}
+	// Flowfeat
+	cfg.Flowfeat.Enabled = u.FlowFeat.Enabled
+	if u.FlowFeat.BinPath != "" {
+		cfg.Flowfeat.BinPath = u.FlowFeat.BinPath
+	}
+	if u.FlowFeat.IntervalSeconds > 0 {
+		cfg.Flowfeat.IntervalSeconds = u.FlowFeat.IntervalSeconds
+	}
+	if u.FlowFeat.WorkDir != "" {
+		cfg.Flowfeat.WorkDir = u.FlowFeat.WorkDir
+	}
+	if u.FlowFeat.UDPTimeoutS > 0 {
+		cfg.Flowfeat.UDPTimeoutS = u.FlowFeat.UDPTimeoutS
+	}
+	if u.FlowFeat.ConnTimeoutS > 0 {
+		cfg.Flowfeat.ConnTimeoutS = u.FlowFeat.ConnTimeoutS
+	}
+	if u.FlowFeat.FFTTopN > 0 {
+		cfg.Flowfeat.FFTTopN = u.FlowFeat.FFTTopN
+	}
+	return cfg, nil
 }

@@ -36,7 +36,7 @@ const (
 
 func main() {
 	var (
-		configPath   = flag.String("config", "configs/agent.yaml", "path to agent config file")
+		configPath   = flag.String("config", "/root/SiteGuard/config/config.yaml", "path to config file (unified or legacy agent.yaml)")
 		listen       = flag.String("listen", ":7080", "HTTP listen address")
 		shmDir       = flag.String("shm-dir", "/dev/shm/siteguard", "directory containing capture SHM ring files")
 		chDSN        = flag.String("clickhouse-dsn", "", "ClickHouse DSN (e.g. clickhouse://default:@127.0.0.1:9000/siteguard); empty disables persistence")

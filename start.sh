@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
 # SiteGuard — 系统唯一启动脚本
 #
-# 读取系统配置文件中的所有参数，编译并启动整套探针（capture + agent + dashboard），
-# 一直运行到 Ctrl-C / SIGTERM。
+# 读取统一配置文件 config/config.yaml（Single Source of Truth），
+# 编译并启动整套探针（capture + agent + watchdog + dashboard）。
 #
-# 参数全部来自现有系统配置（单一事实来源）：
-#   - 抓包网卡 / SHM 目录       ← probe/capture/configs/capture.toml
-#   - 监听地址 / ClickHouse 连接 ← probe/agent/configs/agent.yaml
-#
-# 命令行只用于临时覆盖：
-#   sudo bash start.sh                       # 全部读配置
+# 用法：
+#   sudo bash start.sh                       # 读取 config/config.yaml
 #   sudo bash start.sh --iface ens33         # 临时覆盖网卡
 #   sudo bash start.sh --listen :8080        # 临时覆盖监听地址
-#   sudo bash start.sh --no-clickhouse       # 强制不持久化（用 Noop store）
-#   CAPTURE_CONF=... AGENT_CONF=... sudo -E bash start.sh   # 指定其它配置文件
+#   sudo bash start.sh --no-clickhouse       # 强制不持久化
+#   CONFIG=/path/to/custom.yaml sudo -E bash start.sh   # 指定配置文件
 #
 # 前置:
 #   - root（CAP_NET_RAW + CAP_NET_ADMIN）
@@ -32,19 +28,17 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR"
 PROBE_DIR="$REPO_ROOT/probe"
 
-# 配置文件位置（可用环境变量覆盖）
-CAPTURE_CONF="${CAPTURE_CONF:-$PROBE_DIR/capture/configs/capture.toml}"
-AGENT_CONF="${AGENT_CONF:-$PROBE_DIR/agent/configs/agent.yaml}"
+# ─── 统一配置文件 ─────────────────────────────────────────────────────────
+CONFIG="${CONFIG:-$REPO_ROOT/config/config.yaml}"
+if [ ! -f "$CONFIG" ]; then
+    echo "ERR: 配置文件不存在: $CONFIG" >&2
+    exit 1
+fi
 
-# ─── 配置读取小工具 ─────────────────────────────────────────────────────
-# 取 TOML 标量：key = "value" / key = value
-_toml_get() {  # <file> <key>
-    local v
-    v="$(grep -E "^[[:space:]]*$2[[:space:]]*=" "$1" 2>/dev/null | head -1)" || true
-    v="${v#*=}"
-    printf '%s' "$v" | sed -E 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//'
-}
-# 取 YAML 标量：按完整缩进正则定位，取第一个冒号后的值
+echo "▶ 读取统一配置: $CONFIG"
+
+# ─── YAML 读取工具 ────────────────────────────────────────────────────────
+# 取 YAML 标量值（支持嵌套 key 用 grep 正则定位）
 _yaml_get() {  # <file> <anchored-regex>
     local v
     v="$(grep -E "$2" "$1" 2>/dev/null | head -1)" || true
@@ -52,38 +46,36 @@ _yaml_get() {  # <file> <anchored-regex>
     printf '%s' "$v" | sed -E 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//'
 }
 
-# ─── 1. 从配置文件读取所有系统参数 ──────────────────────────────────────
-if [ ! -f "$CAPTURE_CONF" ]; then echo "ERR: capture 配置不存在: $CAPTURE_CONF" >&2; exit 1; fi
-if [ ! -f "$AGENT_CONF" ];   then echo "ERR: agent 配置不存在: $AGENT_CONF" >&2; exit 1; fi
+# ─── 1. 从统一配置读取所有参数 ────────────────────────────────────────────
+IFACE="$(_yaml_get "$CONFIG" '^  iface:')"
+LISTEN="$(_yaml_get "$CONFIG" '^  agent_listen:')"
+WATCHDOG_LISTEN="$(_yaml_get "$CONFIG" '^  watchdog_listen:')"
+SHM_DIR="$(_yaml_get "$CONFIG" '^  shm_dir:')"
+PCAP_DIR="$(_yaml_get "$CONFIG" '^  dir:')"
+PCAP_ENABLED="$(_yaml_get "$CONFIG" '^  enabled:')"
+CH_ENDPOINT="$(_yaml_get "$CONFIG" '^  endpoint:')"
+CH_DB="$(_yaml_get "$CONFIG" '^  database:')"
+CH_USER="$(_yaml_get "$CONFIG" '^  username:')"
+CH_PASS="$(_yaml_get "$CONFIG" '^  password:')"
+LOG_DIR="$(_yaml_get "$CONFIG" '^  log_dir:')"
+LOG_LEVEL="$(_yaml_get "$CONFIG" '^  log_level:')"
+TENANT_ID="$(_yaml_get "$CONFIG" '^  tenant_id:')"
+CAPTURE_BIN="$(_yaml_get "$CONFIG" '^  bin_path:' | head -1)"
 
-echo "▶ 读取系统配置:"
-echo "    capture: $CAPTURE_CONF"
-echo "    agent:   $AGENT_CONF"
-
-IFACE="$(_toml_get "$CAPTURE_CONF" iface)"
-SHM_DIR="$(_toml_get "$CAPTURE_CONF" shm_dir)"
-# 全流量存储（capture.toml [storage]）：落盘目录与开关。agent 读取该目录
-# 提供 /pcap/* 状态与按 IP 提取下载。
-PCAP_DIR="$(_toml_get "$CAPTURE_CONF" dir)"
-STORAGE_ENABLED="$(_toml_get "$CAPTURE_CONF" enabled)"
-LISTEN="$(_yaml_get "$AGENT_CONF" '^  listen:')"
-CH_ENDPOINT="$(_yaml_get "$AGENT_CONF" '^    endpoint:')"
-CH_DB="$(_yaml_get "$AGENT_CONF" '^    database:')"
-CH_USER="$(_yaml_get "$AGENT_CONF" '^    username:')"
-CH_PASS="$(_yaml_get "$AGENT_CONF" '^    password:')"
-L2_FRAMES="$(_yaml_get "$AGENT_CONF" '^  l2_frames:')"   # store.l2_frames
-
-# 兜底默认值（配置缺失时）
+# 兜底默认值
 IFACE="${IFACE:-eth0}"
+LISTEN="${LISTEN:-:7080}"
+WATCHDOG_LISTEN="${WATCHDOG_LISTEN:-:7090}"
 SHM_DIR="${SHM_DIR:-/dev/shm/siteguard}"
 PCAP_DIR="${PCAP_DIR:-/var/lib/siteguard/pcap}"
-STORAGE_ENABLED="${STORAGE_ENABLED:-false}"
-LISTEN="${LISTEN:-:7080}"
+PCAP_ENABLED="${PCAP_ENABLED:-true}"
 CH_DB="${CH_DB:-siteguard}"
 CH_USER="${CH_USER:-default}"
-L2_FRAMES="${L2_FRAMES:-true}"   # 默认持久化链路层帧
+LOG_DIR="${LOG_DIR:-$REPO_ROOT/log}"
+LOG_LEVEL="${LOG_LEVEL:-info}"
+TENANT_ID="${TENANT_ID:-default}"
 
-# 由 agent.yaml 的 store.clickhouse.* 组装 DSN（tcp://host:port → clickhouse://user:pass@host:port/db）
+# 组装 DSN
 USE_CH=1
 if [ -n "$CH_ENDPOINT" ]; then
     CH_HOSTPORT="${CH_ENDPOINT#*://}"
@@ -115,17 +107,19 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 CAP_CFG="/tmp/siteguard-capture.toml"
-# 运维日志统一放到仓库内的 log/ 文件夹（capture.log / agent.log 等）。
-# 可用 LOG_DIR=... 覆盖（如指向 /var/log/siteguard）。
-LOG_DIR="${LOG_DIR:-$REPO_ROOT/log}"
 # 运行期产物（编译出的 agent 二进制）单独放 .run/，不污染 log/。
 RUN_DIR="${RUN_DIR:-$REPO_ROOT/.run}"
 DIST_DIR="$PROBE_DIR/dashboard/dist"
 
-mkdir -p "$LOG_DIR" "$RUN_DIR" "$SHM_DIR"
+# ─── 日志目录：按天建文件夹 ───────────────────────────────────────────────
+TODAY="$(date +%Y-%m-%d)"
+LOG_TODAY="$LOG_DIR/$TODAY"
+mkdir -p "$LOG_TODAY" "$RUN_DIR" "$SHM_DIR"
+# 日志文件名带时间戳
+LOG_TS="$(date +%H%M%S)"
 
-# 全流量存储目录（持久磁盘）。仅在 capture.toml 开启时预创建。
-if [ "$STORAGE_ENABLED" = "true" ]; then
+# 全流量存储目录
+if [ "$PCAP_ENABLED" = "true" ]; then
     mkdir -p "$PCAP_DIR" || echo "WARN: 无法创建全流量存储目录 $PCAP_DIR"
     echo "▶ 全流量存储已开启 → $PCAP_DIR"
 fi
@@ -144,7 +138,7 @@ cleanup() {
     [ -n "$CAPTURE_PID"  ] && kill -KILL "$CAPTURE_PID"  2>/dev/null || true
     [ -n "$AGENT_PID"    ] && kill -KILL "$AGENT_PID"    2>/dev/null || true
     [ -n "$WATCHDOG_PID" ] && kill -KILL "$WATCHDOG_PID" 2>/dev/null || true
-    echo "✓ 已退出。日志：$LOG_DIR/{capture,agent,watchdog}.log"
+    echo "✓ 已退出。日志：$LOG_TODAY/"
 }
 trap cleanup EXIT INT TERM
 
@@ -214,35 +208,92 @@ else
     echo "▶ ClickHouse 不可用或被禁用 — agent 用 Noop store 跑（仍能看实时数据）"
 fi
 
-# ─── capture 配置（用生效的 iface 覆盖配置副本） ────────────────────────
-echo "▶ 准备 capture 配置 (iface=$IFACE)..."
-sed -e "s|^iface = .*|iface = \"$IFACE\"|" "$CAPTURE_CONF" > "$CAP_CFG"
+# ─── capture 配置（从统一配置生成 TOML）──────────────────────────────────
+echo "▶ 生成 capture 配置 (iface=$IFACE)..."
+RING_CAP="$(_yaml_get "$CONFIG" '^  ring_capacity:')"
+RING_SLOT="$(_yaml_get "$CONFIG" '^  ring_slot_size:')"
+BLOCK_SIZE="$(_yaml_get "$CONFIG" '^  block_size:')"
+BLOCK_COUNT="$(_yaml_get "$CONFIG" '^  block_count:')"
+FRAME_SIZE="$(_yaml_get "$CONFIG" '^  frame_size:')"
+BLOCK_TIMEOUT="$(_yaml_get "$CONFIG" '^  block_timeout_ms:')"
+CAP_SNAPLEN="$(_yaml_get "$CONFIG" '^  snaplen:')"
+WORKERS="$(_yaml_get "$CONFIG" '^  workers:')"
+FLOW_SIZE="$(_yaml_get "$CONFIG" '^  flow_table_size_per_core:')"
+FLOW_EXPIRE="$(_yaml_get "$CONFIG" '^  flow_expire_seconds:')"
+FLOW_SNAP_INT="$(_yaml_get "$CONFIG" '^  flow_snapshot_interval_ms:')"
+SAMPLE_STRAT="$(_yaml_get "$CONFIG" '^  sample_strategy:')"
+SAMPLE_FIRST="$(_yaml_get "$CONFIG" '^  sample_first_n:')"
+SAMPLE_PERIOD="$(_yaml_get "$CONFIG" '^  sample_periodic_every:')"
+CTL_SOCK="$(_yaml_get "$CONFIG" '^  control_socket:')"
+PROM_PORT="$(_yaml_get "$CONFIG" '^  prometheus_port:')"
+PCAP_MAX_DISK="$(_yaml_get "$CONFIG" '^  max_disk_mb:')"
+PCAP_SEG_MB="$(_yaml_get "$CONFIG" '^  segment_mb:')"
+PCAP_SEG_SEC="$(_yaml_get "$CONFIG" '^  segment_seconds:')"
+PCAP_SNAPLEN="65535"
+BACKPRESSURE="$(_yaml_get "$CONFIG" '^  ipc_backpressure_threshold:')"
+MAX_RESTARTS="$(_yaml_get "$CONFIG" '^  max_worker_restarts:')"
+
+cat > "$CAP_CFG" <<EOF
+[capture]
+iface = "$IFACE"
+fanout_id = 0xC0DE
+block_size = ${BLOCK_SIZE:-1048576}
+block_count = ${BLOCK_COUNT:-64}
+frame_size = ${FRAME_SIZE:-2048}
+block_timeout_ms = ${BLOCK_TIMEOUT:-10}
+snaplen = ${CAP_SNAPLEN:-1500}
+workers = "${WORKERS:-auto}"
+ipc_backpressure_threshold = ${BACKPRESSURE:-10000}
+max_worker_restarts = ${MAX_RESTARTS:-5}
+
+[flow_table]
+size_per_core = ${FLOW_SIZE:-65536}
+expire_seconds = ${FLOW_EXPIRE:-60}
+snapshot_interval_ms = ${FLOW_SNAP_INT:-100}
+
+[ipc]
+shm_dir = "$SHM_DIR"
+ring_capacity = ${RING_CAP:-4096}
+ring_slot_size = ${RING_SLOT:-2048}
+
+[sample]
+strategy = "${SAMPLE_STRAT:-all}"
+first_n = ${SAMPLE_FIRST:-10}
+periodic_every = ${SAMPLE_PERIOD:-100}
+
+[control]
+listen = "${CTL_SOCK:-/var/run/siteguard/capture-ctl.sock}"
+prometheus_port = ${PROM_PORT:-9201}
+
+[storage]
+enabled = ${PCAP_ENABLED}
+dir = "$PCAP_DIR"
+max_disk_mb = ${PCAP_MAX_DISK:-4096}
+retention_seconds = 0
+segment_mb = ${PCAP_SEG_MB:-256}
+segment_seconds = ${PCAP_SEG_SEC:-300}
+snaplen = ${PCAP_SNAPLEN}
+EOF
 
 # 清空旧 SHM
 rm -f "$SHM_DIR"/*.ring
 
 # ─── 启动 capture ──────────────────────────────────────────────────────
 echo "▶ 启动 capture on $IFACE ..."
+CAPTURE_LOG="$LOG_TODAY/capture-${LOG_TS}.log"
 setsid "$PROBE_DIR/capture/target/release/siteguard-capture" --config "$CAP_CFG" \
-    >"$LOG_DIR/capture.log" 2>&1 < /dev/null &
+    >"$CAPTURE_LOG" 2>&1 < /dev/null &
 CAPTURE_PID=$!
 sleep 1
 if ! kill -0 "$CAPTURE_PID" 2>/dev/null; then
-    echo "ERR: capture 启动失败 — 看日志：$LOG_DIR/capture.log"
-    tail -20 "$LOG_DIR/capture.log"
+    echo "ERR: capture 启动失败 — 看日志：$CAPTURE_LOG"
+    tail -20 "$CAPTURE_LOG"
     exit 1
 fi
 
 # ─── 启动 agent ────────────────────────────────────────────────────────
-# agent 直接读取 agent.yaml 获取全部超参数（缓存大小 / 批量写入 / 行数保留 /
-# tenant / probe / clickhouse 端点等）。这里仅传少量运行期覆盖项：
-#   --config   配置文件路径（超参数单一来源）
-#   --listen   监听地址（与下方打印的访问地址保持一致，可被命令行覆盖）
-#   --shm-dir  capture 实际写出的 SHM 目录（以 capture.toml 为准）
-#   --iface    抓包网卡名（用于判定链路介质：以太网/Wi-Fi/蜂窝）
-#   --pcap-dir 全流量存储目录（capture.toml [storage].dir，用于 /pcap/* 提取下载）
-#   --no-clickhouse  当本机 ClickHouse 不可用时强制走 Noop（仅实时视图）
-AGENT_ARGS=(--config "$AGENT_CONF" --listen "$LISTEN" --shm-dir "$SHM_DIR" --iface "$IFACE" --pcap-dir "$PCAP_DIR")
+# agent 读取统一配置文件获取全部超参数。
+AGENT_ARGS=(--config "$CONFIG" --listen "$LISTEN" --shm-dir "$SHM_DIR" --iface "$IFACE" --pcap-dir "$PCAP_DIR")
 if [ "$CH_AVAILABLE" != "1" ]; then
     AGENT_ARGS+=(--no-clickhouse)
 fi
@@ -250,20 +301,21 @@ if [ -n "$DIST_DIR" ]; then
     AGENT_ARGS+=(--ui-dir "$DIST_DIR")
 fi
 
+AGENT_LOG="$LOG_TODAY/agent-${LOG_TS}.log"
 echo "▶ 启动 agent ${AGENT_ARGS[*]}"
-"$RUN_DIR/agent" "${AGENT_ARGS[@]}" >"$LOG_DIR/agent.log" 2>&1 &
+"$RUN_DIR/agent" "${AGENT_ARGS[@]}" >"$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 sleep 1
 if ! kill -0 "$AGENT_PID" 2>/dev/null; then
-    echo "ERR: agent 启动失败 — 看日志：$LOG_DIR/agent.log"
-    tail -20 "$LOG_DIR/agent.log"
+    echo "ERR: agent 启动失败 — 看日志：$AGENT_LOG"
+    tail -20 "$AGENT_LOG"
     exit 1
 fi
 
 # ─── 启动 watchdog ─────────────────────────────────────────────────────
-WATCHDOG_CONF="${PROBE_DIR}/watchdog/configs/watchdog.yaml"
-echo "▶ 启动 watchdog --config $WATCHDOG_CONF --listen :7090"
-"$RUN_DIR/watchdog" --config "$WATCHDOG_CONF" --listen :7090 >"$LOG_DIR/watchdog.log" 2>&1 &
+WATCHDOG_LOG="$LOG_TODAY/watchdog-${LOG_TS}.log"
+echo "▶ 启动 watchdog --config $CONFIG --listen $WATCHDOG_LISTEN"
+"$RUN_DIR/watchdog" --config "$CONFIG" --listen "$WATCHDOG_LISTEN" >"$WATCHDOG_LOG" 2>&1 &
 WATCHDOG_PID=$!
 sleep 1
 if ! kill -0 "$WATCHDOG_PID" 2>/dev/null; then
@@ -290,7 +342,7 @@ echo "              http://127.0.0.1:$PORT/alert/limiter"
 echo
 echo "  Watchdog:   http://127.0.0.1:7090/status"
 echo
-echo "  Logs:       tail -f $LOG_DIR/{capture,agent,watchdog}.log"
+echo "  Logs:       ls $LOG_TODAY/"
 echo
 echo "  PIDs:       capture=$CAPTURE_PID  agent=$AGENT_PID  watchdog=${WATCHDOG_PID:-N/A}"
 echo
@@ -329,11 +381,11 @@ while true; do
         # ── 非预期退出 → 报错 ──
         if [[ "$DEAD" == *capture* ]]; then
             echo "ERR: capture 退出！看日志："
-            tail -20 "$LOG_DIR/capture.log"
+            tail -20 "$CAPTURE_LOG"
         fi
         if [[ "$DEAD" == *agent* ]]; then
             echo "ERR: agent 退出！看日志："
-            tail -20 "$LOG_DIR/agent.log"
+            tail -20 "$AGENT_LOG"
         fi
         exit 1
     fi

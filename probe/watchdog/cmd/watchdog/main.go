@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"siteguard/probe/shared/logging"
+
 	"siteguard/probe/watchdog/internal/alerter"
 	"siteguard/probe/watchdog/internal/config"
 	"siteguard/probe/watchdog/internal/persistence"
@@ -29,7 +31,7 @@ import (
 )
 
 func main() {
-	cfgPath := flag.String("config", "/root/SiteGuard/probe/watchdog/configs/watchdog.yaml", "watchdog config path")
+	cfgPath := flag.String("config", "/root/SiteGuard/config/config.yaml", "config path (unified or legacy watchdog.yaml)")
 	listen := flag.String("listen", ":7090", "HTTP status listen address")
 	flag.Parse()
 
@@ -38,6 +40,16 @@ func main() {
 	if err != nil {
 		slog.Error("config load failed", "err", err)
 		os.Exit(1)
+	}
+
+	// Setup structured logging with daily rotation
+	if cfg.LogDir != "" {
+		cleanup, logErr := logging.Setup(cfg.LogDir, "watchdog", cfg.LogLevel)
+		if logErr != nil {
+			slog.Warn("log file setup failed, using stderr", "err", logErr)
+		} else {
+			defer cleanup()
+		}
 	}
 
 	slog.Info("watchdog starting",
