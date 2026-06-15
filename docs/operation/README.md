@@ -8,14 +8,15 @@
 
 SiteGuard 包含独立 watchdog 守护进程（`probe/watchdog/`），已实现：
 
-- **进程监控**：每 5s 检查 capture/agent 存活（`/proc` 进程名扫描 + HTTP 探测）
+- **进程监控**：每 5s 检查 capture/agent/clickhouse 存活（进程名扫描 + HTTP 探测 + systemd 状态）
 - **自动重启**：连续 N 次失败后自动 kill+restart，带退避间隔和最大重启次数
 - **系统资源采集**：CPU / 内存 / 磁盘 / 网卡状态 / 系统 uptime
-- **告警**：写日志 `log/watchdog.log` + 可选 webhook（静默期防刷）
-- **健康持久化**：写 ClickHouse `probe_health` 表
-- **HTTP 状态端点**：`GET :7090/status` 返回所有进程 + 系统资源 JSON
+- **Agent 指标刮取**：从 agent `/stats` + `/store/stats` 获取 pipeline 和持久化指标
+- **健康持久化**：唯一写入 ClickHouse `probe_health` 表的组件（含 ClickHouse 自身存活状态）
+- **告警**：写日志 `log/YYYY-MM-DD/watchdog-alert.log` + 可选 webhook（静默期防刷）
+- **HTTP 状态端点**：`GET :7090/status` 返回所有进程 + 系统资源 + agent stats JSON
 
-配置文件：`probe/watchdog/configs/watchdog.yaml`
+配置：统一配置文件 `config/config.yaml` 中的 `watchdog:` section
 
 ### Dashboard 运维页面
 

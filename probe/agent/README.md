@@ -17,7 +17,7 @@
 
 ```bash
 go build -o ../../bin/siteguard-agent ./cmd/agent
-sudo ../../bin/siteguard-agent --config configs/agent.yaml \
+sudo ../../bin/siteguard-agent --config ../../config/config.yaml \
     --listen :7080 --ui-dir ../dashboard/dist   # 加 --ui-dir 才会托管 /ui/
 ```
 
@@ -28,6 +28,11 @@ curl http://localhost:7080/stats
 ```
 
 > 通常不直接跑，用仓库根 `sudo bash start.sh` 一起拉起 capture + agent + watchdog + dashboard。
+
+## 配置
+
+读取统一配置文件 `config/config.yaml`（自动识别格式，亦兼容旧 agent.yaml）。
+所有参数均从配置文件加载，CLI flag 可覆盖运行期参数。
 
 ## HTTP API（节选）
 
@@ -46,7 +51,6 @@ curl http://localhost:7080/stats
 
 ```
 cmd/agent/        main 入口 + HTTP handlers（config / history / pcap / media）
-configs/          agent.yaml
 internal/
   ipc/            与 Rust capture 的 SHM IPC 读取
   parser/         L2-L7 协议解析

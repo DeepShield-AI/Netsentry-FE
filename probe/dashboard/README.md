@@ -19,12 +19,12 @@ Hash-routed (`createWebHashHistory`), lazy-loaded. Current nav:
 | `/tx/{dns,http,https,ssh,mail,database}` | 事务查看 — per-protocol transaction tables        |
 | `/vpn`                    | VPN 检测                                                         |
 | `/traffic`                | 全流量分析 — recent sessions                                     |
-| `/traffic/forensics`      | 取证检索 — 全流量 PCAP hunt + storage（`/traffic/hunt`、`/traffic/storage` 重定向至此） |
+| `/traffic/forensics`      | 取证检索 — 全流量 PCAP hunt + storage                            |
 | `/app/{file-transfer,video,chat}` | 应用识别 — 文件传输 / 视频 / 聊天                         |
 | `/alerts`                 | 威胁告警                                                         |
 | `/status`                 | 系统状态                                                         |
-| `/config`                 | 系统配置（含向 agent 下发配置，`POST /api/config`）              |
-| `/ops/health`             | 运维管理 — 探针健康（CPU/内存/磁盘/网卡/进程状态）              |
+| `/config`                 | 系统配置（读写 `config/config.yaml`，`POST /api/config` 下发后自动重启） |
+| `/ops/health`             | 运维管理 — 探针健康（CPU/内存/磁盘/网卡/进程状态/ClickHouse 状态） |
 | `/ops/database`           | 运维管理 — 数据库健康（ClickHouse 连通性/版本/表大小）           |
 | `/ops/storage`            | 运维管理 — 全流量存储状态（PCAP 磁盘用量/段文件数）             |
 

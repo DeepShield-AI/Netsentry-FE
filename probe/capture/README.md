@@ -35,7 +35,7 @@ cargo build --release
 | IPC | `src/ipc/{ring,wire}.rs` | mmap SHM SPSC ring + 三种 frame（Packet/FlowSnapshot/Heartbeat） |
 | Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 ring + 写 IPC |
 | 控制面 | `src/main.rs` | tokio runtime + signal + 周期日志 + Prometheus exporter |
-| 配置 | `src/config.rs` + `configs/capture.toml` | toml 加载 + 校验 |
+| 配置 | `src/config.rs` | toml 加载 + 校验（运行时由 start.sh 从 config.yaml 生成） |
 | 指标 | `src/metrics.rs` | 原子计数 + Prometheus exposition |
 
 ### 待 M2
@@ -55,15 +55,19 @@ cargo build --release
 
 # 准备目录与权限
 sudo mkdir -p /dev/shm/siteguard /var/run/siteguard
-sudo mkdir -p /etc/siteguard && sudo cp configs/capture.toml /etc/siteguard/
 
 # 跑（需要 CAP_NET_RAW + CAP_NET_ADMIN）
-sudo ./target/release/siteguard-capture --config /etc/siteguard/capture.toml
+# capture.toml 由 start.sh 从统一配置 config/config.yaml 自动生成到 /tmp/siteguard-capture.toml
+sudo ./target/release/siteguard-capture --config /tmp/siteguard-capture.toml
 
 # 或者赋 capability 后免 root
 sudo setcap cap_net_raw,cap_net_admin+ep ./target/release/siteguard-capture
-./target/release/siteguard-capture --config configs/capture.toml
+./target/release/siteguard-capture --config /tmp/siteguard-capture.toml
 ```
+
+> **注意**：不再维护独立的 `configs/capture.toml`。所有参数统一配置在仓库根
+> `config/config.yaml` 的 `capture:` / `ipc:` / `pcap:` section，`start.sh`
+> 启动时自动生成 TOML 并传给 capture 进程。
 
 ## 验证
 

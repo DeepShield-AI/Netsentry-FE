@@ -6,10 +6,14 @@
 
 ```
 SiteGuard/
+├── config/
+│   └── config.yaml            # 统一配置文件（Single Source of Truth）
+│
 ├── probe/                     # 探针主体
 │   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别
 │   ├── agent/                 # Go  — L7 解析、告警、ClickHouse 入库、REST API、Dashboard 托管
-│   ├── watchdog/              # Go  — 独立守护进程：监控进程存活、自动重启、系统资源采集、告警
+│   ├── watchdog/              # Go  — 独立守护进程：进程监控、健康数据写入、自动重启、告警
+│   ├── shared/                # Go  — 公共库：统一配置加载、日志（每日轮转）
 │   ├── dashboard/             # Vue 3 + Element Plus — 本地仪表盘 (agent 内置 /ui/ 路由)
 │   └── flowfeat/              # C++ — 离线流特征提取 (PcapPlusPlus + FFTW3)
 │
@@ -27,9 +31,10 @@ SiteGuard/
 ├── deploy/
 │   └── compose/               # Docker Compose 开发依赖栈 (ClickHouse/PG/Redis/Kafka/MinIO)
 │
+├── log/                       # 运行日志（按天分文件夹：YYYY-MM-DD/component-HHMMSS.log）
 ├── install.sh                 # 一键安装：依赖下载 + 编译 + systemd 部署
-├── start.sh                   # 启动脚本：读配置 → 编译 → 启动 capture + agent + watchdog
-├── go.work                    # Go workspace (agent + watchdog)
+├── start.sh                   # 启动脚本：读统一配置 → 编译 → 启动全套
+├── go.work                    # Go workspace (shared + agent + watchdog)
 └── Makefile                   # 顶层构建入口
 ```
 
@@ -94,11 +99,38 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 
 ### 配置文件
 
-| 文件 | 说明 |
-|------|------|
-| `config/config.yaml` | **统一配置**（Single Source of Truth）：网卡、IPC、ClickHouse、Agent、Watchdog、FlowFeat 全部参数 |
+系统使用**单一配置文件** `config/config.yaml`，所有组件从此文件读取参数：
 
-通过 Dashboard 修改配置后会自动重启。
+```yaml
+# config/config.yaml 主要 section：
+global:       # tenant_id, probe_id, log_level, log_dir
+network:      # iface, agent_listen(:7080), watchdog_listen(:7090)
+capture:      # AF_PACKET 参数、worker、流表
+ipc:          # SHM 目录、ring 容量
+pcap:         # 全流量存储开关、目录、段轮转
+clickhouse:   # 端点、库名、批量写入、行数保留
+agent:        # 内存环大小、告警 TTL
+flowfeat:     # 流特征抽取开关、二进制路径、周期
+watchdog:     # 进程监控、重启策略、系统告警阈值
+dashboard:    # 前端构建产物目录
+```
+
+通过 Dashboard `/config` 页面修改配置后会自动重启生效。
+环境变量 `CONFIG=/path/to/custom.yaml` 可指定自定义配置。
+
+### 日志
+
+日志按天存放，文件名带启动时间戳：
+
+```
+log/
+├── 2025-06-15/
+│   ├── capture-221530.log
+│   ├── agent-221530.log
+│   └── watchdog-221530.log
+└── 2025-06-16/
+    └── ...
+```
 
 ## API
 
@@ -153,7 +185,7 @@ curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
 |------|------|------|
 | **capture** | Rust + AF_PACKET v3 + mmap | 零拷贝抓包，多线程 worker |
 | **agent** | Go + net/http | L7 解析、告警引擎、REST API |
-| **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、告警 |
+| **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、健康数据写入 ClickHouse、告警 |
 | **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管 |
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |

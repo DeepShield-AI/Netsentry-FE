@@ -2,15 +2,22 @@
 
 **SiteGuard 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态。
 
+## 组件
+
 | 进程 | 语言 | 路径 | 端口 | 状态 |
 |---|---|---|---|---|
 | `siteguard-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（AF_PACKET v3 + nDPI） |
 | `siteguard-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行 |
-| `siteguard-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 自动重启） |
+| `siteguard-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 健康持久化 + 自动重启） |
+| shared | Go | `shared/` | — | 公共库：统一配置加载 + 日志轮转 |
 | dashboard | Vue 3 | `dashboard/` | 由 agent 在 `/ui/` 托管 | ✅ 可运行 |
 | flowfeat | C++ | `flowfeat/` | CLI 工具 | ✅ 可运行 |
 
-当前数据流（已实现）：
+## 配置
+
+所有组件共享 **`../config/config.yaml`**（统一配置文件）。启动时自动检测格式并解析。
+
+## 数据流
 
 ```
 NIC → capture (AF_PACKET v3 + nDPI, L2-L4) → SHM ring → agent
@@ -18,11 +25,18 @@ NIC → capture (AF_PACKET v3 + nDPI, L2-L4) → SHM ring → agent
         → 全流量 PCAP 落盘（段轮转）
         → HTTP API (:7080) → dashboard (/ui/)
 
-watchdog（独立进程）→ 监控 capture/agent 存活 → 异常自动重启 + 告警 + 资源采集
+watchdog（独立进程）→ 监控 capture/agent 存活
+        → 自动重启 + 告警
+        → 刮取 agent /stats 数据 → 写入 ClickHouse probe_health 表
+        → 系统资源采集（CPU/内存/磁盘/网卡）
 ```
 
-ML 推理服务规划见仓库根 `../ml/`。
+## 日志
 
-一键起整套：`sudo bash ../start.sh`（详见仓库根 `../INSTALL.md`）。
+日志统一写入 `../log/YYYY-MM-DD/component-HHMMSS.log`（按天分文件夹，文件名带时间戳）。
 
-详见 `../docs/ARCHITECTURE.md`。
+## 相关文档
+
+- 一键起整套：`sudo bash ../start.sh`（详见 `../INSTALL.md`）
+- ML 推理服务：`../ml/`
+- 架构设计：`../docs/ARCHITECTURE.md`

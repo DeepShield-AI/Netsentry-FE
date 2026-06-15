@@ -16,6 +16,10 @@
 
 **关键运行时组件**：
 - Agent `:7080` — 数据处理 + REST API + Dashboard 托管
-- Watchdog `:7090` — 独立守护进程：进程监控、自动重启、资源采集、告警
+- Watchdog `:7090` — 独立守护进程：进程监控、健康数据持久化、自动重启、告警
+
+**配置与日志**：
+- 统一配置：`config/config.yaml`（所有组件参数的单一来源）
+- 日志目录：`log/YYYY-MM-DD/component-HHMMSS.log`（按天分文件夹）
 
 迁移参考：`/root/SiteGuard-planning/asset-migration.md`
