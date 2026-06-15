@@ -74,6 +74,8 @@ func (s *Supervisor) checkProcess(ctx context.Context, ps *ProcessState) bool {
 	switch ps.Cfg.Check {
 	case "http":
 		return s.checkHTTP(ctx, ps.Cfg.HTTPUrl)
+	case "systemd":
+		return s.checkSystemd(ps.Cfg.SystemdUnit)
 	case "process_name":
 		return s.checkProcessName(ps.Cfg.Name)
 	default:
@@ -169,6 +171,11 @@ func (s *Supervisor) handleDead(key string, ps *ProcessState) {
 }
 
 func (s *Supervisor) restart(ps *ProcessState) error {
+	// systemd-managed services: use systemctl restart
+	if ps.Cfg.Check == "systemd" && ps.Cfg.SystemdUnit != "" {
+		return s.restartSystemd(ps)
+	}
+
 	if ps.Cfg.Cmd == "" {
 		return fmt.Errorf("no cmd configured for %s", ps.Name)
 	}
@@ -183,6 +190,28 @@ func (s *Supervisor) restart(ps *ProcessState) error {
 	ps.Pid = cmd.Process.Pid
 	// Release the process so it doesn't become zombie
 	go cmd.Wait()
+	return nil
+}
+
+// checkSystemd checks if a systemd unit is active.
+func (s *Supervisor) checkSystemd(unit string) bool {
+	if unit == "" {
+		return true
+	}
+	out, err := exec.Command("systemctl", "is-active", unit).Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) == "active"
+}
+
+// restartSystemd restarts a systemd service unit.
+func (s *Supervisor) restartSystemd(ps *ProcessState) error {
+	cmd := exec.Command("systemctl", "restart", ps.Cfg.SystemdUnit)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl restart %s: %v (%s)", ps.Cfg.SystemdUnit, err, strings.TrimSpace(string(out)))
+	}
+	slog.Info("systemd service restarted", "unit", ps.Cfg.SystemdUnit)
 	return nil
 }
 

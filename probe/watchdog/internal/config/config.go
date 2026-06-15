@@ -19,8 +19,9 @@ type ProcessConfig struct {
 	Name          string   `yaml:"name"`
 	Cmd           string   `yaml:"cmd"`
 	Args          []string `yaml:"args"`
-	Check         string   `yaml:"check"` // process_name / http / pid_file
+	Check         string   `yaml:"check"` // process_name / http / pid_file / systemd
 	HTTPUrl       string   `yaml:"http_url"`
+	SystemdUnit   string   `yaml:"systemd_unit"` // for check=systemd, e.g. "clickhouse-server"
 	FailThreshold int      `yaml:"fail_threshold"`
 	MaxRestarts   int      `yaml:"max_restarts"`
 	RestartDelay  int      `yaml:"restart_delay"` // seconds
