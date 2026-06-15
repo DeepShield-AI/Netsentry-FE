@@ -508,9 +508,18 @@ else
             ;;
     esac
 
-    info "Building Zeek from source (this takes 10-30 min)..."
+    info "Building Zeek from bundled source (this takes 10-30 min)..."
     ZEEK_LOCAL="$SCRIPT_DIR/third_party/zeek"
-    if [ -f "$ZEEK_LOCAL/build.sh" ]; then
+    if [ -f "$ZEEK_LOCAL/src/configure" ]; then
+        info "Using offline source from third_party/zeek/src/"
+        ( cd "$ZEEK_LOCAL" && bash build.sh --skip-download ) >"$LOG_DIR/09-zeek-build.log" 2>&1
+        if [ -x /opt/zeek/bin/zeek ]; then
+            ok "Zeek installed at /opt/zeek/bin/zeek"
+        else
+            warn "Zeek build may have failed — see $LOG_DIR/09-zeek-build.log"
+        fi
+    elif [ -f "$ZEEK_LOCAL/build.sh" ]; then
+        info "Offline source not found, build.sh will attempt download..."
         ( cd "$ZEEK_LOCAL" && bash build.sh ) >"$LOG_DIR/09-zeek-build.log" 2>&1
         if [ -x /opt/zeek/bin/zeek ]; then
             ok "Zeek installed at /opt/zeek/bin/zeek"

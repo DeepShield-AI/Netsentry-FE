@@ -23,9 +23,14 @@ for arg in "$@"; do
     esac
 done
 
-# ─── 下载源码 ────────────────────────────────────────────────────────────────
-if [ "$SKIP_DOWNLOAD" = "0" ] && [ ! -f "$SRC_DIR/configure" ]; then
-    echo "▶ 下载 Zeek $ZEEK_VERSION 源码..."
+# ─── 检查 / 下载源码 ─────────────────────────────────────────────────────────
+if [ -f "$SRC_DIR/configure" ]; then
+    echo "✓ 使用本地离线源码 $SRC_DIR ($(head -1 "$SRC_DIR/VERSION" 2>/dev/null || echo 'unknown version'))"
+elif [ "$SKIP_DOWNLOAD" = "1" ]; then
+    echo "ERR: $SRC_DIR/configure 不存在且 --skip-download 已指定" >&2
+    exit 1
+else
+    echo "▶ 本地源码不存在，下载 Zeek $ZEEK_VERSION 源码..."
     rm -rf "$SRC_DIR"
     mkdir -p "$SRC_DIR"
 
@@ -44,11 +49,6 @@ if [ "$SKIP_DOWNLOAD" = "0" ] && [ ! -f "$SRC_DIR/configure" ]; then
     tar -xzf /tmp/zeek-src.tar.gz --strip-components=1 -C "$SRC_DIR"
     rm -f /tmp/zeek-src.tar.gz
     echo "✓ 源码已下载到 $SRC_DIR"
-fi
-
-if [ ! -f "$SRC_DIR/configure" ]; then
-    echo "ERR: $SRC_DIR/configure 不存在。请手动放置 Zeek 源码到 $SRC_DIR/" >&2
-    exit 1
 fi
 
 # ─── 编译 ────────────────────────────────────────────────────────────────────

@@ -1,0 +1,190 @@
+{
+  "branch": "release/7.0",
+  "commit": "7a73f817929b72b8c7acf697bf52b7267606a207",
+  "describe": "v7.0.3",
+  "dirty": false,
+  "included_plugins": [],
+  "name": "zeek",
+  "source": "git",
+  "submodules": [
+    {
+      "commit": "7c5ccc9aa91466004bc4a0dbbce11a239f3e742e",
+      "describe": "v1.8.0-19-g7c5ccc9",
+      "dirty": false,
+      "path": "auxil/bifcl",
+      "version": "1.8.0-16"
+    },
+    {
+      "commit": "a5c8f19fb49c60171622536fa6d369fa168f19e0",
+      "describe": "v0.61.0-31-ga5c8f19",
+      "dirty": false,
+      "path": "auxil/binpac",
+      "version": "0.61.0-28"
+    },
+    {
+      "commit": "a80bf420aa6f55b4eb959ae89c184522a096a119",
+      "describe": "v2.8.0-dev-96-ga80bf420",
+      "dirty": false,
+      "path": "auxil/broker",
+      "version": "2.8.0-dev.97"
+    },
+    {
+      "commit": "989c7513c3b6056a429a5d48dacdc9a2c1b216a7",
+      "describe": "v1.1-8-g989c751",
+      "dirty": false,
+      "path": "auxil/btest",
+      "version": "1.1-8"
+    },
+    {
+      "commit": "0ad09d251bf01cc2b7860950527e33e22cd64256",
+      "describe": "cares-1_26_0",
+      "dirty": false,
+      "path": "auxil/c-ares"
+    },
+    {
+      "commit": "72a76d774e4c7c605141fd6d11c33cc211209ed9",
+      "describe": "v1.1.2-405-g72a76d7",
+      "dirty": false,
+      "path": "auxil/filesystem"
+    },
+    {
+      "commit": "610cf8527dad7033b971595a1d556c2c95294f2b",
+      "describe": "remotes/origin/topic/vern/gen-zam-multi-files-4-g610cf85",
+      "dirty": false,
+      "path": "auxil/gen-zam",
+      "version": "1.0.0"
+    },
+    {
+      "commit": "5ad3bf8444cfc663b11bf367baaa31f36e7ff7c8",
+      "describe": "remotes/origin/HEAD",
+      "dirty": false,
+      "path": "auxil/highwayhash"
+    },
+    {
+      "commit": "10d93cff9fd6c8d8c3e0bae58312aed470843ff8",
+      "describe": "v2.4.0-291-g10d93cf",
+      "dirty": false,
+      "path": "auxil/libkqueue"
+    },
+    {
+      "commit": "b38e9c8ebff08959a712a5663ba25e0624a3af00",
+      "describe": "remotes/origin/HEAD",
+      "dirty": false,
+      "path": "auxil/libunistd"
+    },
+    {
+      "commit": "e7643a319d36fc32573cb99b363040342f9d8e03",
+      "describe": "v0.6-2-ge7643a3",
+      "dirty": false,
+      "path": "auxil/netcontrol-connectors",
+      "version": "0.6"
+    },
+    {
+      "commit": "ea379b2f35e28d6ee894e05ad4c26ed60a613d30",
+      "describe": "ea379b2",
+      "dirty": false,
+      "path": "auxil/out_ptr"
+    },
+    {
+      "commit": "bdc15fab95b1ca2bd370fa25d91f7879b5da35fc",
+      "describe": "v3.0.1-33-gbdc15fa",
+      "dirty": false,
+      "path": "auxil/package-manager",
+      "version": "3.0.1-33"
+    },
+    {
+      "commit": "45ce017874aac9ffabac0ddc4d016f1747804234",
+      "describe": "v0.6.0-11-g45ce017",
+      "dirty": false,
+      "path": "auxil/paraglob",
+      "version": "0.6.0-8"
+    },
+    {
+      "commit": "ad99e21f4706193670c42b36c9824dc997f4c475",
+      "describe": "v1.2.4",
+      "dirty": false,
+      "path": "auxil/prometheus-cpp"
+    },
+    {
+      "commit": "6089180ecb704cb2b136777798fa1be303618975",
+      "describe": "v1.1.0-745-g6089180e",
+      "dirty": false,
+      "path": "auxil/rapidjson"
+    },
+    {
+      "commit": "31880e215ff6f85ad95507d7a760e81ae2e0999d",
+      "describe": "v1.11.3",
+      "dirty": false,
+      "path": "auxil/spicy",
+      "version": "1.11.3"
+    },
+    {
+      "commit": "66b4b34d99ab272fcf21f2bd12b616e371c6bb31",
+      "describe": "2022.02.02-5950-g66b4b34d9",
+      "dirty": false,
+      "path": "auxil/vcpkg"
+    },
+    {
+      "commit": "a3fe59b3f1ded5c3461995134b66c6db182fa56f",
+      "describe": "4.0.0-24-ga3fe59b",
+      "dirty": false,
+      "path": "auxil/zeek-af_packet-plugin",
+      "version": "4.0.0"
+    },
+    {
+      "commit": "e850412ab5dea10ee2ebb98e42527d80fcf9a7ed",
+      "describe": "v0.50-140-ge850412",
+      "dirty": false,
+      "path": "auxil/zeek-aux",
+      "version": "0.50-137"
+    },
+    {
+      "commit": "5bcc14085178ed4ddfa9ad972b441c36e8bc0787",
+      "describe": "v1.3.1-21-g5bcc140",
+      "dirty": false,
+      "path": "auxil/zeek-client",
+      "version": "1.3.1-21"
+    },
+    {
+      "commit": "39c0ee1e1742bb28dff57632ee4620f905b892e7",
+      "describe": "v2.5.0-53-g39c0ee1",
+      "dirty": false,
+      "path": "auxil/zeekctl",
+      "version": "2.5.0-49"
+    },
+    {
+      "commit": "230f53c1596ee88289e96397f0810ca60ed897e3",
+      "describe": "v0.12.0",
+      "dirty": false,
+      "path": "auxil/zeekjs",
+      "version": "0.12.0"
+    },
+    {
+      "commit": "2d42baf8e63a7494224aa9d02afa2cb43ddb96b8",
+      "describe": "release-338-g2d42baf",
+      "dirty": false,
+      "path": "cmake"
+    },
+    {
+      "commit": "c18d39be7969bc3662896e558af9a6730bbd76a8",
+      "describe": "v7.0.2-1-gc18d39be7",
+      "dirty": false,
+      "path": "doc"
+    },
+    {
+      "commit": "96caa6a59023eafae8a94a7b906a4436ebb57d29",
+      "describe": "release-100-g96caa6a",
+      "dirty": false,
+      "path": "src/3rdparty"
+    }
+  ],
+  "version": "7.0.3",
+  "zkg": {
+    "provides": [
+      {
+        "name": "spicy-plugin",
+        "version": "7.0.3"
+      }
+    ]
+  }
+}

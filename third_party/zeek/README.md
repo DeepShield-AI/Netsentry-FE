@@ -16,8 +16,9 @@ third_party/zeek/
 └── README.md
 ```
 
-`src/` 目录包含 Zeek 完整源码（通过 `build.sh` 自动下载或手动放置）。
-`.gitignore` 忽略构建产物，保留源码可离线编译。
+`src/` 目录包含 Zeek 7.0.3 完整源码（已预置，无需联网）。
+仓库内保留源码，`install.sh` 和 `build.sh` 均从此目录离线编译。
+`.gitignore` 仅忽略 `src/build/` 编译产物。
 
 ## 编译依赖
 
