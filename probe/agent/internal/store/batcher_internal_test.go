@@ -59,10 +59,14 @@ func (f *flushRecorder) snapshot() (calls int, totalRows int) {
 func startBatcher(t *testing.T, queueCap, maxRows int, flushInterval time.Duration, fn flushFn[*model.Session]) (*batcher[*model.Session], *Stats, func()) {
 	t.Helper()
 	stats := &Stats{}
-	b := newBatcher[*model.Session]("test", queueCap, maxRows, flushInterval, fn, stats)
-	// Reduce retry costs in tests
-	b.maxRetries = 1
-	b.retryBackoff = 5 * time.Millisecond
+	b := newBatcher[*model.Session](batcherConfig{
+		Name:          "test",
+		QueueCap:      queueCap,
+		MaxRows:       maxRows,
+		FlushInterval: flushInterval,
+		MaxRetries:    1,
+		RetryBackoff:  5 * time.Millisecond,
+	}, fn, stats)
 	go b.run(context.Background())
 	cleanup := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -269,6 +273,52 @@ func TestBatcher_ConcurrentPushIsSafe(t *testing.T) {
 	}
 	if got := stats.Dropped.Load(); got != 0 {
 		t.Errorf("Dropped=%d want 0 (queue was sized for the load)", got)
+	}
+}
+
+func TestBatcher_BackpressureSavesRows(t *testing.T) {
+	// Flush blocks for 50ms; pushTimeout=200ms should absorb it.
+	rec := &flushRecorder{delay: 50 * time.Millisecond}
+	stats := &Stats{}
+	b := newBatcher[*model.Session](batcherConfig{
+		Name:          "bp-test",
+		QueueCap:      2,
+		MaxRows:       1,
+		FlushInterval: 1 * time.Hour,
+		MaxRetries:    1,
+		RetryBackoff:  5 * time.Millisecond,
+		PushTimeout:   200 * time.Millisecond,
+		Priority:      PriorityHigh,
+	}, rec.flush, stats)
+	go b.run(context.Background())
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = b.close(ctx)
+	}()
+
+	// Push 6 rows rapidly. With backpressure, most should succeed despite
+	// the tiny queue.
+	for i := 0; i < 6; i++ {
+		b.push(&model.Session{})
+	}
+	// Wait for flushes to complete.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if stats.Pushed.Load()+stats.Dropped.Load() >= 6 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// With backpressure, drops should be significantly fewer than without.
+	pushed := stats.Pushed.Load()
+	bp := stats.BackpressureHits.Load()
+	if pushed < 4 {
+		t.Errorf("Pushed=%d want >=4 (backpressure should save most rows)", pushed)
+	}
+	if bp == 0 && pushed > 2 {
+		// If we pushed more than the queue cap, backpressure must have kicked in.
+		t.Logf("BackpressureHits=%d (expected >0 if rows waited)", bp)
 	}
 }
 

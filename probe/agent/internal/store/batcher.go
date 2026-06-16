@@ -14,20 +14,50 @@
 //
 // The batcher is intentionally generic over the row type: this lets us
 // reuse it for DNS/HTTP/TLS/ICMP/alerts without copy-pasting the loop.
+//
+// Backpressure (v2): push first tries a non-blocking send. On overflow,
+// if pushTimeout > 0 it waits up to that duration before dropping. This
+// absorbs short ClickHouse stalls without blocking the hot path forever.
 
 package store
 
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
+)
+
+// Priority controls per-table queue sizing and drop policy.
+type Priority int
+
+const (
+	// PriorityHigh — alerts, dns_sessions: large queue, never drop if possible.
+	PriorityHigh Priority = iota
+	// PriorityNormal — http/tls/icmp sessions, flows, transactions.
+	PriorityNormal
+	// PriorityLow — l2_frames, flow_features: bulk data, OK to drop.
+	PriorityLow
 )
 
 // flushFn is called with a slice of rows when a flush is triggered.
 // It must be safe to call concurrently with Push (the batcher serialises
 // flushes itself, but the caller may invoke Close concurrently).
 type flushFn[T any] func(ctx context.Context, rows []T) error
+
+// batcherConfig holds all tunables for a single batcher instance.
+type batcherConfig struct {
+	Name          string
+	QueueCap      int
+	MaxRows       int
+	FlushInterval time.Duration
+	MaxRetries    int
+	RetryBackoff  time.Duration
+	PushTimeout   time.Duration // 0 = pure non-blocking (legacy)
+	Priority      Priority
+}
 
 // batcher accumulates rows of type T and periodically flushes them.
 //
@@ -39,38 +69,71 @@ type batcher[T any] struct {
 	flushInterval time.Duration
 	maxRetries    int
 	retryBackoff  time.Duration
+	pushTimeout   time.Duration
+	priority      Priority
 	flush         flushFn[T]
 	stats         *Stats // shared with the parent Store
+	localDropped  atomic.Uint64 // per-table drop counter
 
 	closeOnce sync.Once
 	done      chan struct{}
 }
 
-func newBatcher[T any](name string, queueCap, maxRows int, flushInterval time.Duration, fn flushFn[T], stats *Stats) *batcher[T] {
+func newBatcher[T any](cfg batcherConfig, fn flushFn[T], stats *Stats) *batcher[T] {
+	if cfg.MaxRetries <= 0 {
+		cfg.MaxRetries = 3
+	}
+	if cfg.RetryBackoff <= 0 {
+		cfg.RetryBackoff = 200 * time.Millisecond
+	}
 	return &batcher[T]{
-		name:          name,
-		queue:         make(chan T, queueCap),
-		maxRows:       maxRows,
-		flushInterval: flushInterval,
-		maxRetries:    3,
-		retryBackoff:  200 * time.Millisecond,
+		name:          cfg.Name,
+		queue:         make(chan T, cfg.QueueCap),
+		maxRows:       cfg.MaxRows,
+		flushInterval: cfg.FlushInterval,
+		maxRetries:    cfg.MaxRetries,
+		retryBackoff:  cfg.RetryBackoff,
+		pushTimeout:   cfg.PushTimeout,
+		priority:      cfg.Priority,
 		flush:         fn,
 		stats:         stats,
 		done:          make(chan struct{}),
 	}
 }
 
-// push is the non-blocking producer entry point. Returns true if accepted,
-// false if dropped due to queue overflow.
+// push tries to enqueue a row. Strategy:
+//  1. Non-blocking try (fast path — zero overhead when queue has room).
+//  2. If full and pushTimeout > 0, wait up to pushTimeout (backpressure).
+//  3. If still full, drop and bump counters.
 func (b *batcher[T]) push(s T) bool {
+	// Fast path: non-blocking.
 	select {
 	case b.queue <- s:
 		b.stats.Pushed.Add(1)
 		return true
 	default:
-		b.stats.Dropped.Add(1)
-		return false
 	}
+
+	// Backpressure: wait briefly before giving up.
+	if b.pushTimeout > 0 {
+		timer := time.NewTimer(b.pushTimeout)
+		select {
+		case b.queue <- s:
+			timer.Stop()
+			b.stats.Pushed.Add(1)
+			b.stats.BackpressureHits.Add(1)
+			return true
+		case <-timer.C:
+		}
+	}
+
+	b.stats.Dropped.Add(1)
+	b.localDropped.Add(1)
+	// Log periodically so operator can see which table is dropping.
+	if d := b.localDropped.Load(); d == 1 || d%10000 == 0 {
+		slog.Warn("batcher: row dropped", "table", b.name, "total_dropped", d, "queue_cap", cap(b.queue), "priority", b.priority)
+	}
+	return false
 }
 
 // run is the consumer loop. Exits when the queue is closed (via Close).

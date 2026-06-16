@@ -142,6 +142,11 @@ func main() {
 			DSN: effDSN, TenantID: cfg.Agent.TenantID, ProbeID: cfg.Agent.ProbeID,
 			QueueCap: cfg.Store.ClickHouse.QueueCap, BatchRows: cfg.Store.ClickHouse.BatchRows,
 			FlushInterval: cfg.flushInterval(), DialTimeout: cfg.dialTimeout(),
+			QueueCapHigh:        cfg.Store.ClickHouse.QueueCapHigh,
+			QueueCapNormal:      cfg.Store.ClickHouse.QueueCapNormal,
+			QueueCapLow:         cfg.Store.ClickHouse.QueueCapLow,
+			BackpressureTimeout: cfg.backpressureTimeout(),
+			FlushConns:          cfg.Store.ClickHouse.FlushConns,
 		})
 		cancelInit()
 		if err != nil {
@@ -606,13 +611,21 @@ func storeStatsHandler(st store.Store) http.HandlerFunc {
 		if p := s.LastErrMsg.Load(); p != nil {
 			lastErr = *p
 		}
+		pushed := s.Pushed.Load()
+		dropped := s.Dropped.Load()
+		var dropRate float64
+		if total := pushed + dropped; total > 0 {
+			dropRate = float64(dropped) / float64(total) * 100
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"pushed":     s.Pushed.Load(),
-			"dropped":    s.Dropped.Load(),
-			"inserted":   s.Inserted.Load(),
-			"batch_ok":   s.BatchOK.Load(),
-			"batch_fail": s.BatchFail.Load(),
-			"last_err":   lastErr,
+			"pushed":            pushed,
+			"dropped":           dropped,
+			"drop_rate_pct":     dropRate,
+			"inserted":          s.Inserted.Load(),
+			"batch_ok":          s.BatchOK.Load(),
+			"batch_fail":        s.BatchFail.Load(),
+			"backpressure_hits": s.BackpressureHits.Load(),
+			"last_err":          lastErr,
 		})
 	}
 }

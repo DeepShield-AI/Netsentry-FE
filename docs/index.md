@@ -76,4 +76,5 @@ watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
 | [设计专题](design/pcap-storage.md) | 深度技术方案 |
 | [开发者指南](development/guide.md) | 编译运行、贡献指南 |
 | [运维手册](operation/index.md) | 日常运维 SOP |
+| [研究课题](design/research-topics.md) | DPU 卸载、全流量索引、AF_XDP 等前沿课题 |
 | [路线图](roadmap.md) | M0-M5 里程碑 |

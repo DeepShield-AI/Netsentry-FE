@@ -96,9 +96,14 @@ type AgentConfig struct {
 			Username        string `yaml:"username"`
 			Password        string `yaml:"password"`
 			QueueCap        int    `yaml:"queue_cap"`
+			QueueCapHigh    int    `yaml:"queue_cap_high"`
+			QueueCapNormal  int    `yaml:"queue_cap_normal"`
+			QueueCapLow     int    `yaml:"queue_cap_low"`
 			BatchRows       int    `yaml:"batch_rows"`
 			FlushIntervalMs int    `yaml:"flush_interval_ms"`
 			DialTimeoutS    int    `yaml:"dial_timeout_s"`
+			BackpressureMs  int    `yaml:"backpressure_ms"`
+			FlushConns      int    `yaml:"flush_conns"`
 		} `yaml:"clickhouse"`
 		// Retention enforces a per-table maximum row count (newest rows
 		// kept, oldest pruned). 0 / missing = unlimited for that table.
@@ -162,9 +167,14 @@ func DefaultAgentConfig() AgentConfig {
 	c.Store.ClickHouse.Username = "default"
 	c.Store.ClickHouse.Password = ""
 	c.Store.ClickHouse.QueueCap = 4096
+	c.Store.ClickHouse.QueueCapHigh = 65536
+	c.Store.ClickHouse.QueueCapNormal = 16384
+	c.Store.ClickHouse.QueueCapLow = 4096
 	c.Store.ClickHouse.BatchRows = 5000
 	c.Store.ClickHouse.FlushIntervalMs = 1000
 	c.Store.ClickHouse.DialTimeoutS = 5
+	c.Store.ClickHouse.BackpressureMs = 100
+	c.Store.ClickHouse.FlushConns = 3
 
 	c.Store.Retention.Enabled = true
 	c.Store.Retention.IntervalSeconds = 300
@@ -302,9 +312,14 @@ func mergeAgentConfig(c, f *AgentConfig) {
 		c.Store.ClickHouse.Password = f.Store.ClickHouse.Password
 	}
 	pos(&c.Store.ClickHouse.QueueCap, f.Store.ClickHouse.QueueCap)
+	pos(&c.Store.ClickHouse.QueueCapHigh, f.Store.ClickHouse.QueueCapHigh)
+	pos(&c.Store.ClickHouse.QueueCapNormal, f.Store.ClickHouse.QueueCapNormal)
+	pos(&c.Store.ClickHouse.QueueCapLow, f.Store.ClickHouse.QueueCapLow)
 	pos(&c.Store.ClickHouse.BatchRows, f.Store.ClickHouse.BatchRows)
 	pos(&c.Store.ClickHouse.FlushIntervalMs, f.Store.ClickHouse.FlushIntervalMs)
 	pos(&c.Store.ClickHouse.DialTimeoutS, f.Store.ClickHouse.DialTimeoutS)
+	pos(&c.Store.ClickHouse.BackpressureMs, f.Store.ClickHouse.BackpressureMs)
+	pos(&c.Store.ClickHouse.FlushConns, f.Store.ClickHouse.FlushConns)
 
 	// Retention.Enabled handled via pointer overlay in loadAgentConfig.
 	pos(&c.Store.Retention.IntervalSeconds, f.Store.Retention.IntervalSeconds)
@@ -342,6 +357,9 @@ func (c AgentConfig) flushInterval() time.Duration {
 }
 func (c AgentConfig) dialTimeout() time.Duration {
 	return time.Duration(c.Store.ClickHouse.DialTimeoutS) * time.Second
+}
+func (c AgentConfig) backpressureTimeout() time.Duration {
+	return time.Duration(c.Store.ClickHouse.BackpressureMs) * time.Millisecond
 }
 func (c AgentConfig) pollIdle() time.Duration {
 	return time.Duration(c.IPC.PollIdleUs) * time.Microsecond
@@ -389,9 +407,14 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			Username        string `yaml:"username"`
 			Password        string `yaml:"password"`
 			QueueCap        int    `yaml:"queue_cap"`
+			QueueCapHigh    int    `yaml:"queue_cap_high"`
+			QueueCapNormal  int    `yaml:"queue_cap_normal"`
+			QueueCapLow     int    `yaml:"queue_cap_low"`
 			BatchRows       int    `yaml:"batch_rows"`
 			FlushIntervalMs int    `yaml:"flush_interval_ms"`
 			DialTimeoutS    int    `yaml:"dial_timeout_s"`
+			BackpressureMs  int    `yaml:"backpressure_ms"`
+			FlushConns      int    `yaml:"flush_conns"`
 			L2Frames        bool   `yaml:"l2_frames"`
 			Retention       struct {
 				Enabled         bool           `yaml:"enabled"`
@@ -475,6 +498,15 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	if u.ClickHouse.QueueCap > 0 {
 		cfg.Store.ClickHouse.QueueCap = u.ClickHouse.QueueCap
 	}
+	if u.ClickHouse.QueueCapHigh > 0 {
+		cfg.Store.ClickHouse.QueueCapHigh = u.ClickHouse.QueueCapHigh
+	}
+	if u.ClickHouse.QueueCapNormal > 0 {
+		cfg.Store.ClickHouse.QueueCapNormal = u.ClickHouse.QueueCapNormal
+	}
+	if u.ClickHouse.QueueCapLow > 0 {
+		cfg.Store.ClickHouse.QueueCapLow = u.ClickHouse.QueueCapLow
+	}
 	if u.ClickHouse.BatchRows > 0 {
 		cfg.Store.ClickHouse.BatchRows = u.ClickHouse.BatchRows
 	}
@@ -483,6 +515,12 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.ClickHouse.DialTimeoutS > 0 {
 		cfg.Store.ClickHouse.DialTimeoutS = u.ClickHouse.DialTimeoutS
+	}
+	if u.ClickHouse.BackpressureMs > 0 {
+		cfg.Store.ClickHouse.BackpressureMs = u.ClickHouse.BackpressureMs
+	}
+	if u.ClickHouse.FlushConns > 0 {
+		cfg.Store.ClickHouse.FlushConns = u.ClickHouse.FlushConns
 	}
 	cfg.Store.L2Frames = u.ClickHouse.L2Frames
 	cfg.Store.Retention.Enabled = u.ClickHouse.Retention.Enabled

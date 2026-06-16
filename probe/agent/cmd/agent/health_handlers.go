@@ -43,12 +43,13 @@ type HealthSnapshot struct {
 	FlowEvictions    uint64 `json:"flow_evictions"`
 
 	// Agent
-	AgentAlive     bool   `json:"agent_alive"`
-	StorePushed    uint64 `json:"store_pushed"`
-	StoreDropped   uint64 `json:"store_dropped"`
-	StoreInserted  uint64 `json:"store_inserted"`
-	StoreBatchFail uint64 `json:"store_batch_fail"`
-	AlertsEmitted  uint64 `json:"alerts_emitted"`
+	AgentAlive        bool   `json:"agent_alive"`
+	StorePushed       uint64 `json:"store_pushed"`
+	StoreDropped      uint64 `json:"store_dropped"`
+	StoreInserted     uint64 `json:"store_inserted"`
+	StoreBatchFail    uint64 `json:"store_batch_fail"`
+	StoreBackpressure uint64 `json:"store_backpressure"`
+	AlertsEmitted     uint64 `json:"alerts_emitted"`
 
 	// System resources
 	CPUPercent     float32 `json:"cpu_percent"`
@@ -167,6 +168,7 @@ func (hc *HealthCollector) collect() HealthSnapshot {
 		snap.StoreDropped = ss.Dropped.Load()
 		snap.StoreInserted = ss.Inserted.Load()
 		snap.StoreBatchFail = ss.BatchFail.Load()
+		snap.StoreBackpressure = ss.BackpressureHits.Load()
 	}
 
 	// System memory

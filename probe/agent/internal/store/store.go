@@ -82,12 +82,13 @@ type Store interface {
 
 // Stats are atomic counters exposed by Store.Stats().
 type Stats struct {
-	Pushed     atomic.Uint64 // sessions accepted into the queue
-	Dropped    atomic.Uint64 // sessions dropped due to queue overflow
-	Inserted   atomic.Uint64 // rows successfully INSERTed
-	BatchOK    atomic.Uint64 // batches that succeeded
-	BatchFail  atomic.Uint64 // batches that failed after all retries
-	LastErrMsg atomic.Pointer[string]
+	Pushed           atomic.Uint64 // sessions accepted into the queue
+	Dropped          atomic.Uint64 // sessions dropped due to queue overflow
+	Inserted         atomic.Uint64 // rows successfully INSERTed
+	BatchOK          atomic.Uint64 // batches that succeeded
+	BatchFail        atomic.Uint64 // batches that failed after all retries
+	BackpressureHits atomic.Uint64 // pushes that succeeded only after backpressure wait
+	LastErrMsg       atomic.Pointer[string]
 }
 
 // ───── No-op implementation (used when ClickHouse is disabled) ────────────

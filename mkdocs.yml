@@ -83,6 +83,7 @@ nav:
     - PCAP 全流量存储: design/pcap-storage.md
     - Transaction 因果链索引: design/transaction-causal-chain.md
     - M2 全流量实现方案: design/m2-design.md
+    - 研究课题与 TODO: design/research-topics.md
   - 开发者指南:
     - 开发环境: development/guide.md
     - ML 模块: development/ml.md

@@ -4,51 +4,55 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
 	"siteguard/probe/agent/pkg/model"
 )
 
-// flushFlowFeature writes a batch of *model.FlowFeature into flow_features.
+// mkFlushFlowFeature creates a flush function for flow_features.
 // Column order MUST match the CREATE TABLE in schema/clickhouse.sql.
-func (c *ClickHouse) flushFlowFeature(ctx context.Context, rows []*model.FlowFeature) error {
-	batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO siteguard.flow_features")
-	if err != nil {
-		return fmt.Errorf("flow_features prepare: %w", err)
-	}
-	for _, f := range rows {
-		if err := batch.Append(
-			c.cfg.TenantID,
-			c.cfg.ProbeID,
-			f.Timestamp,
-			f.FlowHash,
-			f.UID,
-			toIP(f.SrcIP),
-			toIP(f.DstIP),
-			f.SrcPort,
-			f.DstPort,
-			f.Protocol,
-			f.Service,
-			f.ConnState,
-			f.History,
-			f.Duration,
-			f.UpBytes,
-			f.DownBytes,
-			f.UpPkts,
-			f.DownPkts,
-			f.UpIatSkewness,
-			f.DownIatSkewness,
-			f.UpRttAvg,
-			f.DownRttAvg,
-			f.UpRexmtDataPkts,
-			f.DownRexmtDataPkts,
-			f.BulkTransTransitions,
-			f.TimeSpentInBulk,
-			f.Features,
-			f.SegFile,
-		); err != nil {
-			return fmt.Errorf("flow_features append: %w", err)
+func (c *ClickHouse) mkFlushFlowFeature(conn driver.Conn) flushFn[*model.FlowFeature] {
+	return func(ctx context.Context, rows []*model.FlowFeature) error {
+		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.flow_features")
+		if err != nil {
+			return fmt.Errorf("flow_features prepare: %w", err)
 		}
+		for _, f := range rows {
+			if err := batch.Append(
+				c.cfg.TenantID,
+				c.cfg.ProbeID,
+				f.Timestamp,
+				f.FlowHash,
+				f.UID,
+				toIP(f.SrcIP),
+				toIP(f.DstIP),
+				f.SrcPort,
+				f.DstPort,
+				f.Protocol,
+				f.Service,
+				f.ConnState,
+				f.History,
+				f.Duration,
+				f.UpBytes,
+				f.DownBytes,
+				f.UpPkts,
+				f.DownPkts,
+				f.UpIatSkewness,
+				f.DownIatSkewness,
+				f.UpRttAvg,
+				f.DownRttAvg,
+				f.UpRexmtDataPkts,
+				f.DownRexmtDataPkts,
+				f.BulkTransTransitions,
+				f.TimeSpentInBulk,
+				f.Features,
+				f.SegFile,
+			); err != nil {
+				return fmt.Errorf("flow_features append: %w", err)
+			}
+		}
+		return batch.Send()
 	}
-	return batch.Send()
 }
 
 // PushFlowFeature enqueues one flow feature row for batched insertion.
