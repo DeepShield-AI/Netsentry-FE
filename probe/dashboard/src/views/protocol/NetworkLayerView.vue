@@ -15,8 +15,8 @@
                   sub="GRE / IPinIP / ESP" :icon="Top" tone="#22c55e" />
       </el-col>
       <el-col :xs="12" :sm="8" :md="4">
-        <StatCard label="ICMPv6/NDP" :value="formatNumber(icmpv6Count)"
-                  sub="RS/RA/NS/NA" :icon="Bottom" tone="#f59e0b" />
+        <StatCard label="总带宽" :value="formatBytes(totalBandwidth) + '/s'"
+                  sub="最近采样周期" :icon="Bottom" tone="#f59e0b" />
       </el-col>
       <el-col :xs="12" :sm="8" :md="4">
         <StatCard label="路由协议" :value="formatNumber(routingProtoCount)"
@@ -28,15 +28,15 @@
       </el-col>
     </el-row>
 
-    <!-- ── 图表行：L3 协议分布 + Top 源 IP ────────────── -->
+    <!-- ── 图表行：网络层协议分布 + Top 源 IP ────────────── -->
     <el-row :gutter="14" class="body-row">
       <el-col :xs="24" :md="12">
         <el-card shadow="never" class="chart-card">
           <template #header>
             <div class="section-header">
               <el-icon><PieChart /></el-icon>
-              <span>L3 协议分布</span>
-              <span class="muted small">按协议类型分类</span>
+              <span>网络层协议分布</span>
+              <span class="muted small">IPv4 / IPv6 / ICMP / IGMP …</span>
             </div>
           </template>
           <div ref="l3PieEl" class="chart-canvas"></div>
@@ -52,6 +52,34 @@
             </div>
           </template>
           <div ref="srcBarEl" class="chart-canvas"></div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- ── IP 带宽：入站 + 出站 ─────────────────────────── -->
+    <el-row :gutter="14" class="body-row">
+      <el-col :xs="24" :md="12">
+        <el-card shadow="never" class="chart-card">
+          <template #header>
+            <div class="section-header">
+              <el-icon><Bottom /></el-icon>
+              <span>入站带宽（Top IP）</span>
+              <span class="muted small">按 bytes/s 降序</span>
+            </div>
+          </template>
+          <div ref="bwInEl" class="chart-canvas"></div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :md="12">
+        <el-card shadow="never" class="chart-card">
+          <template #header>
+            <div class="section-header">
+              <el-icon><Top /></el-icon>
+              <span>出站带宽（Top IP）</span>
+              <span class="muted small">按 bytes/s 降序</span>
+            </div>
+          </template>
+          <div ref="bwOutEl" class="chart-canvas"></div>
         </el-card>
       </el-col>
     </el-row>
@@ -115,33 +143,17 @@
         </el-table-column>
         <el-table-column label="源 IP" min-width="130">
           <template #default="{ row }">
-            <span class="mono xs" :class="{ 'ip-private': isPrivateIP(row.five_tuple.src_ip) }">{{ row.five_tuple.src_ip }}</span>
+            <span class="mono xs" :class="{ 'ip-private': isPrivateIP(stripIP(row.five_tuple.src_ip)) }">{{ stripIP(row.five_tuple.src_ip) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="目的 IP" min-width="130">
           <template #default="{ row }">
-            <span class="mono xs" :class="{ 'ip-private': isPrivateIP(row.five_tuple.dst_ip) }">{{ row.five_tuple.dst_ip }}</span>
+            <span class="mono xs" :class="{ 'ip-private': isPrivateIP(stripIP(row.five_tuple.dst_ip)) }">{{ stripIP(row.five_tuple.dst_ip) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="方向" width="55" align="center">
           <template #default="{ row }">
             <span :class="'dir dir-' + (row.direction || 'unknown')">{{ dirIcon(row.direction) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="ICMPv6" width="95">
-          <template #default="{ row }">
-            <el-tag v-if="row.l3_proto === 4 && row.icmpv6_type" size="small" type="warning" disable-transitions>
-              {{ icmpv6TypeName(row.icmpv6_type) }}
-            </el-tag>
-            <span v-else class="muted small">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="IPv6 扩展头" width="130">
-          <template #default="{ row }">
-            <span v-if="row.ipv6_ext_mask" class="ext-tags">
-              <el-tag v-for="tag in extHeaderTags(row.ipv6_ext_mask)" :key="tag" size="small" type="info" class="ext-tag" disable-transitions>{{ tag }}</el-tag>
-            </span>
-            <span v-else class="muted small">—</span>
           </template>
         </el-table-column>
         <el-table-column prop="bytes_count" label="流量" width="90" align="right" sortable>
@@ -153,9 +165,9 @@
         <el-table-column prop="duration_ms" label="时长" width="80" align="right" sortable>
           <template #default="{ row }">{{ formatDurationMs(row.duration_ms) }}</template>
         </el-table-column>
-        <el-table-column label="主机名" min-width="140">
+        <el-table-column label="带宽" width="100" align="right" sortable :sort-method="sortByBandwidth">
           <template #default="{ row }">
-            <span class="mono xs" :title="row.host">{{ ellipsis(row.host, 30) || '—' }}</span>
+            <span class="mono xs">{{ calcBandwidth(row) }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -180,7 +192,7 @@ import { Bottom, Connection, DataLine, Grid, Histogram, OfficeBuilding, PieChart
 import StatCard from '@/components/StatCard.vue'
 import { api } from '@/api/client'
 import type { Flow, HistoryQuery } from '@/api/types'
-import { ellipsis, formatBytes, formatDurationMs, formatNumber, formatTime } from '@/utils/format'
+import { formatBytes, formatDurationMs, formatNumber, formatTime } from '@/utils/format'
 
 echarts.use([PieChartComponent, BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
@@ -229,6 +241,24 @@ async function loadFlows() {
 }
 
 // ── IP 工具函数 ──
+function stripIP(ip?: string): string {
+  if (!ip) return ''
+  return ip.replace(/^::ffff:/i, '')
+}
+
+function calcBandwidth(row: Flow): string {
+  const dur = row.duration_ms || 0
+  if (dur <= 0 || !row.bytes_count) return '—'
+  const bps = row.bytes_count / (dur / 1000)
+  return formatBytes(Math.round(bps)) + '/s'
+}
+
+function sortByBandwidth(a: Flow, b: Flow): number {
+  const bwA = (a.duration_ms && a.duration_ms > 0) ? a.bytes_count / a.duration_ms : 0
+  const bwB = (b.duration_ms && b.duration_ms > 0) ? b.bytes_count / b.duration_ms : 0
+  return bwA - bwB
+}
+
 function isPrivateIP(ip: string): boolean {
   if (!ip) return false
   if (ip.startsWith('10.')) return true
@@ -243,7 +273,7 @@ function isPrivateIP(ip: string): boolean {
 
 // ── KPI ──
 const totalFlows = computed(() => allFlows.value.length)
-const uniqueSrcIPs = computed(() => new Set(allFlows.value.map(f => f.five_tuple.src_ip)).size)
+const uniqueSrcIPs = computed(() => new Set(allFlows.value.map(f => stripIP(f.five_tuple.src_ip))).size)
 const ipv6Count = computed(() => allFlows.value.filter(f =>
   f.five_tuple.src_ip?.includes(':') || f.l3_proto === 4 || f.l3_proto === 13
 ).length)
@@ -251,14 +281,46 @@ const ipv6Pct = computed(() => totalFlows.value > 0 ? ((ipv6Count.value / totalF
 const tunnelCount = computed(() => allFlows.value.filter(f =>
   f.l3_proto === 6 || f.l3_proto === 7 || f.l3_proto === 8 || f.l3_proto === 12 || f.l3_proto === 13
 ).length)
-const icmpv6Count = computed(() => allFlows.value.filter(f => f.l3_proto === 4).length)
+const totalBandwidth = computed(() => {
+  if (allFlows.value.length < 2) return 0
+  const sorted = [...allFlows.value].sort((a, b) => {
+    const ta = new Date(a.timestamp).getTime()
+    const tb = new Date(b.timestamp).getTime()
+    return ta - tb
+  })
+  const first = new Date(sorted[0].timestamp).getTime()
+  const last = new Date(sorted[sorted.length - 1].timestamp).getTime()
+  const spanSec = (last - first) / 1000
+  if (spanSec <= 0) return 0
+  const totalBytes = allFlows.value.reduce((s, f) => s + (f.bytes_count || 0), 0)
+  return Math.round(totalBytes / spanSec)
+})
 const routingProtoCount = computed(() => allFlows.value.filter(f => f.l3_proto === 9 || f.l3_proto === 10).length)
 
-// ── L3 协议饼图数据 ──
+// ── 网络层协议饼图数据（IPv4/IPv6/ICMP/IGMP 等真正的 L3 协议）──
+function classifyL3(f: Flow): string {
+  const ip = f.five_tuple.src_ip || ''
+  // ICMP/ICMPv6 单独归类
+  if (f.l3_proto === 3) return 'ICMP'
+  if (f.l3_proto === 4) return 'ICMPv6'
+  if (f.l3_proto === 5) return 'IGMP'
+  if (f.l3_proto === 6) return 'GRE'
+  if (f.l3_proto === 7) return 'ESP'
+  if (f.l3_proto === 8) return 'AH'
+  if (f.l3_proto === 9) return 'OSPF'
+  if (f.l3_proto === 10) return 'VRRP'
+  if (f.l3_proto === 12) return 'IP-in-IP'
+  if (f.l3_proto === 13) return 'IPv6-Encap'
+  // 根据 IP 地址判断 IPv4/IPv6
+  const stripped = stripIP(ip)
+  if (stripped !== ip) return 'IPv4'   // had ::ffff: prefix → IPv4-mapped
+  if (ip.includes(':')) return 'IPv6'
+  return 'IPv4'
+}
 const l3PieData = computed(() => {
   const counts = new Map<string, number>()
   for (const f of allFlows.value) {
-    const name = l3ProtoName(f.l3_proto)
+    const name = classifyL3(f)
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   return [...counts.entries()]
@@ -266,11 +328,32 @@ const l3PieData = computed(() => {
     .map(([name, value]) => ({ name, value }))
 })
 
+// ── 按方向聚合 IP 带宽（bytes/s）──
+function ipBandwidth(dir: 'inbound' | 'outbound', limit = 10) {
+  const totals = new Map<string, { bytes: number; ms: number }>()
+  for (const f of allFlows.value) {
+    if (f.direction !== dir) continue
+    const ip = dir === 'inbound'
+      ? stripIP(f.five_tuple.src_ip)   // 入站：看源 IP
+      : stripIP(f.five_tuple.dst_ip)   // 出站：看目的 IP
+    const prev = totals.get(ip) || { bytes: 0, ms: 0 }
+    prev.bytes += (f.bytes_count || 0)
+    prev.ms += (f.duration_ms || 0)
+    totals.set(ip, prev)
+  }
+  return [...totals.entries()]
+    .map(([ip, v]) => ({ ip, bw: v.ms > 0 ? Math.round(v.bytes / (v.ms / 1000)) : 0 }))
+    .sort((a, b) => b.bw - a.bw)
+    .slice(0, limit)
+}
+const bwInData = computed(() => ipBandwidth('inbound'))
+const bwOutData = computed(() => ipBandwidth('outbound'))
+
 // ── Top IP 数据 ──
 function topIPs(field: 'src_ip' | 'dst_ip', limit = 10) {
   const totals = new Map<string, number>()
   for (const f of allFlows.value) {
-    const ip = f.five_tuple[field]
+    const ip = stripIP(f.five_tuple[field])
     totals.set(ip, (totals.get(ip) ?? 0) + (f.bytes_count || 0))
   }
   return [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit)
@@ -289,8 +372,8 @@ function applyClientFilters(src: Flow[]): Flow[] {
   const q = flowSearch.value.toLowerCase().trim()
   if (q) {
     list = list.filter(f =>
-      [f.five_tuple.src_ip, f.five_tuple.dst_ip, f.app_proto, f.host,
-       l3ProtoName(f.l3_proto), icmpv6TypeName(f.icmpv6_type),
+      [stripIP(f.five_tuple.src_ip), stripIP(f.five_tuple.dst_ip), f.app_proto, f.host,
+       l3ProtoName(f.l3_proto),
       ].filter(Boolean).join(' ').toLowerCase().includes(q)
     )
   }
@@ -373,11 +456,15 @@ function dirIcon(dir?: string): string {
   return '·'
 }
 
-// ── ECharts: L3 协议饼图 + Top 源 IP 柱图 ──
+// ── ECharts: 网络层协议饼图 + Top 源 IP 柱图 + 带宽时序 ──
 const l3PieEl = ref<HTMLElement>()
 const srcBarEl = ref<HTMLElement>()
+const bwInEl = ref<HTMLElement>()
+const bwOutEl = ref<HTMLElement>()
 let l3PieChart: echarts.ECharts | null = null
 let srcBarChart: echarts.ECharts | null = null
+let bwInChart: echarts.ECharts | null = null
+let bwOutChart: echarts.ECharts | null = null
 
 function initL3Pie() {
   if (!l3PieEl.value) return
@@ -390,9 +477,24 @@ function initL3Pie() {
       type: 'pie', radius: ['40%', '70%'], center: ['50%', '45%'],
       avoidLabelOverlap: true,
       itemStyle: { borderRadius: 4, borderColor: '#fff', borderWidth: 1 },
-      label: { show: false }, data: [],
+      label: { show: true, formatter: '{b}\n{d}%', fontSize: 11 }, data: [],
     }],
   })
+}
+
+function initBwBar(el: HTMLElement | undefined, color: string): echarts.ECharts | null {
+  if (!el) return null
+  const chart = echarts.init(el)
+  chart.setOption({
+    tooltip: { trigger: 'axis', formatter: (p: any) => `${p[0]?.name}<br/>${formatBytes(p[0]?.value)}/s` },
+    grid: { left: 130, right: 80, top: 10, bottom: 10 },
+    xAxis: { type: 'value', axisLabel: { fontSize: 10, formatter: (v: number) => formatBytes(v) + '/s' } },
+    yAxis: { type: 'category', data: [], axisLabel: { fontSize: 10 }, inverse: true },
+    series: [{ type: 'bar', barMaxWidth: 20, itemStyle: { borderRadius: [0, 3, 3, 0], color }, data: [],
+      label: { show: true, position: 'right', fontSize: 10, formatter: (p: any) => formatBytes(p.value) + '/s' },
+    }],
+  })
+  return chart
 }
 
 function initBar(el: HTMLElement | undefined, color: string): echarts.ECharts | null {
@@ -400,10 +502,12 @@ function initBar(el: HTMLElement | undefined, color: string): echarts.ECharts | 
   const chart = echarts.init(el)
   chart.setOption({
     tooltip: { trigger: 'axis', formatter: (p: any) => `${p[0]?.name}: ${formatBytes(p[0]?.value)}` },
-    grid: { left: 120, right: 20, top: 10, bottom: 10 },
+    grid: { left: 120, right: 70, top: 10, bottom: 10 },
     xAxis: { type: 'value', axisLabel: { fontSize: 10, formatter: (v: number) => formatBytes(v) } },
     yAxis: { type: 'category', data: [], axisLabel: { fontSize: 10 }, inverse: true },
-    series: [{ type: 'bar', barMaxWidth: 20, itemStyle: { borderRadius: [0, 3, 3, 0], color }, data: [] }],
+    series: [{ type: 'bar', barMaxWidth: 20, itemStyle: { borderRadius: [0, 3, 3, 0], color }, data: [],
+      label: { show: true, position: 'right', fontSize: 10, formatter: (p: any) => formatBytes(p.value) },
+    }],
   })
   return chart
 }
@@ -418,25 +522,38 @@ function rebuildSrcBar() {
   srcBarChart.setOption({ yAxis: { data: d.map(([ip]) => ip) }, series: [{ data: d.map(([, v]) => v) }] })
 }
 
-const onResize = () => { l3PieChart?.resize(); srcBarChart?.resize() }
+function rebuildBwCharts() {
+  if (bwInChart) {
+    const d = bwInData.value
+    bwInChart.setOption({ yAxis: { data: d.map(i => i.ip) }, series: [{ data: d.map(i => i.bw) }] })
+  }
+  if (bwOutChart) {
+    const d = bwOutData.value
+    bwOutChart.setOption({ yAxis: { data: d.map(i => i.ip) }, series: [{ data: d.map(i => i.bw) }] })
+  }
+}
+
+const onResize = () => { l3PieChart?.resize(); srcBarChart?.resize(); bwInChart?.resize(); bwOutChart?.resize() }
 let flowTimer: number | null = null
 
 onMounted(() => {
   initL3Pie()
   srcBarChart = initBar(srcBarEl.value, '#3b82f6')
+  bwInChart = initBwBar(bwInEl.value, '#3b82f6')
+  bwOutChart = initBwBar(bwOutEl.value, '#22c55e')
   void loadFlows()
   flowTimer = window.setInterval(loadFlows, 5000)
   window.addEventListener('resize', onResize)
 })
 onBeforeUnmount(() => {
-  l3PieChart?.dispose(); srcBarChart?.dispose()
-  l3PieChart = null; srcBarChart = null
+  l3PieChart?.dispose(); srcBarChart?.dispose(); bwInChart?.dispose(); bwOutChart?.dispose()
+  l3PieChart = null; srcBarChart = null; bwInChart = null; bwOutChart = null
   if (flowTimer != null) window.clearInterval(flowTimer)
   if (searchTimer != null) window.clearTimeout(searchTimer)
   window.removeEventListener('resize', onResize)
 })
 watch(l3PieData, rebuildL3Pie, { deep: true })
-watch(allFlows, rebuildSrcBar, { deep: true })
+watch(allFlows, () => { rebuildSrcBar(); rebuildBwCharts() }, { deep: true })
 </script>
 
 <style scoped>

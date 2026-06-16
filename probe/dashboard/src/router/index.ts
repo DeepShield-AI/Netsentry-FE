@@ -84,18 +84,18 @@ const router = createRouter({
       meta: { title: 'VPN 检测' },
     },
 
-    // ── 5. 全流量分析 ────────────────────────────────────────────────
+    // ── 5. 会话分析 ──────────────────────────────────────────────────
     {
       path: '/traffic',
       name: 'traffic',
       component: () => import('@/views/SessionsView.vue'),
-      meta: { title: '全流量分析' },
+      meta: { title: '会话分析' },
     },
     {
       path: '/traffic/forensics',
       name: 'traffic-forensics',
       component: () => import('@/views/ForensicsView.vue'),
-      meta: { title: '取证检索 · 全流量' },
+      meta: { title: '全流量分析' },
     },
     {
       path: '/traffic/flow-features',

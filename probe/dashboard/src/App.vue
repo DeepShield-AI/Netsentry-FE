@@ -57,22 +57,16 @@
           <span>VPN 检测</span>
         </el-menu-item>
 
-        <!-- 5. 全流量分析 -->
+        <!-- 5. 会话分析 -->
         <el-menu-item index="/traffic">
           <el-icon><DataLine /></el-icon>
-          <span>全流量分析</span>
+          <span>会话分析</span>
         </el-menu-item>
 
-        <!-- 5b. 取证检索 + 全流量存储（合并：检索 / 存储 双 Tab） -->
+        <!-- 5b. 全流量分析（取证检索 / 存储 / 流特征） -->
         <el-menu-item index="/traffic/forensics">
           <el-icon><Aim /></el-icon>
-          <span>取证检索</span>
-        </el-menu-item>
-
-        <!-- 5c. 流特征（lzprobe 离线抽取） -->
-        <el-menu-item index="/traffic/flow-features">
-          <el-icon><Histogram /></el-icon>
-          <span>流特征</span>
+          <span>全流量分析</span>
         </el-menu-item>
 
         <!-- 5. 应用识别 -->
