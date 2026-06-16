@@ -89,9 +89,10 @@ type AgentConfig struct {
 	} `yaml:"alert"`
 
 	FlowFilter struct {
-		Enabled       bool `yaml:"enabled"`
-		TCPMinPackets int  `yaml:"tcp_min_packets"`
-		TCPMinBytes   int  `yaml:"tcp_min_bytes"`
+		Enabled       bool  `yaml:"enabled"`
+		TCPMinPackets int   `yaml:"tcp_min_packets"`
+		TCPMinBytes   int   `yaml:"tcp_min_bytes"`
+		IgnorePorts   []int `yaml:"ignore_ports"`
 	} `yaml:"flow_filter"`
 
 	Store struct {
@@ -446,9 +447,10 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			} `yaml:"cache"`
 			AlertTTLSeconds int `yaml:"alert_ttl_seconds"`
 			FlowFilter      struct {
-				Enabled       bool `yaml:"enabled"`
-				TCPMinPackets int  `yaml:"tcp_min_packets"`
-				TCPMinBytes   int  `yaml:"tcp_min_bytes"`
+				Enabled       bool  `yaml:"enabled"`
+				TCPMinPackets int   `yaml:"tcp_min_packets"`
+				TCPMinBytes   int   `yaml:"tcp_min_bytes"`
+				IgnorePorts   []int `yaml:"ignore_ports"`
 			} `yaml:"flow_filter"`
 		} `yaml:"agent"`
 		FlowFeat struct {
@@ -583,6 +585,9 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.Agent.FlowFilter.TCPMinBytes > 0 {
 		cfg.FlowFilter.TCPMinBytes = u.Agent.FlowFilter.TCPMinBytes
+	}
+	if len(u.Agent.FlowFilter.IgnorePorts) > 0 {
+		cfg.FlowFilter.IgnorePorts = u.Agent.FlowFilter.IgnorePorts
 	}
 	// Flowfeat
 	cfg.Flowfeat.Enabled = u.FlowFeat.Enabled

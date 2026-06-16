@@ -109,9 +109,10 @@ type AgentConfig struct {
 // FlowFilterConfig controls filtering of incomplete TCP flows (SYN scans etc.)
 // from being written to session_flows. UDP/ICMP are never filtered.
 type FlowFilterConfig struct {
-	Enabled       bool `yaml:"enabled"`
-	TCPMinPackets int  `yaml:"tcp_min_packets"` // TCP flows below this packet count are dropped (default 3)
-	TCPMinBytes   int  `yaml:"tcp_min_bytes"`   // TCP flows below this byte count are dropped (0=disabled)
+	Enabled       bool  `yaml:"enabled"`
+	TCPMinPackets int   `yaml:"tcp_min_packets"` // TCP flows below this packet count are dropped (default 3)
+	TCPMinBytes   int   `yaml:"tcp_min_bytes"`   // TCP flows below this byte count are dropped (0=disabled)
+	IgnorePorts   []int `yaml:"ignore_ports"`    // Flows with dst_port in this list are always dropped
 }
 
 type CacheConfig struct {

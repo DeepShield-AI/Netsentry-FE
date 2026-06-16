@@ -216,6 +216,7 @@ type Dispatcher struct {
 	flowFilterEnabled     bool
 	flowFilterTCPMinPkts  uint64
 	flowFilterTCPMinBytes uint64
+	flowFilterIgnorePorts map[uint16]struct{}
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -254,6 +255,21 @@ func (d *Dispatcher) SetFlowFilter(enabled bool, minPkts, minBytes int) {
 	}
 	d.flowFilterTCPMinPkts = uint64(minPkts)
 	d.flowFilterTCPMinBytes = uint64(minBytes)
+}
+
+// SetFlowFilterIgnorePorts configures a set of destination ports whose flows
+// are always dropped (never written to session_flows), regardless of packet/byte count.
+func (d *Dispatcher) SetFlowFilterIgnorePorts(ports []int) {
+	if len(ports) == 0 {
+		return
+	}
+	m := make(map[uint16]struct{}, len(ports))
+	for _, p := range ports {
+		if p > 0 && p <= 65535 {
+			m[uint16(p)] = struct{}{}
+		}
+	}
+	d.flowFilterIgnorePorts = m
 }
 
 // dirFor returns the direction label for a (src,dst) pair relative to
@@ -498,14 +514,22 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		Icmpv6Type:  f.Icmpv6Type,
 		Ipv6ExtMask: f.Ipv6ExtMask,
 	}
-	// Flow filter: drop incomplete TCP flows (SYN scans, RST probes) to
-	// reduce session_flows write volume. UDP/ICMP pass through unfiltered.
+	// Flow filter: drop flows to ignored ports and incomplete TCP flows
+	// (SYN scans, RST probes) to reduce session_flows write volume.
 	flowStored := true
-	if d.flowFilterEnabled && ft.Protocol == "TCP" {
-		if flow.PacketCount < d.flowFilterTCPMinPkts ||
-			(d.flowFilterTCPMinBytes > 0 && flow.BytesCount < d.flowFilterTCPMinBytes) {
-			d.stats.FlowFiltered.Add(1)
-			flowStored = false
+	if d.flowFilterEnabled {
+		if len(d.flowFilterIgnorePorts) > 0 {
+			if _, drop := d.flowFilterIgnorePorts[flow.FiveTuple.DstPort]; drop {
+				d.stats.FlowFiltered.Add(1)
+				flowStored = false
+			}
+		}
+		if flowStored && ft.Protocol == "TCP" {
+			if flow.PacketCount < d.flowFilterTCPMinPkts ||
+				(d.flowFilterTCPMinBytes > 0 && flow.BytesCount < d.flowFilterTCPMinBytes) {
+				d.stats.FlowFiltered.Add(1)
+				flowStored = false
+			}
 		}
 	}
 	if flowStored {
