@@ -88,6 +88,12 @@ type AgentConfig struct {
 		TTLSeconds int `yaml:"ttl_seconds"`
 	} `yaml:"alert"`
 
+	FlowFilter struct {
+		Enabled       bool `yaml:"enabled"`
+		TCPMinPackets int  `yaml:"tcp_min_packets"`
+		TCPMinBytes   int  `yaml:"tcp_min_bytes"`
+	} `yaml:"flow_filter"`
+
 	Store struct {
 		L2Frames   bool `yaml:"l2_frames"`
 		ClickHouse struct {
@@ -160,6 +166,10 @@ func DefaultAgentConfig() AgentConfig {
 	c.Cache.HTTPTx = 2048
 
 	c.Alert.TTLSeconds = 60
+
+	c.FlowFilter.Enabled = true
+	c.FlowFilter.TCPMinPackets = 3
+	c.FlowFilter.TCPMinBytes = 0
 
 	c.Store.L2Frames = true
 	c.Store.ClickHouse.Endpoint = "tcp://127.0.0.1:9000"
@@ -435,6 +445,11 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 				HTTPTX   int `yaml:"http_tx"`
 			} `yaml:"cache"`
 			AlertTTLSeconds int `yaml:"alert_ttl_seconds"`
+			FlowFilter      struct {
+				Enabled       bool `yaml:"enabled"`
+				TCPMinPackets int  `yaml:"tcp_min_packets"`
+				TCPMinBytes   int  `yaml:"tcp_min_bytes"`
+			} `yaml:"flow_filter"`
 		} `yaml:"agent"`
 		FlowFeat struct {
 			Enabled         bool   `yaml:"enabled"`
@@ -560,6 +575,14 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.Agent.AlertTTLSeconds > 0 {
 		cfg.Alert.TTLSeconds = u.Agent.AlertTTLSeconds
+	}
+	// FlowFilter
+	cfg.FlowFilter.Enabled = u.Agent.FlowFilter.Enabled
+	if u.Agent.FlowFilter.TCPMinPackets > 0 {
+		cfg.FlowFilter.TCPMinPackets = u.Agent.FlowFilter.TCPMinPackets
+	}
+	if u.Agent.FlowFilter.TCPMinBytes > 0 {
+		cfg.FlowFilter.TCPMinBytes = u.Agent.FlowFilter.TCPMinBytes
 	}
 	// Flowfeat
 	cfg.Flowfeat.Enabled = u.FlowFeat.Enabled

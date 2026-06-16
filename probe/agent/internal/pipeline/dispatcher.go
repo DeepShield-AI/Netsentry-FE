@@ -131,6 +131,7 @@ type Stats struct {
 	IpcBackpressure  atomic.Uint64
 	FlowEvictions    atomic.Uint64
 	DroppedIPC       atomic.Uint64 // IPC ring drops reported by capture
+	FlowFiltered     atomic.Uint64 // TCP flows filtered (SYN scans, below threshold)
 
 	// Capture-side aggregate stats (accumulated from all worker heartbeats).
 	// These represent what capture reports: total rx, ipc pushed, ipc dropped.
@@ -210,6 +211,11 @@ type Dispatcher struct {
 	// the agent could not enumerate interfaces — dirFor then returns
 	// "unknown".
 	localIPs map[string]struct{}
+
+	// flowFilter: drop incomplete TCP flows (SYN scans) before writing to store.
+	flowFilterEnabled     bool
+	flowFilterTCPMinPkts  uint64
+	flowFilterTCPMinBytes uint64
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -236,6 +242,18 @@ func (d *Dispatcher) SetLocalIPs(ips []string) {
 		}
 	}
 	d.localIPs = m
+}
+
+// SetFlowFilter configures the incomplete-TCP-flow filter. When enabled,
+// TCP flows with fewer than minPkts packets (or fewer than minBytes bytes,
+// if minBytes > 0) are silently dropped before writing to session_flows.
+func (d *Dispatcher) SetFlowFilter(enabled bool, minPkts, minBytes int) {
+	d.flowFilterEnabled = enabled
+	if minPkts <= 0 {
+		minPkts = 3
+	}
+	d.flowFilterTCPMinPkts = uint64(minPkts)
+	d.flowFilterTCPMinBytes = uint64(minBytes)
 }
 
 // dirFor returns the direction label for a (src,dst) pair relative to
@@ -480,7 +498,19 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		Icmpv6Type:  f.Icmpv6Type,
 		Ipv6ExtMask: f.Ipv6ExtMask,
 	}
-	d.store.PushFlow(flow)
+	// Flow filter: drop incomplete TCP flows (SYN scans, RST probes) to
+	// reduce session_flows write volume. UDP/ICMP pass through unfiltered.
+	flowStored := true
+	if d.flowFilterEnabled && ft.Protocol == "TCP" {
+		if flow.PacketCount < d.flowFilterTCPMinPkts ||
+			(d.flowFilterTCPMinBytes > 0 && flow.BytesCount < d.flowFilterTCPMinBytes) {
+			d.stats.FlowFiltered.Add(1)
+			flowStored = false
+		}
+	}
+	if flowStored {
+		d.store.PushFlow(flow)
+	}
 	// Mirror all flows to the in-memory ring so the dashboard can display
 	// link-layer information (MAC addresses, EtherType, VLAN, L2 proto)
 	// for every flow, not just nDPI-classified ones. The ring is sized to

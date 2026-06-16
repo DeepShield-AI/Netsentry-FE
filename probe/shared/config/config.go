@@ -82,16 +82,16 @@ type PCAPConfig struct {
 }
 
 type ClickHouseConfig struct {
-	Endpoint       string          `yaml:"endpoint"`
-	Database       string          `yaml:"database"`
-	Username       string          `yaml:"username"`
-	Password       string          `yaml:"password"`
-	QueueCap       int             `yaml:"queue_cap"`
-	BatchRows      int             `yaml:"batch_rows"`
-	FlushIntervalMs int            `yaml:"flush_interval_ms"`
-	DialTimeoutS   int             `yaml:"dial_timeout_s"`
-	L2Frames       bool            `yaml:"l2_frames"`
-	Retention      RetentionConfig `yaml:"retention"`
+	Endpoint        string          `yaml:"endpoint"`
+	Database        string          `yaml:"database"`
+	Username        string          `yaml:"username"`
+	Password        string          `yaml:"password"`
+	QueueCap        int             `yaml:"queue_cap"`
+	BatchRows       int             `yaml:"batch_rows"`
+	FlushIntervalMs int             `yaml:"flush_interval_ms"`
+	DialTimeoutS    int             `yaml:"dial_timeout_s"`
+	L2Frames        bool            `yaml:"l2_frames"`
+	Retention       RetentionConfig `yaml:"retention"`
 }
 
 type RetentionConfig struct {
@@ -101,8 +101,17 @@ type RetentionConfig struct {
 }
 
 type AgentConfig struct {
-	Cache         CacheConfig `yaml:"cache"`
-	AlertTTLSeconds int       `yaml:"alert_ttl_seconds"`
+	Cache           CacheConfig      `yaml:"cache"`
+	AlertTTLSeconds int              `yaml:"alert_ttl_seconds"`
+	FlowFilter      FlowFilterConfig `yaml:"flow_filter"`
+}
+
+// FlowFilterConfig controls filtering of incomplete TCP flows (SYN scans etc.)
+// from being written to session_flows. UDP/ICMP are never filtered.
+type FlowFilterConfig struct {
+	Enabled       bool `yaml:"enabled"`
+	TCPMinPackets int  `yaml:"tcp_min_packets"` // TCP flows below this packet count are dropped (default 3)
+	TCPMinBytes   int  `yaml:"tcp_min_bytes"`   // TCP flows below this byte count are dropped (0=disabled)
 }
 
 type CacheConfig struct {
@@ -129,11 +138,11 @@ type FlowFeatConfig struct {
 }
 
 type WatchdogConfig struct {
-	BinPath         string                    `yaml:"bin_path"`
-	CheckIntervalS  int                       `yaml:"check_interval_s"`
-	Processes       map[string]ProcessConfig  `yaml:"processes"`
-	Sysmon          SysmonConfig              `yaml:"sysmon"`
-	Alerting        AlertingConfig            `yaml:"alerting"`
+	BinPath        string                   `yaml:"bin_path"`
+	CheckIntervalS int                      `yaml:"check_interval_s"`
+	Processes      map[string]ProcessConfig `yaml:"processes"`
+	Sysmon         SysmonConfig             `yaml:"sysmon"`
+	Alerting       AlertingConfig           `yaml:"alerting"`
 }
 
 type ProcessConfig struct {
@@ -160,9 +169,9 @@ type DashboardConfig struct {
 }
 
 type ManagerConfig struct {
-	Endpoint          string `yaml:"endpoint"`
-	Token             string `yaml:"token"`
-	HeartbeatIntervalS int   `yaml:"heartbeat_interval_s"`
+	Endpoint           string `yaml:"endpoint"`
+	Token              string `yaml:"token"`
+	HeartbeatIntervalS int    `yaml:"heartbeat_interval_s"`
 }
 
 type MLConfig struct {

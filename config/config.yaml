@@ -46,7 +46,7 @@ capture:
   workers: "auto"
   # 流表
   flow_table_size_per_core: 65536
-  flow_expire_seconds: 60
+  flow_expire_seconds: 300
   flow_snapshot_interval_ms: 100
   # 采样策略：all / first_n / periodic
   sample_strategy: "all"
@@ -88,15 +88,17 @@ clickhouse:
   username: "default"
   password: ""
   # 写入缓冲通道大小（条）
-  queue_cap: 4096
+  queue_cap: 16384
   # 累计多少行触发一次批量写入
-  batch_rows: 5000
+  batch_rows: 10000
   # 距上一批多久强制刷新（毫秒）
-  flush_interval_ms: 1000
+  flush_interval_ms: 500
+  # 并行写入连接数
+  flush_conns: 4
   # 初次连接超时（秒）
   dial_timeout_s: 5
   # 是否持久化链路层帧到 l2_frames 表
-  l2_frames: true
+  l2_frames: false
   # 行数保留策略
   retention:
     enabled: true
@@ -133,10 +135,20 @@ agent:
     http_tx: 2048
   # 告警限流：同一 (flow_hash, rule_id) 在窗口内只发一次
   alert_ttl_seconds: 60
+  # 流写入过滤：丢弃无效短连接（SYN扫描等），减少 session_flows 写入量
+  flow_filter:
+    # 是否启用过滤（true = 丢弃不满足条件的TCP流）
+    enabled: true
+    # TCP 流最小包数阈值（低于此值的TCP流不写入 session_flows）
+    # 正常TCP连接至少3包（三次握手），≤2包 = SYN扫描/RST拒绝
+    tcp_min_packets: 3
+    # TCP 流最小字节阈值（可选，0=不限制）
+    tcp_min_bytes: 0
+    # UDP/ICMP 不受此过滤影响
 
 # ─── FlowFeat（流特征抽取）────────────────────────────────────────────────────
 flowfeat:
-  enabled: true
+  enabled: false
   bin_path: "/root/SiteGuard/probe/flowfeat/siteguard-flowfeat"
   interval_seconds: 300
   work_dir: "/var/lib/siteguard/flowfeat"

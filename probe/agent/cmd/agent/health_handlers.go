@@ -49,6 +49,7 @@ type HealthSnapshot struct {
 	StoreInserted     uint64 `json:"store_inserted"`
 	StoreBatchFail    uint64 `json:"store_batch_fail"`
 	StoreBackpressure uint64 `json:"store_backpressure"`
+	FlowFiltered      uint64 `json:"flow_filtered"`
 	AlertsEmitted     uint64 `json:"alerts_emitted"`
 
 	// System resources
@@ -159,6 +160,7 @@ func (hc *HealthCollector) collect() HealthSnapshot {
 		snap.PcapSkipped = hc.stats.PcapSkipped.Load()
 		snap.IpcBackpressure = hc.stats.IpcBackpressure.Load()
 		snap.FlowEvictions = hc.stats.FlowEvictions.Load()
+		snap.FlowFiltered = hc.stats.FlowFiltered.Load()
 	}
 
 	// Store stats

@@ -189,6 +189,10 @@ func main() {
 	dispatcher.SetMedia(media)
 	slog.Info("link media classified", "iface", cfg.Agent.Iface, "media", media)
 
+	// Flow filter: drop incomplete TCP flows (SYN scans) before persisting.
+	dispatcher.SetFlowFilter(cfg.FlowFilter.Enabled, cfg.FlowFilter.TCPMinPackets, cfg.FlowFilter.TCPMinBytes)
+	slog.Info("flow filter", "enabled", cfg.FlowFilter.Enabled, "tcp_min_packets", cfg.FlowFilter.TCPMinPackets, "tcp_min_bytes", cfg.FlowFilter.TCPMinBytes)
+
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
 	reader := ipc.New(ipc.Config{
 		ShmDir:         effShmDir,

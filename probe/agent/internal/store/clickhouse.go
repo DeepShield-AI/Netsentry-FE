@@ -74,7 +74,7 @@ const (
 	DefaultBatchRows           = 5000
 	DefaultFlushInterval       = 1 * time.Second
 	DefaultDialTimeout         = 5 * time.Second
-	DefaultBackpressureTimeout = 100 * time.Millisecond
+	DefaultBackpressureTimeout = 500 * time.Millisecond
 	DefaultFlushConns          = 3
 )
 
@@ -228,7 +228,7 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 	ch.httpBatcher = newBatcher(mkCfg("http_sessions", PriorityNormal), ch.mkFlushHTTP(nextConn()), &ch.stats)
 	ch.tlsBatcher = newBatcher(mkCfg("tls_sessions", PriorityNormal), ch.mkFlushTLS(nextConn()), &ch.stats)
 	ch.icmpBatcher = newBatcher(mkCfg("icmp_sessions", PriorityNormal), ch.mkFlushICMP(nextConn()), &ch.stats)
-	ch.flowBatcher = newBatcher(mkCfg("session_flows", PriorityNormal), ch.mkFlushFlow(nextConn()), &ch.stats)
+	ch.flowBatcher = newBatcher(mkCfg("session_flows", PriorityHigh), ch.mkFlushFlow(nextConn()), &ch.stats)
 	ch.dnsTxBatcher = newBatcher(mkCfg("dns_transactions", PriorityNormal), ch.mkFlushDNSTx(nextConn()), &ch.stats)
 	ch.httpTxBatcher = newBatcher(mkCfg("http_transactions", PriorityNormal), ch.mkFlushHTTPTx(nextConn()), &ch.stats)
 	ch.l2Batcher = newBatcher(mkCfg("l2_frames", PriorityLow), ch.mkFlushL2Frame(nextConn()), &ch.stats)
