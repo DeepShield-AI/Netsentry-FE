@@ -29,10 +29,21 @@ SiteGuard/
 ├── tools/
 │   └── traffic-tester/        # Python — L2/L3 协议发包测试工具 (Flask + Scapy)
 │
+├── docs/                      # 项目文档 (MkDocs Material 站点)
+│   ├── index.md               #   文档首页
+│   ├── getting-started/       #   快速入门
+│   ├── architecture/          #   架构设计 (数据流、存储、告警)
+│   ├── design/                #   设计专题 (PCAP存储、事务链、研究课题)
+│   ├── operation/             #   运维指南
+│   ├── development/           #   开发指南
+│   ├── reference/             #   API 参考
+│   └── roadmap.md             #   路线图 (M0-M5)
+│
 ├── deploy/
 │   └── compose/               # Docker Compose 开发依赖栈 (ClickHouse/PG/Redis/Kafka/MinIO)
 │
 ├── log/                       # 运行日志（按天分文件夹：YYYY-MM-DD/component-HHMMSS.log）
+├── mkdocs.yml                 # MkDocs 配置
 ├── install.sh                 # 一键安装：依赖下载 + 编译 + systemd 部署
 ├── start.sh                   # 启动脚本：读统一配置 → 编译 → 启动全套
 ├── go.work                    # Go workspace (shared + agent + watchdog)
@@ -196,6 +207,31 @@ curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
 | **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
 | **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
+
+## 文档
+
+项目使用 [MkDocs Material](https://squidfunk.github.io/mkdocs-material/) 构建文档站点。
+
+```bash
+# 本地预览
+pip install -r docs/requirements.txt
+mkdocs serve                          # http://127.0.0.1:8000
+
+# 构建静态站点
+mkdocs build                          # 输出到 site/
+```
+
+文档结构：
+
+| 章节 | 内容 |
+|------|------|
+| [快速入门](docs/getting-started/) | 安装、配置、首次使用 |
+| [架构设计](docs/architecture/) | 数据流、存储方案、告警引擎 |
+| [设计专题](docs/design/) | PCAP 全流量存储、事务链索引、研究课题 |
+| [运维指南](docs/operation/) | 部署、监控、故障排查 |
+| [开发指南](docs/development/) | 编译、测试、代码规范 |
+| [API 参考](docs/reference/) | REST API、配置项说明 |
+| [路线图](docs/roadmap.md) | M0-M5 里程碑规划 |
 
 ## License
 
