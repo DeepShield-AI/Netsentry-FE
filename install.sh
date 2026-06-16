@@ -49,6 +49,7 @@ NDPI_MIN_VERSION="4.10"
 # Flags.
 SKIP_CLICKHOUSE=0
 SKIP_NDPI=0
+SKIP_ZEEK=0
 ASSUME_YES=0
 CHECK_ONLY=0
 USE_CN_MIRROR=0
@@ -57,6 +58,7 @@ for arg in "$@"; do
     case "$arg" in
         --skip-clickhouse) SKIP_CLICKHOUSE=1 ;;
         --skip-ndpi)       SKIP_NDPI=1 ;;
+        --skip-zeek)       SKIP_ZEEK=1 ;;
         --check)           CHECK_ONLY=1 ;;
         --yes|-y)          ASSUME_YES=1 ;;
         --cn)              USE_CN_MIRROR=1 ;;
@@ -484,11 +486,6 @@ fi
 # ─── 9.  Zeek (from source) ──────────────────────────────────────────────
 step "9/10  Zeek (deep protocol analysis engine)"
 
-SKIP_ZEEK=${SKIP_ZEEK:-0}
-for arg in "$@"; do
-    [ "$arg" = "--skip-zeek" ] && SKIP_ZEEK=1
-done
-
 if [ "$SKIP_ZEEK" = "1" ]; then
     warn "Zeek install skipped (--skip-zeek). Zeek analysis will be disabled."
 elif [ -x /opt/zeek/bin/zeek ]; then
@@ -512,19 +509,19 @@ else
     ZEEK_LOCAL="$SCRIPT_DIR/third_party/zeek"
     if [ -f "$ZEEK_LOCAL/src/configure" ]; then
         info "Using offline source from third_party/zeek/src/"
-        ( cd "$ZEEK_LOCAL" && bash build.sh --skip-download ) >"$LOG_DIR/09-zeek-build.log" 2>&1
+        ( cd "$ZEEK_LOCAL" && bash build.sh --skip-download ) >"$LOG_DIR/09-zeek-build.log" 2>&1 || true
         if [ -x /opt/zeek/bin/zeek ]; then
             ok "Zeek installed at /opt/zeek/bin/zeek"
         else
-            warn "Zeek build may have failed — see $LOG_DIR/09-zeek-build.log"
+            warn "Zeek build failed (non-fatal) — see $LOG_DIR/09-zeek-build.log"
         fi
     elif [ -f "$ZEEK_LOCAL/build.sh" ]; then
         info "Offline source not found, build.sh will attempt download..."
-        ( cd "$ZEEK_LOCAL" && bash build.sh ) >"$LOG_DIR/09-zeek-build.log" 2>&1
+        ( cd "$ZEEK_LOCAL" && bash build.sh ) >"$LOG_DIR/09-zeek-build.log" 2>&1 || true
         if [ -x /opt/zeek/bin/zeek ]; then
             ok "Zeek installed at /opt/zeek/bin/zeek"
         else
-            warn "Zeek build may have failed — see $LOG_DIR/09-zeek-build.log"
+            warn "Zeek build failed (non-fatal) — see $LOG_DIR/09-zeek-build.log"
         fi
     else
         warn "third_party/zeek/build.sh not found — skip Zeek build"
