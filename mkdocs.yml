@@ -1,0 +1,100 @@
+site_name: SiteGuard Documentation
+site_description: "SiteGuard 全流量网络检测与响应 (NDR) — 技术文档"
+site_author: SiteGuard Team
+repo_url: https://github.com/siteguard/siteguard
+
+theme:
+  name: material
+  language: zh
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+  icon:
+    repo: fontawesome/brands/github
+
+plugins:
+  - search:
+      lang:
+        - zh
+        - en
+  - tags
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.mark
+  - pymdownx.critic
+  - tables
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+
+nav:
+  - 首页: index.md
+  - 快速入门:
+    - 安装部署: getting-started/installation.md
+    - 快速开始: getting-started/quickstart.md
+    - Docker 部署: getting-started/docker.md
+  - 架构设计:
+    - 整体架构: architecture/overview.md
+    - 探针组件: architecture/probe.md
+    - 抓包引擎 (Rust): architecture/capture.md
+    - 数据代理 (Go Agent): architecture/agent.md
+    - 流特征提取 (FlowFeat):
+      - 概览: architecture/flowfeat/index.md
+      - 连接流特征: architecture/flowfeat/conn-flow-features.md
+      - FFT 实现: architecture/flowfeat/fft-implementation.md
+      - 协议测试: architecture/flowfeat/protocol-test.md
+      - 设计文档: architecture/flowfeat/design.md
+    - 仪表盘 (Vue): architecture/dashboard.md
+    - 存储设计: architecture/storage.md
+  - 设计专题:
+    - PCAP 全流量存储: design/pcap-storage.md
+    - Transaction 因果链索引: design/transaction-causal-chain.md
+    - M2 全流量实现方案: design/m2-design.md
+  - 开发者指南:
+    - 开发环境: development/guide.md
+    - ML 模块: development/ml.md
+    - 流量测试工具: development/traffic-tester.md
+  - 参考:
+    - ClickHouse Schema: reference/schema.md
+    - gRPC Proto: reference/proto.md
+  - 运维手册:
+    - 运维概览: operation/index.md
+  - 路线图: roadmap.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/siteguard/siteguard

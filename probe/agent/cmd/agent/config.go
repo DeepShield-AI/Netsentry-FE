@@ -48,6 +48,12 @@ type AgentConfig struct {
 		MaxExtractMB int    `yaml:"max_extract_mb"` // cap on a single /pcap/extract download
 	} `yaml:"pcap"`
 
+	// Peers lists other probe agents in the same tenant for multi-machine
+	// PCAP extraction. When a session spans segments stored on multiple
+	// probes, the coordinating probe fans out extraction requests to peers.
+	// Each peer entry is a probe_id → endpoint mapping.
+	Peers []PeerConfig `yaml:"peers"`
+
 	// Flowfeat drives the lzprobe-based flow-feature extractor (probe/flowfeat/):
 	// a timer-driven worker that full-batch processes sealed PCAP segments and
 	// ingests per-connection feature vectors into the flow_features table.
@@ -102,6 +108,15 @@ type AgentConfig struct {
 			MaxRows         map[string]int `yaml:"max_rows"`
 		} `yaml:"retention"`
 	} `yaml:"store"`
+}
+
+// PeerConfig identifies a remote probe agent endpoint for multi-machine
+// PCAP extraction fan-out.
+type PeerConfig struct {
+	ProbeID  string `yaml:"probe_id"` // matches pcap_segments.probe_id
+	Endpoint string `yaml:"endpoint"` // e.g. "http://10.0.1.2:7080"
+	// Token is an optional bearer token for peer authentication.
+	Token string `yaml:"token,omitempty"`
 }
 
 // DefaultAgentConfig returns the built-in defaults used when agent.yaml is

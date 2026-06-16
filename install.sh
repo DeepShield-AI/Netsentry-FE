@@ -657,6 +657,15 @@ UNITEOF
     fi
 fi
 
+# ─── Documentation (optional) ─────────────────────────────────────────────
+if command -v pip3 >/dev/null 2>&1; then
+    say "▶ Building documentation site..."
+    pip3 install -q mkdocs mkdocs-material pymdown-extensions 2>/dev/null || true
+    if command -v mkdocs >/dev/null 2>&1; then
+        (cd "$SCRIPT_DIR" && mkdocs build -q 2>/dev/null) && ok "Documentation built → site/" || true
+    fi
+fi
+
 # ─── DONE ─────────────────────────────────────────────────────────────────
 step "Install & Deploy complete"
 
@@ -683,6 +692,10 @@ ${BOLD}Watchdog:${RESET}
 
 ${BOLD}配置文件:${RESET}
     统一配置: $SCRIPT_DIR/config/config.yaml
+
+${BOLD}文档:${RESET}
+    离线浏览: $SCRIPT_DIR/site/index.html
+    在线预览: cd $SCRIPT_DIR && mkdocs serve
 
 ${BOLD}日志:${RESET}
     ls $SCRIPT_DIR/log/\$(date +%Y-%m-%d)/

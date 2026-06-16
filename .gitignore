@@ -45,6 +45,9 @@ log/*
 # Dashboard dist (built by install.sh)
 probe/dashboard/dist/
 
+# MkDocs build output
+site/
+
 # Secrets
 .env
 .env.local

@@ -69,6 +69,9 @@ type Store interface {
 	// PushHTTPTx records a paired/timed-out HTTP request+response
 	// transaction (http_transactions table). Source: correlate.HTTPCorrelator.
 	PushHTTPTx(t *model.HTTPTransaction)
+	// PushSegment records a sealed PCAP segment (pcap_segments table).
+	// Source: manifest scanner when a new segment is discovered.
+	PushSegment(s *model.PcapSegment)
 
 	// Stats returns a pointer to the live atomic counters.
 	Stats() *Stats
@@ -108,5 +111,6 @@ func (n *Noop) PushL2Frame(*model.Flow)           { n.stats.Pushed.Add(1) }
 func (n *Noop) PushAlert(*model.Alert)            { n.stats.Pushed.Add(1) }
 func (n *Noop) PushDNSTx(*model.DNSTransaction)   { n.stats.Pushed.Add(1) }
 func (n *Noop) PushHTTPTx(*model.HTTPTransaction) { n.stats.Pushed.Add(1) }
+func (n *Noop) PushSegment(*model.PcapSegment)    { n.stats.Pushed.Add(1) }
 func (n *Noop) Stats() *Stats                     { return &n.stats }
 func (n *Noop) Close(_ context.Context) error     { return nil }

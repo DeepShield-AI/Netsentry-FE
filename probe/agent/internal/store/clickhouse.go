@@ -76,6 +76,7 @@ type ClickHouse struct {
 	alertBatcher    *batcher[*model.Alert]
 	dnsTxBatcher    *batcher[*model.DNSTransaction]
 	httpTxBatcher   *batcher[*model.HTTPTransaction]
+	segmentBatcher  *batcher[*model.PcapSegment]
 }
 
 // New opens a ClickHouse connection pool, verifies it with a Ping, and
@@ -137,6 +138,7 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 	ch.alertBatcher = newBatcher[*model.Alert]("alert_logs", cfg.QueueCap, cfg.BatchRows, cfg.FlushInterval, ch.flushAlert, &ch.stats)
 	ch.dnsTxBatcher = newBatcher[*model.DNSTransaction]("dns_transactions", cfg.QueueCap, cfg.BatchRows, cfg.FlushInterval, ch.flushDNSTx, &ch.stats)
 	ch.httpTxBatcher = newBatcher[*model.HTTPTransaction]("http_transactions", cfg.QueueCap, cfg.BatchRows, cfg.FlushInterval, ch.flushHTTPTx, &ch.stats)
+	ch.segmentBatcher = newBatcher[*model.PcapSegment]("pcap_segments", cfg.QueueCap, cfg.BatchRows, cfg.FlushInterval, ch.flushSegment, &ch.stats)
 
 	// Each batcher loop runs until Close(). We use a fresh background
 	// context so Close()'s ctx only governs shutdown deadlines.
@@ -151,11 +153,16 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 	go ch.alertBatcher.run(bgCtx)
 	go ch.dnsTxBatcher.run(bgCtx)
 	go ch.httpTxBatcher.run(bgCtx)
+	go ch.segmentBatcher.run(bgCtx)
 
 	return ch, nil
 }
 
 func (c *ClickHouse) Stats() *Stats { return &c.stats }
+
+// Conn returns the underlying ClickHouse connection for custom queries.
+// Used by handlers that need to run ad-hoc aggregation queries (e.g. session-index).
+func (c *ClickHouse) Conn() driver.Conn { return c.conn }
 
 func (c *ClickHouse) PushDNS(s *model.Session)            { c.dnsBatcher.push(s) }
 func (c *ClickHouse) PushHTTP(s *model.Session)           { c.httpBatcher.push(s) }
@@ -166,6 +173,7 @@ func (c *ClickHouse) PushL2Frame(f *model.Flow)           { c.l2Batcher.push(f) 
 func (c *ClickHouse) PushAlert(a *model.Alert)            { c.alertBatcher.push(a) }
 func (c *ClickHouse) PushDNSTx(t *model.DNSTransaction)   { c.dnsTxBatcher.push(t) }
 func (c *ClickHouse) PushHTTPTx(t *model.HTTPTransaction) { c.httpTxBatcher.push(t) }
+func (c *ClickHouse) PushSegment(s *model.PcapSegment)    { c.segmentBatcher.push(s) }
 
 // Close drains and flushes all batchers, then closes the connection.
 // Best effort: if ctx expires, in-flight rows may be lost.
@@ -185,6 +193,7 @@ func (c *ClickHouse) Close(ctx context.Context) error {
 		c.alertBatcher.close,
 		c.dnsTxBatcher.close,
 		c.httpTxBatcher.close,
+		c.segmentBatcher.close,
 	}
 	for _, fn := range closers {
 		if err := fn(ctx); err != nil && firstErr == nil {
@@ -526,6 +535,35 @@ func (c *ClickHouse) flushHTTPTx(ctx context.Context, rows []*model.HTTPTransact
 			t.Direction,
 		); err != nil {
 			return fmt.Errorf("http_tx append: %w", err)
+		}
+	}
+	return batch.Send()
+}
+
+// flushSegment writes a batch of *model.PcapSegment into pcap_segments.
+func (c *ClickHouse) flushSegment(ctx context.Context, rows []*model.PcapSegment) error {
+	batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO siteguard.pcap_segments")
+	if err != nil {
+		return fmt.Errorf("segment prepare: %w", err)
+	}
+	for _, s := range rows {
+		if err := batch.Append(
+			c.cfg.TenantID,
+			c.cfg.ProbeID,
+			s.SegmentID,
+			s.Name,
+			s.StoreNode,
+			s.Path,
+			s.WorkerID,
+			s.TsStart,
+			s.TsEnd,
+			s.Bytes,
+			s.Packets,
+			s.SealedAt,
+			uint8(0), // zeek_done
+			uint8(0), // flowfeat_done
+		); err != nil {
+			return fmt.Errorf("segment append: %w", err)
 		}
 	}
 	return batch.Send()

@@ -33,6 +33,8 @@ import (
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
+
+	"siteguard/probe/agent/internal/manifest"
 )
 
 // pcapSegment describes one segment file on disk.
@@ -313,7 +315,7 @@ type idxMatch struct {
 //	bidir            (optional) "0" to match only src→dst; default both directions
 //	since, until     (optional) RFC3339 or unix-seconds time bounds
 //	limit_mb         (optional) cap on produced file; defaults to maxExtractMB
-func pcapSessionHandler(dir string, maxExtractMB int) http.HandlerFunc {
+func pcapSessionHandler(dir string, maxExtractMB int, mf *manifest.Manifest) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		srcIP16, ok1 := ipTo16(q.Get("src_ip"))
@@ -373,7 +375,8 @@ func pcapSessionHandler(dir string, maxExtractMB int) http.HandlerFunc {
 		srcIP := net.ParseIP(strings.TrimSpace(q.Get("src_ip")))
 		dstIP := net.ParseIP(strings.TrimSpace(q.Get("dst_ip")))
 
-		segs, err := listSegments(dir)
+		// Use manifest for time-based segment pruning when available.
+		segs, err := manifestAwareSegments(dir, mf, int64(sinceNs), int64(untilNs))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -497,7 +500,7 @@ func pcapSessionHandler(dir string, maxExtractMB int) http.HandlerFunc {
 // single set; the index is scanned once and matching packets are merged in
 // chronological order. A per-packet collision guard verifies the frame's IP
 // pair belongs to one of the requested sessions.
-func pcapSessionsHandler(dir string, maxExtractMB int) http.HandlerFunc {
+func pcapSessionsHandler(dir string, maxExtractMB int, mf *manifest.Manifest) http.HandlerFunc {
 	const maxSessions = 500
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -569,7 +572,8 @@ func pcapSessionsHandler(dir string, maxExtractMB int) http.HandlerFunc {
 		}
 		limitBytes := int64(limitMB) * 1024 * 1024
 
-		segs, err := listSegments(dir)
+		// Use manifest for time-based segment pruning when available.
+		segs, err := manifestAwareSegments(dir, mf, int64(sinceNs), int64(untilNs))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -721,4 +725,41 @@ func packetMatchesIPPair(data []byte, a, b net.IP) bool {
 	d := net.IP(dst.Raw()).To16()
 	a16, b16 := a.To16(), b.To16()
 	return (s.Equal(a16) && d.Equal(b16)) || (s.Equal(b16) && d.Equal(a16))
+}
+
+// manifestAwareSegments returns a list of pcapSegments to scan. When the
+// manifest is available and time bounds are provided, it uses the manifest's
+// time-range index to prune segments that cannot contain relevant packets.
+// This avoids reading .idx files for segments entirely outside the window.
+// Falls back to listSegments(dir) when the manifest is nil or no time
+// bounds are specified.
+func manifestAwareSegments(dir string, mf *manifest.Manifest, sinceNs, untilNs int64) ([]pcapSegment, error) {
+	// Fallback: manifest unavailable or no time constraints → scan all.
+	if mf == nil || (sinceNs == 0 && untilNs == 0) {
+		return listSegments(dir)
+	}
+
+	// Use manifest to get only overlapping segments.
+	msSegs := mf.SegmentsInRange(sinceNs, untilNs)
+	if len(msSegs) == 0 {
+		// Manifest has no matching segments — but it might not have
+		// registered all segments yet (race at startup). Fall back.
+		if mf.Count() == 0 {
+			return listSegments(dir)
+		}
+		return nil, nil
+	}
+
+	segs := make([]pcapSegment, 0, len(msSegs))
+	for _, ms := range msSegs {
+		segs = append(segs, pcapSegment{
+			Name:     ms.Name,
+			Bytes:    ms.Bytes,
+			ModTime:  time.Unix(ms.SealedAt, 0).UTC().Format(time.RFC3339),
+			modUnix:  ms.SealedAt,
+			Sealed:   true,
+			fullPath: ms.Path,
+		})
+	}
+	return segs, nil
 }

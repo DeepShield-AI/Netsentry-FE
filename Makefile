@@ -4,7 +4,8 @@
 .PHONY: all build clean test run-dev \
         probe-agent probe-capture probe-ml \
         console \
-        proto fmt vet
+        proto fmt vet \
+        docs docs-serve docs-clean
 
 BIN_DIR := bin
 GO      := go
@@ -63,3 +64,15 @@ run-dev:
 	docker compose -f deploy/compose/docker-compose.yml up -d
 	./$(BIN_DIR)/siteguard-agent --config probe/agent/configs/agent.yaml &
 	@echo "Dashboard: http://127.0.0.1:7080/ui/"
+
+# ─── Documentation (MkDocs + Material) ─────────────────────────────────
+docs:
+	mkdocs build
+	@echo "[docs] built → site/"
+
+docs-serve:
+	mkdocs serve -a 0.0.0.0:8000
+	@echo "[docs] serving at http://localhost:8000"
+
+docs-clean:
+	rm -rf site/

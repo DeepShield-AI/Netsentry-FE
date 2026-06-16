@@ -635,3 +635,33 @@ PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp, mime_type)
 TTL toDateTime(timestamp) + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- PCAP 段清单（Segment Manifest）：每个已封口的 PCAP 段一行。
+--   - 记录段文件的时间范围、大小、包数、所在存储节点
+--   - 是 Session → Segment → 物理文件的索引中间层（Level 2 索引）
+--   - 用于：按时间剪枝跳过无关段、多机定位段文件、Zeek/flowfeat 处理调度
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.pcap_segments
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    segment_id     UInt32,                              -- probe 内单调递增
+    name           String,                              -- 文件名 (cap-w0-xxx.pcap)
+    store_node     LowCardinality(String) DEFAULT 'local', -- 多机部署时标识存储节点
+    path           String,                              -- 完整路径或对象存储 URI
+    worker_id      UInt8,                               -- capture worker 编号
+    ts_start       DateTime64(9) CODEC(Delta, ZSTD(3)), -- 段内首包时间戳（纳秒精度）
+    ts_end         DateTime64(9) CODEC(Delta, ZSTD(3)), -- 段内末包时间戳
+    bytes          UInt64 CODEC(Delta, ZSTD(3)),        -- 文件大小（字节）
+    packets        UInt64 CODEC(Delta, ZSTD(3)),        -- 包数（.idx 记录数）
+    sealed_at      DateTime,                            -- 封口时间
+    -- 下游处理状态
+    zeek_done      UInt8 DEFAULT 0,                     -- Zeek 已处理
+    flowfeat_done  UInt8 DEFAULT 0                      -- flowfeat 已处理
+)
+ENGINE = ReplacingMergeTree(sealed_at)
+PARTITION BY (tenant_id, toYYYYMM(sealed_at))
+ORDER BY (tenant_id, probe_id, segment_id)
+SETTINGS index_granularity = 256;

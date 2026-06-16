@@ -23,6 +23,8 @@ import (
 	"siteguard/probe/agent/internal/cache"
 	"siteguard/probe/agent/internal/intel"
 	"siteguard/probe/agent/internal/ipc"
+	"siteguard/probe/agent/internal/manifest"
+	"siteguard/probe/agent/internal/pcapfederation"
 	"siteguard/probe/agent/internal/pipeline"
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
@@ -190,6 +192,44 @@ func main() {
 		Logger:         logger.With("component", "ipc"),
 	}, dispatcher)
 
+	// ─── PCAP Segment Manifest ──────────────────────────────────────────
+	// Track sealed PCAP segments with time ranges for efficient pruning.
+	var pcapManifest *manifest.Manifest
+	if cfg.PCAP.Dir != "" {
+		var err error
+		pcapManifest, err = manifest.New(cfg.PCAP.Dir)
+		if err != nil {
+			slog.Warn("manifest: init failed; PCAP time-range pruning disabled", "err", err)
+		} else {
+			// Callback: push newly registered segments to ClickHouse.
+			var onRegister func(seg *manifest.Segment)
+			if chQuery != nil {
+				onRegister = func(seg *manifest.Segment) {
+					st.PushSegment(&model.PcapSegment{
+						SegmentID: seg.ID,
+						Name:      seg.Name,
+						StoreNode: "local",
+						Path:      seg.Path,
+						WorkerID:  uint8(seg.WorkerID),
+						TsStart:   seg.StartTime(),
+						TsEnd:     seg.EndTime(),
+						Bytes:     uint64(seg.Bytes),
+						Packets:   seg.Packets,
+						SealedAt:  time.Unix(seg.SealedAt, 0),
+					})
+				}
+			}
+			scanner := manifest.NewScanner(pcapManifest, manifest.ScannerConfig{
+				PcapDir:    cfg.PCAP.Dir,
+				Interval:   10 * time.Second,
+				Logger:     logger.With("component", "manifest"),
+				OnRegister: onRegister,
+			})
+			go scanner.Run(context.Background())
+			slog.Info("manifest: scanner started", "dir", cfg.PCAP.Dir)
+		}
+	}
+
 	// ─── HTTP 服务 ──────────────────────────────────────────────────────
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", handleHealth)
@@ -230,8 +270,32 @@ func main() {
 	mux.HandleFunc("/pcap/stats", pcapStatsHandler(cfg.PCAP.Dir))
 	mux.HandleFunc("/pcap/files", pcapFilesHandler(cfg.PCAP.Dir))
 	mux.HandleFunc("/pcap/extract", pcapExtractHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB))
-	mux.HandleFunc("/pcap/session", pcapSessionHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB))
-	mux.HandleFunc("/pcap/sessions", pcapSessionsHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB))
+	mux.HandleFunc("/pcap/session", pcapSessionHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, pcapManifest))
+	mux.HandleFunc("/pcap/sessions", pcapSessionsHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, pcapManifest))
+	mux.HandleFunc("/pcap/manifest", pcapManifestHandler(pcapManifest))
+	mux.HandleFunc("/pcap/session-index", pcapSessionIndexHandler(chQuery, pcapManifest))
+	// Multi-machine PCAP federation: peer-callable segment extraction +
+	// coordinating handler that fans out to remote probes.
+	var fed *pcapfederation.Federation
+	if len(cfg.Peers) > 0 {
+		peers := make([]pcapfederation.Peer, 0, len(cfg.Peers))
+		for _, p := range cfg.Peers {
+			peers = append(peers, pcapfederation.Peer{
+				ProbeID:  p.ProbeID,
+				Endpoint: p.Endpoint,
+				Token:    p.Token,
+			})
+		}
+		fed = pcapfederation.New(pcapfederation.Config{
+			LocalProbeID: cfg.Agent.ProbeID,
+			Peers:        peers,
+		})
+		slog.Info("pcap federation: enabled", "peers", len(peers))
+	}
+	mux.HandleFunc("/pcap/segment-extract", pcapSegmentExtractHandler(cfg.PCAP.Dir, pcapManifest))
+	mux.HandleFunc("/pcap/session-federated", pcapSessionFederatedHandler(
+		cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, pcapManifest, fed, chQuery, cfg.Agent.TenantID,
+	))
 	mux.HandleFunc("/ndpi", ndpiHandler(stats))
 	mux.HandleFunc("/ndpi/named", ndpiNamedHandler(stats))
 	mux.HandleFunc("/alert/limiter", alertLimiterHandler(limiter))

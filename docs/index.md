@@ -1,0 +1,79 @@
+# SiteGuard 文档
+
+<div class="grid cards" markdown>
+
+-   :material-rocket-launch:{ .lg .middle } __快速入门__
+
+    ---
+
+    安装部署、快速开始、Docker 环境搭建
+
+    [:octicons-arrow-right-24: 安装部署](getting-started/installation.md)
+
+-   :material-cog:{ .lg .middle } __架构设计__
+
+    ---
+
+    整体架构、探针组件、数据流设计
+
+    [:octicons-arrow-right-24: 架构概览](architecture/overview.md)
+
+-   :material-file-document:{ .lg .middle } __设计专题__
+
+    ---
+
+    PCAP 存储、多级索引、Transaction 因果链
+
+    [:octicons-arrow-right-24: 设计专题](design/pcap-storage.md)
+
+-   :material-wrench:{ .lg .middle } __开发者指南__
+
+    ---
+
+    开发环境搭建、编译运行、测试
+
+    [:octicons-arrow-right-24: 开发指南](development/guide.md)
+
+</div>
+
+---
+
+## 项目概览
+
+**SiteGuard** 是一个面向 10 Gbps 国产化商业 NDR（网络检测与响应）产品，具备：
+
+- **高性能抓包**：Rust AF_PACKET v3 + nDPI 协议识别
+- **全流量存储**：PCAP 段文件 + .idx 偏移索引 + 多机联邦提取
+- **实时分析**：L7 协议解析、告警引擎、异常检测、威胁情报匹配
+- **持久化**：ClickHouse 批量写入 + 历史查询 + janitor 清理
+- **可视化仪表盘**：Vue 3 单页应用，agent 内置托管
+
+## 架构总览
+
+```
+NIC → capture (Rust, AF_PACKET v3 + nDPI) → SHM ring → agent (Go)
+       → L7 解析 / 告警 / 异常检测 / 威胁情报 → ClickHouse
+       → 全流量 PCAP 落盘（段轮转 + .idx 索引）
+       → HTTP API (:7080) → Dashboard (/ui/)
+
+watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
+```
+
+## 关键运行时组件
+
+| 组件 | 端口 | 职责 |
+|------|------|------|
+| `siteguard-capture` | SHM IPC | 高速抓包 + nDPI + PCAP 写盘 |
+| `siteguard-agent` | `:7080` | L7 解析 + 告警 + ClickHouse + REST API + Dashboard |
+| `siteguard-watchdog` | `:7090` | 进程监控 + 自动重启 + 健康持久化 |
+
+## 文档结构
+
+| 章节 | 内容 |
+|------|------|
+| [快速入门](getting-started/installation.md) | 安装部署、一键起 |
+| [架构设计](architecture/overview.md) | 整体形态、组件设计 |
+| [设计专题](design/pcap-storage.md) | 深度技术方案 |
+| [开发者指南](development/guide.md) | 编译运行、贡献指南 |
+| [运维手册](operation/index.md) | 日常运维 SOP |
+| [路线图](roadmap.md) | M0-M5 里程碑 |

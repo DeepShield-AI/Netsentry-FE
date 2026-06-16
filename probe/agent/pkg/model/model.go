@@ -418,3 +418,18 @@ type AlertLogQuery struct {
 	SortBy       string     `json:"sort_by"`
 	SortOrder    string     `json:"sort_order"`
 }
+
+// PcapSegment represents a sealed PCAP segment registered in the manifest.
+// Persisted to ClickHouse pcap_segments table for multi-machine queries.
+type PcapSegment struct {
+	SegmentID uint32    `json:"segment_id"`
+	Name      string    `json:"name"`       // filename
+	StoreNode string    `json:"store_node"` // "local" or hostname
+	Path      string    `json:"path"`       // full path or URI
+	WorkerID  uint8     `json:"worker_id"`
+	TsStart   time.Time `json:"ts_start"` // first packet timestamp
+	TsEnd     time.Time `json:"ts_end"`   // last packet timestamp
+	Bytes     uint64    `json:"bytes"`
+	Packets   uint64    `json:"packets"`
+	SealedAt  time.Time `json:"sealed_at"`
+}
