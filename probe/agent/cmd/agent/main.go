@@ -333,6 +333,21 @@ func main() {
 			http.Redirect(w, r, "/ui/", http.StatusFound)
 		})
 		slog.Info("dashboard UI mounted at /ui/", "dir", *uiDir)
+
+		// Serve documentation site (MkDocs output) at /site/ if available.
+		// Auto-detect: <ui-dir>/../site or <repo-root>/site.
+		for _, candidate := range []string{
+			*uiDir + "/../../site",
+			"site",
+			"../../site",
+		} {
+			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+				docsFS := http.FileServer(http.Dir(candidate))
+				mux.Handle("/site/", http.StripPrefix("/site/", docsFS))
+				slog.Info("documentation mounted at /site/", "dir", candidate)
+				break
+			}
+		}
 	}
 
 	srv := &http.Server{

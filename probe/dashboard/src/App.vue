@@ -114,6 +114,12 @@
           <el-icon><Setting /></el-icon>
           <span>系统配置</span>
         </el-menu-item>
+
+        <!-- 10. 技术文档 -->
+        <el-menu-item @click="openDocs">
+          <el-icon><Document /></el-icon>
+          <span>技术文档</span>
+        </el-menu-item>
       </el-menu>
 
       <div class="sidebar-foot">
@@ -151,7 +157,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, Document } from '@element-plus/icons-vue'
 import { useProbeStore } from '@/stores/probe'
 import ConnectionBadge from '@/components/ConnectionBadge.vue'
 
@@ -192,6 +198,10 @@ const lastUpdateLabel = computed(() => {
   if (s < 60) return `${s} 秒前`
   return `${Math.floor(s / 60)} 分钟前`
 })
+
+const openDocs = () => {
+  window.open('/site/index.html', '_blank')
+}
 </script>
 
 <style scoped>

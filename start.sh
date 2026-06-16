@@ -197,6 +197,16 @@ else
     echo "▶ 复用已有 dashboard build: $DIST_DIR"
 fi
 
+# ─── Documentation (MkDocs) ──────────────────────────────────────────────
+if command -v mkdocs >/dev/null 2>&1; then
+    if [ ! -d "$REPO_ROOT/site" ] || [ "$REPO_ROOT/mkdocs.yml" -nt "$REPO_ROOT/site/index.html" ]; then
+        echo "▶ 构建文档站 (mkdocs)..."
+        ( cd "$REPO_ROOT" && mkdocs build -q 2>/dev/null ) || true
+    else
+        echo "▶ 复用已有文档站: $REPO_ROOT/site/"
+    fi
+fi
+
 # ─── ClickHouse schema ─────────────────────────────────────────────────
 CH_AVAILABLE=0
 if [ "$USE_CH" = "1" ] && command -v clickhouse-client >/dev/null 2>&1 && \
@@ -341,6 +351,9 @@ echo "              http://127.0.0.1:$PORT/ndpi/named"
 echo "              http://127.0.0.1:$PORT/alert/limiter"
 echo
 echo "  Watchdog:   http://127.0.0.1:7090/status"
+echo
+echo "  Docs:       file://$REPO_ROOT/site/index.html"
+echo "              (or: cd $REPO_ROOT && mkdocs serve)"
 echo
 echo "  Zeek:       $([ -x /opt/zeek/bin/zeek ] && echo 'enabled (batch mode)' || echo 'not installed')"
 echo "  FlowFeat:   $([ -x "$SCRIPT_DIR/probe/flowfeat/siteguard-flowfeat" ] && echo 'enabled' || echo 'not available')"
