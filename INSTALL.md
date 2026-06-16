@@ -46,15 +46,17 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 | Node.js | ≥ 18 LTS | 系统路径 | 编译 dashboard |
 | nDPI | 4.12 (本地源码) | `/usr/local` | 协议识别，从 `third_party/nDPI` 编译 |
 | PcapPlusPlus | latest (本地源码) | `/usr/local` | 流特征提取，从 `third_party/PcapPlusPlus` 编译 |
-| Zeek | 7.0 (本地源码) | `/opt/zeek` | 深度协议分析，从 `third_party/zeek/src` 编译 |
+| Zeek | 7.0.3 (本地完整源码) | `/opt/zeek` | 深度协议分析，从 `third_party/zeek/src` 离线编译（约10-30分钟） |
 | ClickHouse | stable (可选) | systemd 服务 | 持久化存储 |
 
 ### 支持的发行版
 
-- **Ubuntu** 20.04 / 22.04 / 24.04
+- **Ubuntu** 20.04 / 22.04 / **24.04** ✅ (已实测)
 - **Debian** 11+ (bullseye / bookworm)
 - **CentOS Stream** 9 / RHEL 9 / Rocky 9 / Alibaba Cloud Linux 3
 - **Arch Linux** (ClickHouse 需手动安装)
+
+> ℹ️ 最近一次完整测试：Ubuntu 24.04 LTS (2C/8G 云服务器)，全步骤一次性通过。
 
 ## 安装步骤说明
 
@@ -68,7 +70,8 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 6. **编译 nDPI 4.12** — 从 `third_party/nDPI` 本地源码编译安装到 `/usr/local`
 7. **安装 ClickHouse** — 可选，官方仓库安装 + 自动建表
 8. **编译 PcapPlusPlus** — 从 `third_party/PcapPlusPlus` 本地源码编译
-9. **编译部署** — capture + agent + watchdog + flowfeat + dashboard → systemd 服务
+9. **编译 Zeek 7.0.3** — 从 `third_party/zeek/src` 完整源码离线编译到 `/opt/zeek`（约10-30分钟）
+10. **编译部署** — capture + agent + watchdog + flowfeat + dashboard → systemd 服务
 
 ## 服务管理
 
@@ -142,6 +145,16 @@ rustup self uninstall
 
 ## 常见问题
 
+### Zeek 编译太慢 / 内存不足
+
+Zeek 编译需要约 2GB 内存和 10-30 分钟时间。如果机器资源不足，可跳过：
+
+```bash
+sudo bash install.sh --yes --skip-zeek
+```
+
+Zeek 只影响离线 PCAP 深度协议分析功能，其他组件正常工作。
+
 ### `cargo build` 报 `package 'libndpi' not found`
 
 ```bash
@@ -174,4 +187,15 @@ ssh -L 7080:127.0.0.1:7080 root@<公网IP>
 hash -r
 export PATH=/usr/local/go/bin:$PATH
 go version      # 应为 go1.24.1+
+```
+
+### 安装日志查看
+
+每个步骤的详细日志在 `.install-logs/` 目录下：
+
+```bash
+ls .install-logs/
+# 02-apt-install.log  05-node-install.log  07-ch-update.log
+# 06-ndpi-build.log   08-pcappp-build.log  09-zeek-build.log
+# build-dashboard.log ...
 ```

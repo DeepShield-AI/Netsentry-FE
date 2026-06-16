@@ -20,7 +20,7 @@ SiteGuard/
 ├── third_party/               # 预置第三方源码 (离线编译，无需联网)
 │   ├── nDPI/                  #   nDPI 4.12 — 深度包协议识别库
 │   ├── PcapPlusPlus/          #   PcapPlusPlus — C++ 数据包解析库
-│   └── zeek/                  #   Zeek 7.0 — 深度协议分析引擎（源码编译）
+│   └── zeek/                  #   Zeek 7.0.3 — 深度协议分析引擎（完整源码，离线编译）
 │
 ├── schema/                    # 数据库 DDL
 │   ├── clickhouse.sql         #   ClickHouse 表结构
@@ -71,8 +71,9 @@ sudo bash install.sh --yes --cn     # 自动使用国内镜像 (Go/Rust/npm/GitH
 | 5 | nDPI 4.12 (从 `third_party/nDPI` 编译) |
 | 6 | ClickHouse (可选，`--skip-clickhouse` 跳过) |
 | 7 | PcapPlusPlus (从 `third_party/PcapPlusPlus` 编译) |
-| 8 | 编译 capture + agent + flowfeat + dashboard |
-| 9 | 创建 systemd 服务并启动 |
+| 8 | Zeek 7.0.3 (从 `third_party/zeek/src` 编译，可选 `--skip-zeek` 跳过) |
+| 9 | 编译 capture + agent + watchdog + flowfeat + dashboard |
+| 10 | 创建 systemd 服务并启动 |
 
 完成后访问 **http://\<IP\>:7080/ui/**
 
@@ -84,6 +85,7 @@ sudo bash install.sh --help
 sudo bash install.sh --check           # 仅检查环境，不安装
 sudo bash install.sh --skip-clickhouse  # 不装 ClickHouse
 sudo bash install.sh --skip-ndpi        # 不装 nDPI
+sudo bash install.sh --skip-zeek        # 不装 Zeek
 
 # 服务管理
 systemctl status siteguard
@@ -126,11 +128,11 @@ dashboard:    # 前端构建产物目录
 
 ```
 log/
-├── 2025-06-15/
+├── 2026-06-16/
 │   ├── capture-221530.log
 │   ├── agent-221530.log
 │   └── watchdog-221530.log
-└── 2025-06-16/
+└── 2026-06-17/
     └── ...
 ```
 
@@ -191,7 +193,7 @@ curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
 | **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管 |
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
-| **深度分析** | Zeek 7.0 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
+| **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
 | **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
 
