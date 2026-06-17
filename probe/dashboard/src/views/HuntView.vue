@@ -189,6 +189,7 @@ import { api } from '@/api/client'
 import type { Flow, HuntQuery, PcapSessionSpec } from '@/api/types'
 import { formatBytes, formatNumber, formatTime, prettyIP } from '@/utils/format'
 import { RISK_CATALOGUE, decodeRisks, tagToneForSeverity } from '@/utils/ndpiRisk'
+import { downloadFile } from '@/utils/download'
 import FlowDetail from '@/components/FlowDetail.vue'
 
 const riskOptions = RISK_CATALOGUE
@@ -296,14 +297,8 @@ function openDetail(row: Flow) {
   detailOpen.value = true
 }
 
-// Trigger a browser download via a transient <a> so the .pcap streams to disk.
-function triggerDownload(url: string) {
-  const a = document.createElement('a')
-  a.href = url
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
+function triggerDownload(url: string, filename?: string) {
+  void downloadFile(url, filename || 'siteguard-extract.pcap')
 }
 
 function rowToSpec(row: Flow): PcapSessionSpec {
@@ -322,12 +317,13 @@ function downloadOne(row: Flow) {
   const start = new Date(row.timestamp).getTime()
   const end = start + (row.duration_ms || 0)
   const pad = 30 * 1000
+  const spec = rowToSpec(row)
   triggerDownload(api.pcapSessionUrl({
-    ...rowToSpec(row),
+    ...spec,
     since: new Date(start - pad),
     until: new Date(end + pad),
     limit_mb: limitMb.value,
-  }))
+  }), `siteguard-session-${spec.src_ip}-${spec.dst_ip}.pcap`)
 }
 
 function downloadSelected() {
@@ -337,8 +333,7 @@ function downloadSelected() {
     since: range.value?.[0],
     until: range.value?.[1],
     limit_mb: limitMb.value,
-  }))
-  ElMessage.success(`已开始合并下载 ${specs.length} 个会话的 PCAP`)
+  }), `siteguard-hunt-${specs.length}sess.pcap`)
 }
 
 onMounted(() => {

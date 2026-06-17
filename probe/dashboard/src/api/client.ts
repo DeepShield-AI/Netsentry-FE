@@ -290,6 +290,18 @@ export const api = {
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(cfg),
     }),
+  // Raw YAML config (unified config.yaml)
+  getYAMLConfig: async (): Promise<string> => {
+    const res = await fetch(`${BASE}/api/config/yaml`, { headers: { Accept: 'text/yaml' } })
+    if (!res.ok) throw new Error(`/api/config/yaml: HTTP ${res.status}`)
+    return res.text()
+  },
+  postYAMLConfig: (yaml: string) =>
+    getJSON<{ status: string; message: string }>('/api/config/yaml', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/yaml', Accept: 'application/json' },
+      body: yaml,
+    }),
 
   sessionTotals: async (): Promise<{
     dns: number

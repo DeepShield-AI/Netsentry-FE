@@ -35,61 +35,67 @@
           <el-menu-item index="/protocol/network">网络层</el-menu-item>
           <el-menu-item index="/protocol/transport">传输层</el-menu-item>
           <el-menu-item index="/protocol/application">应用层</el-menu-item>
+          <el-menu-item index="/protocol/session/dns">DNS 会话</el-menu-item>
+          <el-menu-item index="/protocol/session/http">HTTP 会话</el-menu-item>
+          <el-menu-item index="/protocol/session/tls">HTTPS/TLS 会话</el-menu-item>
+          <el-menu-item index="/protocol/session/ssh">SSH 会话</el-menu-item>
+          <el-menu-item index="/protocol/session/mail">邮件协议会话</el-menu-item>
+          <el-menu-item index="/protocol/session/database">数据库协议会话</el-menu-item>
         </el-sub-menu>
 
-        <!-- 3. 事务查看 -->
+        <!-- 3. 应用观测 -->
+        <el-sub-menu index="app">
+          <template #title>
+            <el-icon><Monitor /></el-icon>
+            <span>应用观测</span>
+          </template>
+          <el-menu-item index="/app/cat/web">网页浏览</el-menu-item>
+          <el-menu-item index="/app/cat/streaming">流媒体</el-menu-item>
+          <el-menu-item index="/app/cat/social">社交通讯</el-menu-item>
+          <el-menu-item index="/app/cat/voip">语音视频</el-menu-item>
+          <el-menu-item index="/app/cat/email">电子邮件</el-menu-item>
+          <el-menu-item index="/app/cat/cloud">云服务</el-menu-item>
+          <el-menu-item index="/app/cat/file_transfer">文件传输</el-menu-item>
+          <el-menu-item index="/app/cat/remote">远程访问</el-menu-item>
+          <el-menu-item index="/app/cat/game">游戏</el-menu-item>
+          <el-menu-item index="/app/cat/office">办公协作</el-menu-item>
+          <el-menu-item index="/app/cat/devops">开发运维</el-menu-item>
+          <el-menu-item index="/app/cat/iot">物联网/工控</el-menu-item>
+          <el-menu-item index="/app/cat/ads">广告追踪</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 4. 事务查看（应用级事务） -->
         <el-sub-menu index="tx">
           <template #title>
             <el-icon><Notebook /></el-icon>
             <span>事务查看</span>
           </template>
-          <el-menu-item index="/tx/dns">域名解析</el-menu-item>
-          <el-menu-item index="/tx/http">HTTP</el-menu-item>
-          <el-menu-item index="/tx/https">HTTPS</el-menu-item>
-          <el-menu-item index="/tx/ssh">SSH</el-menu-item>
-          <el-menu-item index="/tx/mail">邮件</el-menu-item>
-          <el-menu-item index="/tx/database">数据库</el-menu-item>
+          <el-menu-item index="/tx/video">视频</el-menu-item>
+          <el-menu-item index="/tx/social">社交通讯</el-menu-item>
+          <el-menu-item index="/tx/email">邮件收发</el-menu-item>
+          <el-menu-item index="/tx/file">文件下载</el-menu-item>
+          <el-menu-item index="/tx/shopping">网购电商</el-menu-item>
+          <el-menu-item index="/tx/game">游戏</el-menu-item>
+          <el-menu-item index="/tx/cloud">云存储</el-menu-item>
+          <el-menu-item index="/tx/finance">金融支付</el-menu-item>
         </el-sub-menu>
 
-        <!-- 4. VPN 检测 -->
+        <!-- 5. VPN 检测 -->
         <el-menu-item index="/vpn">
           <el-icon><Lock /></el-icon>
           <span>VPN 检测</span>
         </el-menu-item>
 
-        <!-- 5. 会话分析 -->
-        <el-menu-item index="/traffic">
-          <el-icon><DataLine /></el-icon>
-          <span>会话分析</span>
+        <!-- 6. 安全告警 -->
+        <el-menu-item index="/alerts">
+          <el-icon><WarningFilled /></el-icon>
+          <span>安全告警</span>
         </el-menu-item>
 
-        <!-- 5b. 全流量分析（取证检索 / 存储 / 流特征） -->
+        <!-- 7. 全流量分析 -->
         <el-menu-item index="/traffic/forensics">
           <el-icon><Aim /></el-icon>
           <span>全流量分析</span>
-        </el-menu-item>
-
-        <!-- 5. 应用识别 -->
-        <el-sub-menu index="app">
-          <template #title>
-            <el-icon><Monitor /></el-icon>
-            <span>应用识别</span>
-          </template>
-          <el-menu-item index="/app/file-transfer">文件传输</el-menu-item>
-          <el-menu-item index="/app/video">视频应用</el-menu-item>
-          <el-menu-item index="/app/chat">用户聊天</el-menu-item>
-        </el-sub-menu>
-
-        <!-- 6. 威胁告警 -->
-        <el-menu-item index="/alerts">
-          <el-icon><WarningFilled /></el-icon>
-          <span>威胁告警</span>
-        </el-menu-item>
-
-        <!-- 7. 系统状态 -->
-        <el-menu-item index="/status">
-          <el-icon><DataBoard /></el-icon>
-          <span>系统状态</span>
         </el-menu-item>
 
         <!-- 8. 运维管理 -->
@@ -98,18 +104,14 @@
             <el-icon><FirstAidKit /></el-icon>
             <span>运维管理</span>
           </template>
+          <el-menu-item index="/status">系统状态</el-menu-item>
+          <el-menu-item index="/config">系统配置</el-menu-item>
           <el-menu-item index="/ops/health">探针健康</el-menu-item>
           <el-menu-item index="/ops/database">数据库健康</el-menu-item>
           <el-menu-item index="/ops/storage">全流量存储</el-menu-item>
         </el-sub-menu>
 
-        <!-- 9. 系统配置 -->
-        <el-menu-item index="/config">
-          <el-icon><Setting /></el-icon>
-          <span>系统配置</span>
-        </el-menu-item>
-
-        <!-- 10. 技术文档 -->
+        <!-- 9. 技术文档 -->
         <el-menu-item @click="openDocs">
           <el-icon><Document /></el-icon>
           <span>技术文档</span>
@@ -138,9 +140,9 @@
       </el-header>
 
       <el-main class="main-content">
-        <router-view v-slot="{ Component }">
+        <router-view v-slot="{ Component, route: r }">
           <transition name="fade" mode="out-in">
-            <component :is="Component" />
+            <component :is="Component" :key="r.path" />
           </transition>
         </router-view>
       </el-main>
@@ -166,9 +168,9 @@ const openedMenus = computed(() => {
   const p = route.path
   const opened: string[] = []
   if (p.startsWith('/protocol')) opened.push('protocol')
-  if (p.startsWith('/tx')) opened.push('tx')
   if (p.startsWith('/app')) opened.push('app')
-  if (p.startsWith('/ops')) opened.push('ops')
+  if (p.startsWith('/tx')) opened.push('tx')
+  if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
   return opened
 })
 

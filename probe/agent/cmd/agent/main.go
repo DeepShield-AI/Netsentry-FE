@@ -319,6 +319,17 @@ func main() {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
+	SetYAMLConfigPath(*configPath)
+	mux.HandleFunc("/api/config/yaml", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			handleGetYAMLConfig(w, r)
+		case http.MethodPost:
+			handlePostYAMLConfig(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
 
 	// ─── 运维健康监控 ─────────────────────────────────────────────────────
 	healthCollector := NewHealthCollector(stats, st, chQuery, cfg.Agent.Iface, cfg.Agent.TenantID, cfg.Agent.ProbeID)

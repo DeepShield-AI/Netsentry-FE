@@ -28,26 +28,38 @@
       </el-col>
     </el-row>
 
-    <!-- ── 图表行：L4 协议分布 + 传输层 nDPI 排行 ──────── -->
+    <!-- ── 图表行：L4 协议分布 + 源端口 + 目的端口 ──────── -->
     <el-row :gutter="14" class="body-row">
-      <el-col :xs="24" :md="12">
+      <el-col :xs="24" :md="8">
         <el-card shadow="never" class="chart-card">
           <template #header>
             <div class="section-header">
               <el-icon><PieChart /></el-icon>
-              <span>传输协议占比（TCP / UDP / SCTP）</span>
+              <span>传输协议占比</span>
             </div>
           </template>
           <div ref="pieEl" class="chart-canvas"></div>
         </el-card>
       </el-col>
-      <el-col :xs="24" :md="12">
+      <el-col :xs="24" :md="8">
+        <el-card shadow="never" class="chart-card">
+          <template #header>
+            <div class="section-header">
+              <el-icon><Histogram /></el-icon>
+              <span>Top 源端口</span>
+              <span class="muted small">按流数</span>
+            </div>
+          </template>
+          <div ref="srcBarEl" class="chart-canvas"></div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :md="8">
         <el-card shadow="never" class="chart-card">
           <template #header>
             <div class="section-header">
               <el-icon><Histogram /></el-icon>
               <span>Top 目的端口</span>
-              <span class="muted small">按流数排行</span>
+              <span class="muted small">按流数</span>
             </div>
           </template>
           <div ref="barEl" class="chart-canvas"></div>
@@ -119,18 +131,12 @@
             <span v-else class="enc-no">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="nDPI 协议栈" width="195">
+        <el-table-column label="应用协议" width="120">
           <template #default="{ row }">
-            <span class="proto-stack">
-              <el-tag v-if="row.master_proto" size="small" type="info" disable-transitions>{{ row.master_proto }}</el-tag>
-              <span v-if="row.master_proto && row.app_proto && row.master_proto !== row.app_proto" class="proto-sep">/</span>
-              <el-tag v-if="row.app_proto && row.app_proto !== row.master_proto" size="small" type="success" disable-transitions>{{ row.app_proto }}</el-tag>
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="主机名 / SNI" min-width="170">
-          <template #default="{ row }">
-            <span class="mono xs" :title="row.host">{{ ellipsis(row.host, 34) || '—' }}</span>
+            <el-tag v-if="row.app_proto || row.master_proto" size="small" type="success" disable-transitions>
+              {{ row.app_proto || row.master_proto }}
+            </el-tag>
+            <span v-else class="muted xs">—</span>
           </template>
         </el-table-column>
         <el-table-column label="方向" width="70" align="center">
@@ -164,7 +170,7 @@ import * as echarts from 'echarts/core'
 import { PieChart as PieChartComponent, BarChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { Connection, DataLine, Lock, Position, Promotion, Refresh, Search, SetUp } from '@element-plus/icons-vue'
+import { Connection, DataLine, Grid, Histogram, Lock, PieChart, Position, Promotion, Refresh, Search, SetUp } from '@element-plus/icons-vue'
 
 import StatCard from '@/components/StatCard.vue'
 import { api } from '@/api/client'
@@ -218,6 +224,16 @@ const portBarData = computed(() => {
   const totals = new Map<number, number>()
   for (const f of allFlows.value) {
     const port = f.five_tuple.dst_port
+    if (port > 0) totals.set(port, (totals.get(port) ?? 0) + 1)
+  }
+  return [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
+})
+
+// ── 柱图：Top 源端口 ──
+const srcPortBarData = computed(() => {
+  const totals = new Map<number, number>()
+  for (const f of allFlows.value) {
+    const port = f.five_tuple.src_port
     if (port > 0) totals.set(port, (totals.get(port) ?? 0) + 1)
   }
   return [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
@@ -340,8 +356,10 @@ function dirLabel(dir?: string): string {
 // ── ECharts ──
 const pieEl = ref<HTMLElement>()
 const barEl = ref<HTMLElement>()
+const srcBarEl = ref<HTMLElement>()
 let pieChart: echarts.ECharts | null = null
 let barChart: echarts.ECharts | null = null
+let srcBarChart: echarts.ECharts | null = null
 
 function initPie() {
   if (!pieEl.value) return
@@ -359,20 +377,22 @@ function initPie() {
   })
 }
 
-function initBar() {
-  if (!barEl.value) return
-  barChart = echarts.init(barEl.value)
-  barChart.setOption({
+function initPortBar(el: HTMLElement | undefined, color: string): echarts.ECharts | null {
+  if (!el) return null
+  const chart = echarts.init(el)
+  chart.setOption({
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    grid: { left: 80, right: 20, top: 10, bottom: 10 },
-    xAxis: { type: 'value', axisLabel: { fontSize: 11 } },
-    yAxis: { type: 'category', data: [], axisLabel: { fontSize: 11 }, inverse: true },
+    grid: { left: 90, right: 50, top: 10, bottom: 10 },
+    xAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+    yAxis: { type: 'category', data: [], axisLabel: { fontSize: 10 }, inverse: true },
     series: [{
-      type: 'bar', barMaxWidth: 24,
-      itemStyle: { borderRadius: [0, 3, 3, 0], color: '#8b5cf6' },
+      type: 'bar', barMaxWidth: 20,
+      itemStyle: { borderRadius: [0, 3, 3, 0], color },
+      label: { show: true, position: 'right', fontSize: 10, formatter: (p: any) => String(p.value) },
       data: [],
     }],
   })
+  return chart
 }
 
 function rebuildPie() {
@@ -382,6 +402,14 @@ function rebuildBar() {
   if (!barChart) return
   const d = portBarData.value
   barChart.setOption({
+    yAxis: { data: d.map(([p]) => portLabel(p)) },
+    series: [{ data: d.map(([, v]) => v) }],
+  })
+}
+function rebuildSrcBar() {
+  if (!srcBarChart) return
+  const d = srcPortBarData.value
+  srcBarChart.setOption({
     yAxis: { data: d.map(([p]) => portLabel(p)) },
     series: [{ data: d.map(([, v]) => v) }],
   })
@@ -396,19 +424,21 @@ function portLabel(port: number): string {
   return name ? `${port} (${name})` : String(port)
 }
 
-const onResize = () => { pieChart?.resize(); barChart?.resize() }
+const onResize = () => { pieChart?.resize(); barChart?.resize(); srcBarChart?.resize() }
 let flowTimer: number | null = null
 
 onMounted(() => {
-  initPie(); initBar()
-  rebuildPie(); rebuildBar()
+  initPie()
+  barChart = initPortBar(barEl.value, '#8b5cf6')
+  srcBarChart = initPortBar(srcBarEl.value, '#3b82f6')
+  rebuildPie(); rebuildBar(); rebuildSrcBar()
   void loadFlows()
   flowTimer = window.setInterval(loadFlows, 5000)
   window.addEventListener('resize', onResize)
 })
 onBeforeUnmount(() => {
-  pieChart?.dispose(); barChart?.dispose()
-  pieChart = null; barChart = null
+  pieChart?.dispose(); barChart?.dispose(); srcBarChart?.dispose()
+  pieChart = null; barChart = null; srcBarChart = null
   if (flowTimer != null) window.clearInterval(flowTimer)
   if (searchTimer != null) window.clearTimeout(searchTimer)
   window.removeEventListener('resize', onResize)
@@ -416,6 +446,7 @@ onBeforeUnmount(() => {
 
 watch(pieCounts, rebuildPie, { deep: true })
 watch(portBarData, rebuildBar, { deep: true })
+watch(srcPortBarData, rebuildSrcBar, { deep: true })
 </script>
 
 <style scoped>

@@ -137,6 +137,7 @@ import StatCard from '@/components/StatCard.vue'
 import { api } from '@/api/client'
 import type { PcapSegment, PcapStats } from '@/api/types'
 import { formatBytes, formatNumber, formatTime } from '@/utils/format'
+import { downloadFile } from '@/utils/download'
 
 const stats = ref<PcapStats | null>(null)
 const files = ref<PcapSegment[]>([])
@@ -199,14 +200,7 @@ function onDownload() {
     until: range.value?.[1],
     limit_mb: limitMb.value,
   })
-  // Trigger a browser download without navigating away.
-  const a = document.createElement('a')
-  a.href = url
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  ElMessage.success('已开始提取下载（达到大小上限会自动停止）')
+  void downloadFile(url, `siteguard-${ip.value.trim()}.pcap`)
 }
 
 function onDownloadSession() {
@@ -224,13 +218,7 @@ function onDownloadSession() {
     until: range.value?.[1],
     limit_mb: limitMb.value,
   })
-  const a = document.createElement('a')
-  a.href = url
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  ElMessage.success('已开始按会话提取下载')
+  void downloadFile(url, `siteguard-session-${sSrcIp.value.trim()}-${sDstIp.value.trim()}.pcap`)
 }
 
 let timer: number | null = null

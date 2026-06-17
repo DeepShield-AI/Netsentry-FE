@@ -37,44 +37,99 @@ const router = createRouter({
       component: () => import('@/views/protocol/ApplicationLayerView.vue'),
       meta: { title: '协议解析 — 应用层' },
     },
+    {
+      path: '/protocol/session/dns',
+      name: 'session-dns',
+      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
+      meta: { title: '协议会话 — DNS', tab: 'dns' },
+    },
+    {
+      path: '/protocol/session/http',
+      name: 'session-http',
+      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
+      meta: { title: '协议会话 — HTTP', tab: 'http' },
+    },
+    {
+      path: '/protocol/session/tls',
+      name: 'session-tls',
+      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
+      meta: { title: '协议会话 — HTTPS/TLS', tab: 'tls' },
+    },
+    {
+      path: '/protocol/session/ssh',
+      name: 'session-ssh',
+      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
+      meta: { title: '协议会话 — SSH', tab: 'ssh' },
+    },
+    {
+      path: '/protocol/session/mail',
+      name: 'session-mail',
+      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
+      meta: { title: '协议会话 — 邮件协议', tab: 'smtp' },
+    },
+    {
+      path: '/protocol/session/database',
+      name: 'session-database',
+      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
+      meta: { title: '协议会话 — 数据库', tab: 'mysql' },
+    },
 
-    // ── 3. 事务查看 ──────────────────────────────────────────────────
+    // ── 3. 事务查看（应用级事务）─────────────────────────────────────
     {
-      path: '/tx/dns',
-      name: 'tx-dns',
-      component: () => import('@/views/tx/DnsView.vue'),
-      meta: { title: '事务 — 域名解析' },
+      path: '/tx/video',
+      name: 'tx-video',
+      component: () => import('@/views/tx/VideoTxView.vue'),
+      meta: { title: '事务 — 视频' },
     },
     {
-      path: '/tx/http',
-      name: 'tx-http',
-      component: () => import('@/views/tx/HttpView.vue'),
-      meta: { title: '事务 — HTTP' },
+      path: '/tx/social',
+      name: 'tx-social',
+      component: () => import('@/views/tx/SocialTxView.vue'),
+      meta: { title: '事务 — 社交通讯' },
     },
     {
-      path: '/tx/https',
-      name: 'tx-https',
-      component: () => import('@/views/tx/HttpsView.vue'),
-      meta: { title: '事务 — HTTPS' },
+      path: '/tx/email',
+      name: 'tx-email',
+      component: () => import('@/views/tx/EmailTxView.vue'),
+      meta: { title: '事务 — 邮件收发' },
     },
     {
-      path: '/tx/ssh',
-      name: 'tx-ssh',
-      component: () => import('@/views/tx/SshView.vue'),
-      meta: { title: '事务 — SSH' },
+      path: '/tx/file',
+      name: 'tx-file',
+      component: () => import('@/views/tx/FileDownloadTxView.vue'),
+      meta: { title: '事务 — 文件下载' },
     },
     {
-      path: '/tx/mail',
-      name: 'tx-mail',
-      component: () => import('@/views/tx/MailView.vue'),
-      meta: { title: '事务 — 邮件' },
+      path: '/tx/shopping',
+      name: 'tx-shopping',
+      component: () => import('@/views/tx/ShoppingTxView.vue'),
+      meta: { title: '事务 — 网购电商' },
     },
     {
-      path: '/tx/database',
-      name: 'tx-database',
-      component: () => import('@/views/tx/DatabaseView.vue'),
-      meta: { title: '事务 — 数据库' },
+      path: '/tx/game',
+      name: 'tx-game',
+      component: () => import('@/views/tx/GameTxView.vue'),
+      meta: { title: '事务 — 游戏' },
     },
+    {
+      path: '/tx/cloud',
+      name: 'tx-cloud',
+      component: () => import('@/views/tx/CloudStorageTxView.vue'),
+      meta: { title: '事务 — 云存储' },
+    },
+    {
+      path: '/tx/finance',
+      name: 'tx-finance',
+      component: () => import('@/views/tx/FinanceTxView.vue'),
+      meta: { title: '事务 — 金融支付' },
+    },
+    // Legacy: old /tx/* paths → new /protocol/session/* paths
+    { path: '/tx/dns', redirect: '/protocol/session/dns' },
+    { path: '/tx/http', redirect: '/protocol/session/http' },
+    { path: '/tx/https', redirect: '/protocol/session/tls' },
+    { path: '/tx/ssh', redirect: '/protocol/session/ssh' },
+    { path: '/tx/mail', redirect: '/protocol/session/mail' },
+    { path: '/tx/database', redirect: '/protocol/session/database' },
 
     // ── 4. VPN 检测 ──────────────────────────────────────────────────
     {
@@ -143,25 +198,17 @@ const router = createRouter({
     { path: '/traffic/hunt', redirect: '/traffic/forensics' },
     { path: '/traffic/storage', redirect: { path: '/traffic/forensics', query: { tab: 'storage' } } },
 
-    // ── 5. 应用识别 ──────────────────────────────────────────────────
+    // ── 5. 应用观测 ──────────────────────────────────────────────────
     {
-      path: '/app/file-transfer',
-      name: 'app-file-transfer',
-      component: () => import('@/views/app/FileTransferView.vue'),
-      meta: { title: '应用识别 — 文件传输' },
+      path: '/app/cat/:catKey',
+      name: 'app-cat',
+      component: () => import('@/views/app/AppObserveView.vue'),
+      meta: { title: '应用观测' },
     },
-    {
-      path: '/app/video',
-      name: 'app-video',
-      component: () => import('@/views/app/VideoView.vue'),
-      meta: { title: '应用识别 — 视频应用' },
-    },
-    {
-      path: '/app/chat',
-      name: 'app-chat',
-      component: () => import('@/views/app/ChatView.vue'),
-      meta: { title: '应用识别 — 用户聊天' },
-    },
+    { path: '/app/observe', redirect: '/app/cat/web' },
+    { path: '/app/file-transfer', redirect: '/app/cat/file_transfer' },
+    { path: '/app/video', redirect: '/app/cat/streaming' },
+    { path: '/app/chat', redirect: '/app/cat/social' },
 
     // ── 6. 威胁告警 ──────────────────────────────────────────────────
     {
@@ -209,7 +256,7 @@ const router = createRouter({
 
     // ── legacy redirects ─────────────────────────────────────────────
     { path: '/sessions', redirect: '/traffic' },
-    { path: '/transactions', redirect: '/tx/dns' },
+    { path: '/transactions', redirect: '/tx/video' },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

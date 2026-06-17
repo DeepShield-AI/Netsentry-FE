@@ -313,3 +313,70 @@ func btoa(b bool) string {
 func itoa(n int) string {
 	return strconv.Itoa(n)
 }
+
+// ── Raw YAML config handlers ────────────────────────────────────────────────
+
+// yamlConfigPath is the path to the unified config.yaml that all SiteGuard
+// components read. Defaults can be overridden via SetYAMLConfigPath.
+var yamlConfigPath = "/root/SiteGuard/config/config.yaml"
+
+// SetYAMLConfigPath lets main.go pass the --config flag value.
+func SetYAMLConfigPath(p string) { yamlConfigPath = p }
+
+// handleGetYAMLConfig serves GET /api/config/yaml — returns raw YAML text.
+func handleGetYAMLConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	data, err := os.ReadFile(yamlConfigPath)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "read: " + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// handlePostYAMLConfig serves POST /api/config/yaml — overwrites config.yaml
+// with the request body and restarts. Expects raw YAML text body.
+func handlePostYAMLConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "read body: " + err.Error()})
+		return
+	}
+	if len(body) < 10 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "body too short"})
+		return
+	}
+
+	// Back up before overwriting
+	backupPath := yamlConfigPath + ".bak"
+	if orig, err := os.ReadFile(yamlConfigPath); err == nil {
+		_ = os.WriteFile(backupPath, orig, 0644)
+	}
+
+	if err := os.WriteFile(yamlConfigPath, body, 0644); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write: " + err.Error()})
+		return
+	}
+
+	slog.Info("config.yaml updated via API; scheduling restart", "path", yamlConfigPath, "bytes", len(body))
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "message": "配置已保存，系统正在重启…"})
+
+	// Trigger restart via sentinel (same as probe.json flow)
+	go func() {
+		time.Sleep(1 * time.Second)
+		slog.Warn("requesting restart via sentinel (YAML config change)", "sentinel", restartSentinel)
+		_ = os.MkdirAll(filepath.Dir(restartSentinel), 0755)
+		_ = os.WriteFile(restartSentinel, []byte("yaml-config-change"), 0644)
+		slog.Info("exiting for restart (YAML config change)")
+		os.Exit(0)
+	}()
+}

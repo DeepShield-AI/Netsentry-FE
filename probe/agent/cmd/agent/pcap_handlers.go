@@ -195,7 +195,11 @@ func pcapExtractHandler(dir string, maxExtractMB int) http.HandlerFunc {
 			return
 		}
 		if len(segs) == 0 {
-			http.Error(w, "no PCAP storage available (full-traffic capture disabled or empty)", http.StatusNotFound)
+			if strings.TrimSpace(dir) == "" {
+				http.Error(w, "全流量存储未配置 (pcap.dir 为空)", http.StatusNotFound)
+			} else {
+				http.Error(w, "全流量存储目录为空，尚无 PCAP 段文件", http.StatusNotFound)
+			}
 			return
 		}
 
@@ -382,7 +386,7 @@ func pcapSessionHandler(dir string, maxExtractMB int, mf *manifest.Manifest) htt
 			return
 		}
 		if len(segs) == 0 {
-			http.Error(w, "no PCAP storage available (full-traffic capture disabled or empty)", http.StatusNotFound)
+			http.Error(w, "该时间范围内无 PCAP 数据（已被轮转清理或超出存储保留时间）", http.StatusNotFound)
 			return
 		}
 
@@ -579,7 +583,7 @@ func pcapSessionsHandler(dir string, maxExtractMB int, mf *manifest.Manifest) ht
 			return
 		}
 		if len(segs) == 0 {
-			http.Error(w, "no PCAP storage available (full-traffic capture disabled or empty)", http.StatusNotFound)
+			http.Error(w, "该时间范围内无 PCAP 数据（已被轮转清理或超出存储保留时间）", http.StatusNotFound)
 			return
 		}
 
