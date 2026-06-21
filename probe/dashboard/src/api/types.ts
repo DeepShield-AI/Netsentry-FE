@@ -119,6 +119,7 @@ export interface DNSTransaction {
   response_ts?: string
   latency_ms?: number
   client_ip: string
+  client_port: number
   server_ip: string
   server_port: number
   txid: number
@@ -141,6 +142,7 @@ export interface HTTPTransaction {
   response_ts?: string
   latency_ms?: number
   client_ip: string
+  client_port: number
   server_ip: string
   server_port: number
   method: string

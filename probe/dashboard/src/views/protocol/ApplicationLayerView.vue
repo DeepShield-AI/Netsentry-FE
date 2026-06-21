@@ -180,6 +180,7 @@
           <el-button size="small" :icon="Refresh" @click="reloadDns">刷新</el-button>
         </div>
         <el-table :data="dnsTableRows" v-loading="dnsLoading" size="small" stripe :max-height="520"
+                  @row-click="openDnsDetail"
                   :default-sort="{ prop: 'query_ts', order: 'descending' }" empty-text="暂无 DNS 事务数据">
           <el-table-column prop="query_ts" label="查询时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.query_ts) }}</span></template>
@@ -261,6 +262,7 @@
           <el-button size="small" :icon="Refresh" @click="reloadHttp">刷新</el-button>
         </div>
         <el-table :data="httpTableRows" v-loading="httpLoading" size="small" stripe :max-height="520"
+                  @row-click="openHttpDetail"
                   :default-sort="{ prop: 'request_ts', order: 'descending' }" empty-text="暂无 HTTP 事务数据">
           <el-table-column prop="request_ts" label="请求时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.request_ts) }}</span></template>
@@ -346,6 +348,7 @@
           <el-button size="small" :icon="Refresh" @click="reloadTls">刷新</el-button>
         </div>
         <el-table :data="tlsTableRows" v-loading="tlsLoading" size="small" stripe :max-height="520"
+                  @row-click="openTlsDetail"
                   :default-sort="{ prop: 'timestamp', order: 'descending' }" empty-text="暂无 TLS 会话数据">
           <el-table-column prop="timestamp" label="时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
@@ -415,6 +418,7 @@
           <el-button size="small" :icon="Refresh" @click="reloadSsh">刷新</el-button>
         </div>
         <el-table :data="sshTableRows" v-loading="sshLoading" size="small" stripe :max-height="520"
+                  @row-click="openSshDetail"
                   :default-sort="{ prop: 'timestamp', order: 'descending' }" empty-text="暂无 SSH 会话数据">
           <el-table-column prop="timestamp" label="时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
@@ -466,6 +470,7 @@
           <el-button size="small" :icon="Refresh" @click="loadAllFlows">刷新</el-button>
         </div>
         <el-table :data="protoTableRows(p)" v-loading="allFlowsLoading" size="small" stripe :max-height="480"
+                  @row-click="openProtoDetail"
                   :default-sort="{ prop: 'timestamp', order: 'descending' }" :empty-text="'暂无 ' + p.label + ' 流量'">
           <el-table-column prop="timestamp" label="时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
@@ -500,6 +505,19 @@
         </el-table>
       </el-tab-pane>
     </el-tabs>
+
+    <!-- ── 事务详情对话框 ── -->
+    <el-dialog v-model="detailVisible" :title="detailTitle" width="640px" destroy-on-close>
+      <el-descriptions :column="2" border size="small">
+        <template v-for="item in detailItems" :key="item.label">
+          <el-descriptions-item :label="item.label" :span="item.span || 1">
+            <span v-if="item.mono" class="mono xs">{{ item.value }}</span>
+            <el-tag v-else-if="item.tag" size="small" :type="item.tagType || ''" disable-transitions>{{ item.value }}</el-tag>
+            <span v-else :class="item.class || ''">{{ item.value }}</span>
+          </el-descriptions-item>
+        </template>
+      </el-descriptions>
+    </el-dialog>
   </div>
 </template>
 
@@ -975,6 +993,120 @@ onBeforeUnmount(() => {
 
 watch(appPieData, rebuildPie, { deep: true })
 watch(appBarData, rebuildBar, { deep: true })
+
+// ── 事务详情对话框 ──
+interface DetailItem { label: string; value: string; span?: number; mono?: boolean; tag?: boolean; tagType?: string; class?: string }
+const detailVisible = ref(false)
+const detailTitle = ref('')
+const detailItems = ref<DetailItem[]>([])
+
+function openDnsDetail(row: DNSTransaction) {
+  detailTitle.value = 'DNS 事务详情'
+  detailItems.value = [
+    { label: '查询域名', value: row.domain || '—', span: 2, mono: true },
+    { label: '查询类型', value: row.query_type || '—', tag: true },
+    { label: '事务 ID', value: String(row.txid ?? '—'), mono: true },
+    { label: '查询时间', value: formatTime(row.query_ts), mono: true },
+    { label: '响应时间', value: row.response_ts ? formatTime(row.response_ts) : row.timeout ? '超时' : '—', mono: true },
+    { label: '延迟', value: row.latency_ms != null ? row.latency_ms.toFixed(2) + ' ms' : '—', class: row.latency_ms != null && row.latency_ms > 200 ? 'text-warn' : '' },
+    { label: '客户端 IP', value: prettyIP(row.client_ip), mono: true },
+    { label: '客户端端口', value: String(row.client_port ?? '—'), mono: true },
+    { label: '服务端 IP', value: prettyIP(row.server_ip), mono: true },
+    { label: '服务端端口', value: String(row.server_port ?? '—'), mono: true },
+    { label: '响应码', value: row.rcode_text || (row.timeout ? '超时' : '—'), tag: true, tagType: row.rcode_text === 'NOERROR' ? 'success' : row.rcode_text === 'NXDOMAIN' ? 'danger' : 'warning' },
+    { label: '方向', value: dirLabel(row.direction), class: 'dir dir-' + (row.direction || 'unknown') },
+    { label: '响应 IP', value: row.response_ips?.length ? row.response_ips.join(', ') : '—', span: 2, mono: true },
+    { label: '进程', value: row.process_name || '—', span: 2 },
+  ]
+  detailVisible.value = true
+}
+
+function openHttpDetail(row: HTTPTransaction) {
+  detailTitle.value = 'HTTP 事务详情'
+  detailItems.value = [
+    { label: '方法', value: row.method || '—', tag: true, tagType: row.method === 'GET' ? '' : row.method === 'POST' ? 'warning' : 'info' },
+    { label: '状态码', value: row.status_code ? String(row.status_code) : row.timeout ? '超时' : '—', tag: true, tagType: row.status_code && row.status_code < 300 ? 'success' : row.status_code && row.status_code < 400 ? 'info' : row.status_code && row.status_code < 500 ? 'warning' : 'danger' },
+    { label: 'Host', value: row.host || '—', span: 2, mono: true },
+    { label: 'Path', value: row.path || '—', span: 2, mono: true },
+    { label: '请求时间', value: formatTime(row.request_ts), mono: true },
+    { label: '响应时间', value: row.response_ts ? formatTime(row.response_ts) : row.timeout ? '超时' : '—', mono: true },
+    { label: '延迟', value: row.latency_ms != null ? row.latency_ms.toFixed(2) + ' ms' : '—', class: row.latency_ms != null && row.latency_ms > 500 ? 'text-warn' : '' },
+    { label: 'Content-Type', value: row.response_content_type || '—', mono: true },
+    { label: '客户端 IP', value: prettyIP(row.client_ip), mono: true },
+    { label: '客户端端口', value: String(row.client_port ?? '—'), mono: true },
+    { label: '服务端 IP', value: prettyIP(row.server_ip), mono: true },
+    { label: '服务端端口', value: String(row.server_port ?? '—'), mono: true },
+    { label: '请求大小', value: formatBytes(row.request_size ?? 0), mono: true },
+    { label: '响应大小', value: formatBytes(row.response_size ?? 0), mono: true },
+    { label: 'User-Agent', value: row.user_agent || '—', span: 2, mono: true },
+    { label: '方向', value: dirLabel(row.direction), class: 'dir dir-' + (row.direction || 'unknown') },
+    { label: '进程', value: row.process_name || '—' },
+  ]
+  detailVisible.value = true
+}
+
+function openTlsDetail(row: Session) {
+  detailTitle.value = 'TLS 会话详情'
+  detailItems.value = [
+    { label: 'SNI', value: row.sni || row.domain || '—', span: 2, mono: true },
+    { label: 'JA3 指纹', value: row.ja3 || '—', span: 2, mono: true },
+    { label: '证书 SHA1', value: row.cert_sha1 || '—', span: 2, mono: true },
+    { label: '时间', value: formatTime(row.timestamp), mono: true },
+    { label: '载荷大小', value: formatBytes(row.payload_size), mono: true },
+    { label: '客户端 IP', value: prettyIP(row.five_tuple.src_ip), mono: true },
+    { label: '客户端端口', value: String(row.five_tuple.src_port), mono: true },
+    { label: '服务端 IP', value: prettyIP(row.five_tuple.dst_ip), mono: true },
+    { label: '服务端端口', value: String(row.five_tuple.dst_port), mono: true },
+    { label: '传输协议', value: row.five_tuple.protocol, tag: true, tagType: l4TagType(row.five_tuple.protocol) },
+    { label: '方向', value: dirLabel(row.direction), class: 'dir dir-' + (row.direction || 'unknown') },
+    { label: '进程', value: row.process_name || '—' },
+  ]
+  detailVisible.value = true
+}
+
+function openSshDetail(row: Flow) {
+  detailTitle.value = 'SSH 流详情'
+  detailItems.value = [
+    { label: '时间', value: formatTime(row.timestamp), mono: true },
+    { label: '时长', value: formatDurationMs(row.duration_ms), mono: true },
+    { label: '客户端 IP', value: prettyIP(row.five_tuple.src_ip), mono: true },
+    { label: '客户端端口', value: String(row.five_tuple.src_port), mono: true },
+    { label: '服务端 IP', value: prettyIP(row.five_tuple.dst_ip), mono: true },
+    { label: '服务端端口', value: String(row.five_tuple.dst_port), mono: true },
+    { label: '主机名', value: row.host || '—', span: 2, mono: true },
+    { label: '包数', value: formatNumber(row.packet_count), mono: true },
+    { label: '字节数', value: formatBytes(row.bytes_count), mono: true },
+    { label: 'nDPI 协议', value: row.master_proto || row.app_proto || '—', tag: true },
+    { label: '方向', value: dirLabel(row.direction), class: 'dir dir-' + (row.direction || 'unknown') },
+    { label: '进程', value: row.process_name || '—' },
+    { label: '源 MAC', value: row.src_mac || '—', mono: true },
+    { label: '目的 MAC', value: row.dst_mac || '—', mono: true },
+  ]
+  detailVisible.value = true
+}
+
+function openProtoDetail(row: Flow) {
+  detailTitle.value = (row.app_proto || row.master_proto || '协议') + ' 流详情'
+  detailItems.value = [
+    { label: '时间', value: formatTime(row.timestamp), mono: true },
+    { label: '时长', value: formatDurationMs(row.duration_ms), mono: true },
+    { label: '客户端 IP', value: prettyIP(row.five_tuple.src_ip), mono: true },
+    { label: '客户端端口', value: String(row.five_tuple.src_port), mono: true },
+    { label: '服务端 IP', value: prettyIP(row.five_tuple.dst_ip), mono: true },
+    { label: '服务端端口', value: String(row.five_tuple.dst_port), mono: true },
+    { label: '主机名', value: row.host || '—', span: 2, mono: true },
+    { label: '包数', value: formatNumber(row.packet_count), mono: true },
+    { label: '字节数', value: formatBytes(row.bytes_count), mono: true },
+    { label: 'nDPI 主协议', value: row.master_proto || '—', tag: true },
+    { label: 'nDPI 应用协议', value: row.app_proto || '—', tag: true },
+    { label: '分类', value: row.category || '—' },
+    { label: '方向', value: dirLabel(row.direction), class: 'dir dir-' + (row.direction || 'unknown') },
+    { label: '进程', value: row.process_name || '—' },
+    { label: '源 MAC', value: row.src_mac || '—', mono: true },
+    { label: '目的 MAC', value: row.dst_mac || '—', mono: true },
+  ]
+  detailVisible.value = true
+}
 </script>
 
 <style scoped>
@@ -987,6 +1119,7 @@ watch(appBarData, rebuildBar, { deep: true })
 .app-tabs :deep(.el-tabs__nav-wrap)::after { display: none; }
 .app-tabs :deep(.el-tabs__nav-wrap) { overflow: visible !important; }
 .app-tabs :deep(.el-tabs__header) { display: none !important; }
+.app-tabs :deep(.el-table__row) { cursor: pointer; }
 .tab-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .pager { margin-top: 12px; display: flex; justify-content: flex-end; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
