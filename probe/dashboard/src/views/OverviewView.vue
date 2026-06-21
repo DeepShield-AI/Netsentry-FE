@@ -231,12 +231,12 @@ function rebuildTrend() {
     const dt = (b.ts - a.ts) / 1000
     if (dt <= 0) continue
     pps.push([b.ts, Math.max(0, (b.packets - a.packets) / dt)])
-    bps.push([b.ts, Math.max(0, (b.bytes - a.bytes) / dt)])
+    bps.push([b.ts, Math.max(0, (b.bytes - a.bytes) / dt * 8 / 1e6)])
   }
   trendChart.setOption({
     series: [
       { name: 'Packets/s', data: pps },
-      { name: 'Bytes/s', data: bps },
+      { name: 'Mbps', data: bps },
     ],
   })
 }
@@ -247,11 +247,11 @@ function initTrend() {
   trendChart.setOption({
     tooltip: { trigger: 'axis' },
     legend: { bottom: 0 },
-    grid: { left: 50, right: 50, top: 20, bottom: 40 },
+    grid: { left: 55, right: 65, top: 30, bottom: 40 },
     xAxis: { type: 'time' },
     yAxis: [
-      { type: 'value', name: 'pps', position: 'left' },
-      { type: 'value', name: 'B/s', position: 'right' },
+      { type: 'value', name: 'pps', position: 'left', nameGap: 28 },
+      { type: 'value', name: 'Mbps', position: 'right', nameGap: 28, axisLabel: { formatter: (v: number) => v.toFixed(1) } },
     ],
     series: [
       {
@@ -265,7 +265,7 @@ function initTrend() {
         data: [],
       },
       {
-        name: 'Bytes/s',
+        name: 'Mbps',
         type: 'line',
         smooth: true,
         showSymbol: false,

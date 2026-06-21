@@ -106,7 +106,6 @@
           </template>
           <el-menu-item index="/status">系统状态</el-menu-item>
           <el-menu-item index="/config">系统配置</el-menu-item>
-          <el-menu-item index="/ops/health">探针健康</el-menu-item>
           <el-menu-item index="/ops/database">数据库健康</el-menu-item>
           <el-menu-item index="/ops/storage">全流量存储</el-menu-item>
         </el-sub-menu>

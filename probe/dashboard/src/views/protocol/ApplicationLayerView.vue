@@ -2,29 +2,37 @@
   <div class="page">
     <!-- ── L7 KPI 卡片 ──────────────────────────────────── -->
     <el-row :gutter="14" class="kpi-row">
-      <el-col :xs="12" :sm="8" :md="4">
+      <el-col :xs="12" :sm="8" :md="3">
         <StatCard label="HTTP 请求" :value="formatNumber(stats?.http_parsed ?? 0)"
                   sub="深度解析" :icon="ChromeFilled" tone="#3b82f6" />
       </el-col>
-      <el-col :xs="12" :sm="8" :md="4">
+      <el-col :xs="12" :sm="8" :md="3">
         <StatCard label="DNS 查询" :value="formatNumber(stats?.dns_parsed ?? 0)"
                   sub="深度解析" :icon="Search" tone="#22c55e" />
       </el-col>
-      <el-col :xs="12" :sm="8" :md="4">
+      <el-col :xs="12" :sm="8" :md="3">
         <StatCard label="TLS 握手" :value="formatNumber(stats?.tls_parsed ?? 0)"
                   sub="JA3 / SNI" :icon="Lock" tone="#f59e0b" />
       </el-col>
-      <el-col :xs="12" :sm="8" :md="4">
-        <StatCard label="nDPI 已识别" :value="formatNumber(stats?.ndpi_classified ?? 0)"
-                  sub="应用协议分类" :icon="Promotion" tone="#8b5cf6" />
+      <el-col :xs="12" :sm="8" :md="3">
+        <StatCard label="SSH 会话" :value="formatNumber(sshRows.length)"
+                  sub="端口 22" :icon="Monitor" tone="#8b5cf6" />
       </el-col>
-      <el-col :xs="12" :sm="8" :md="4">
+      <el-col :xs="12" :sm="8" :md="3">
+        <StatCard label="nDPI 已识别" :value="formatNumber(stats?.ndpi_classified ?? 0)"
+                  sub="应用协议分类" :icon="Promotion" tone="#ec4899" />
+      </el-col>
+      <el-col :xs="12" :sm="8" :md="3">
         <StatCard label="活跃协议" :value="formatNumber(activeAppCount)"
                   :sub="'Top: ' + topAppName" :icon="DataLine" tone="#64748b" />
       </el-col>
-      <el-col :xs="12" :sm="8" :md="4">
+      <el-col :xs="12" :sm="8" :md="3">
         <StatCard label="总流数" :value="formatNumber(allFlows.length)"
                   sub="最近采集" :icon="Connection" tone="#06b6d4" />
+      </el-col>
+      <el-col :xs="12" :sm="8" :md="3">
+        <StatCard label="独立源 IP" :value="formatNumber(uniqueSrcIps)"
+                  sub="应用层去重" :icon="Connection" tone="#10b981" />
       </el-col>
     </el-row>
 
@@ -32,14 +40,13 @@
     <el-tabs v-model="activeTab" class="app-tabs" @tab-change="onTabChange">
       <!-- ═══════ 总览 ═══════ -->
       <el-tab-pane name="overview">
-        <template #label><span class="tab-label"><el-icon><PieChart /></el-icon> 总览</span></template>
         <el-row :gutter="14" class="body-row">
           <el-col :xs="24" :md="12">
             <el-card shadow="never" class="chart-card">
               <template #header>
                 <div class="section-header">
                   <el-icon><PieChart /></el-icon>
-                  <span>应用协议分布（nDPI 实时）</span>
+                  <span>应用协议分布</span>
                   <span class="muted small">Top {{ appPieData.length }}</span>
                 </div>
               </template>
@@ -58,52 +65,101 @@
             </el-card>
           </el-col>
         </el-row>
-        <!-- 总览：全部流表 -->
+        <!-- 总览：应用协议汇总卡片 -->
         <el-card shadow="never" style="margin-top: 14px;">
           <template #header>
             <div class="section-header">
-              <el-icon><DataLine /></el-icon>
-              <span>全部应用流</span>
-              <span class="muted small">(最近 {{ allFlows.length }} 条)</span>
-              <el-button size="small" :icon="Refresh" style="margin-left: auto" @click="loadAllFlows">刷新</el-button>
+              <el-button size="small" :icon="Refresh" style="margin-left: auto" @click="preloadOverview">刷新</el-button>
             </div>
           </template>
-          <el-table :data="overviewTableRows" v-loading="allFlowsLoading" size="small" stripe :max-height="420"
-                    :default-sort="{ prop: 'timestamp', order: 'descending' }" empty-text="暂无流数据">
-            <el-table-column prop="timestamp" label="时间" width="160" sortable>
-              <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
-            </el-table-column>
-            <el-table-column label="源 IP" min-width="110">
-              <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}</span></template>
-            </el-table-column>
-            <el-table-column label="源端口" width="70" align="center">
-              <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.src_port }}</span></template>
-            </el-table-column>
-            <el-table-column label="目的 IP" min-width="110">
-              <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}</span></template>
-            </el-table-column>
-            <el-table-column label="目的端口" width="75" align="center">
-              <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.dst_port }}</span></template>
-            </el-table-column>
-            <el-table-column label="应用类型" width="85" align="center">
-              <template #default="{ row }"><el-tag size="small" type="info" disable-transitions>{{ row.category || '—' }}</el-tag></template>
-            </el-table-column>
-            <el-table-column label="应用名称" width="110">
-              <template #default="{ row }"><el-tag size="small" type="success" disable-transitions>{{ row.app_proto || row.master_proto || '—' }}</el-tag></template>
-            </el-table-column>
-            <el-table-column prop="bytes_count" label="流长度" width="85" align="right" sortable>
-              <template #default="{ row }">{{ formatBytes(row.bytes_count) }}</template>
-            </el-table-column>
-            <el-table-column prop="duration_ms" label="持续时间" width="85" align="right" sortable>
-              <template #default="{ row }">{{ formatDurationMs(row.duration_ms) }}</template>
-            </el-table-column>
-          </el-table>
+          <el-row :gutter="14">
+            <!-- DNS -->
+            <el-col :xs="24" :sm="12" :md="6" class="proto-col">
+              <div class="proto-card proto-card-dns" @click="goTab('dns')">
+                <div class="proto-card-head">
+                  <el-icon class="proto-ico"><Search /></el-icon>
+                  <span class="proto-card-title">DNS</span>
+                  <el-tag size="small" type="success" disable-transitions>{{ formatNumber(stats?.dns_parsed ?? 0) }} 解析</el-tag>
+                </div>
+                <div class="proto-card-body">
+                  <div class="proto-metric"><span class="pm-label">独立域名</span><span class="pm-value">{{ dnsStatsComputed.uniqueDomains }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">平均延迟</span><span class="pm-value">{{ dnsStatsComputed.avgLatency }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">NXDOMAIN</span><span class="pm-value" :class="{ 'text-warn': dnsStatsComputed.nxdomain > 0 }">{{ dnsStatsComputed.nxdomain }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">超时</span><span class="pm-value" :class="{ 'text-warn': dnsStatsComputed.timeouts > 0 }">{{ dnsStatsComputed.timeouts }}</span></div>
+                </div>
+              </div>
+            </el-col>
+            <!-- HTTP -->
+            <el-col :xs="24" :sm="12" :md="6" class="proto-col">
+              <div class="proto-card proto-card-http" @click="goTab('http')">
+                <div class="proto-card-head">
+                  <el-icon class="proto-ico"><ChromeFilled /></el-icon>
+                  <span class="proto-card-title">HTTP</span>
+                  <el-tag size="small" type="primary" disable-transitions>{{ formatNumber(stats?.http_parsed ?? 0) }} 请求</el-tag>
+                </div>
+                <div class="proto-card-body">
+                  <div class="proto-metric"><span class="pm-label">独立 Host</span><span class="pm-value">{{ httpStatsComputed.uniqueHosts }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">平均延迟</span><span class="pm-value">{{ httpStatsComputed.avgLatency }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">4xx/5xx 错误</span><span class="pm-value" :class="{ 'text-warn': httpStatsComputed.errors > 0 }">{{ httpStatsComputed.errors }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">最活跃 Host</span><span class="pm-value mono xs">{{ httpStatsComputed.topHost }}</span></div>
+                </div>
+              </div>
+            </el-col>
+            <!-- TLS -->
+            <el-col :xs="24" :sm="12" :md="6" class="proto-col">
+              <div class="proto-card proto-card-tls" @click="goTab('tls')">
+                <div class="proto-card-head">
+                  <el-icon class="proto-ico"><Lock /></el-icon>
+                  <span class="proto-card-title">HTTPS/TLS</span>
+                  <el-tag size="small" type="warning" disable-transitions>{{ formatNumber(stats?.tls_parsed ?? 0) }} 握手</el-tag>
+                </div>
+                <div class="proto-card-body">
+                  <div class="proto-metric"><span class="pm-label">独立 SNI</span><span class="pm-value">{{ tlsStatsComputed.uniqueSni }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">独立 JA3</span><span class="pm-value">{{ tlsStatsComputed.uniqueJa3 }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">含证书</span><span class="pm-value">{{ tlsStatsComputed.withCert }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">最活跃 SNI</span><span class="pm-value mono xs">{{ tlsStatsComputed.topSni }}</span></div>
+                </div>
+              </div>
+            </el-col>
+            <!-- SSH -->
+            <el-col :xs="24" :sm="12" :md="6" class="proto-col">
+              <div class="proto-card proto-card-ssh" @click="goTab('ssh')">
+                <div class="proto-card-head">
+                  <el-icon class="proto-ico"><Monitor /></el-icon>
+                  <span class="proto-card-title">SSH</span>
+                  <el-tag size="small" type="info" disable-transitions>{{ formatNumber(sshStatsComputed.uniqueSrc) }} 源 IP</el-tag>
+                </div>
+                <div class="proto-card-body">
+                  <div class="proto-metric"><span class="pm-label">会话数</span><span class="pm-value">{{ formatNumber(sshRows.length) }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">入站</span><span class="pm-value">{{ sshStatsComputed.inbound }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">总字节</span><span class="pm-value">{{ formatBytes(sshStatsComputed.totalBytes) }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">总包数</span><span class="pm-value">{{ formatNumber(sshStatsComputed.totalPkts) }}</span></div>
+                </div>
+              </div>
+            </el-col>
+            <!-- 其他协议（基于 PROTO_TABS 定义，始终展示） -->
+            <el-col v-for="p in protoOverviewCards" :key="p.key" :xs="24" :sm="12" :md="6" class="proto-col">
+              <div class="proto-card proto-card-other" :class="{ 'proto-card-empty': p.flows === 0 }" @click="goTab(p.key)">
+                <div class="proto-card-head">
+                  <el-icon class="proto-ico"><component :is="p.icon" /></el-icon>
+                  <span class="proto-card-title">{{ p.name }}</span>
+                  <el-tag size="small" :type="p.flows > 0 ? 'info' : 'info'" disable-transitions>{{ formatNumber(p.flows) }} 流</el-tag>
+                </div>
+                <div class="proto-card-body">
+                  <div class="proto-metric"><span class="pm-label">源 IP 数</span><span class="pm-value">{{ formatNumber(p.srcIps) }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">目的 IP 数</span><span class="pm-value">{{ formatNumber(p.dstIps) }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">总字节</span><span class="pm-value">{{ formatBytes(p.bytes) }}</span></div>
+                  <div class="proto-metric"><span class="pm-label">总包数</span><span class="pm-value">{{ formatNumber(p.packets) }}</span></div>
+                </div>
+              </div>
+            </el-col>
+          </el-row>
         </el-card>
       </el-tab-pane>
 
       <!-- ═══════ DNS ═══════ -->
       <el-tab-pane name="dns">
-        <template #label><span class="tab-label"><el-icon><Search /></el-icon> DNS</span></template>
+        <template #label><span></span></template>
         <el-row :gutter="12" class="cat-stats-row">
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ formatNumber(dnsRows.length) }}</div><div class="cat-stat-label">事务数</div></div></el-col>
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ dnsStatsComputed.uniqueDomains }}</div><div class="cat-stat-label">独立域名</div></div></el-col>
@@ -128,11 +184,20 @@
           <el-table-column prop="query_ts" label="查询时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.query_ts) }}</span></template>
           </el-table-column>
-          <el-table-column label="客户端" min-width="130">
+          <el-table-column label="响应时间" width="170">
+            <template #default="{ row }"><span v-if="row.response_ts" class="mono xs">{{ formatTime(row.response_ts) }}</span><span v-else-if="row.timeout" class="muted small">超时</span><span v-else class="muted small">—</span></template>
+          </el-table-column>
+          <el-table-column label="客户端 IP" min-width="130">
             <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.client_ip) }}</span></template>
           </el-table-column>
-          <el-table-column label="DNS 服务器" min-width="130">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.server_ip) }}:{{ row.server_port }}</span></template>
+          <el-table-column label="客户端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.client_port ?? '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端 IP" min-width="130">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.server_ip) }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.server_port ?? '—' }}</span></template>
           </el-table-column>
           <el-table-column prop="domain" label="查询域名" min-width="200">
             <template #default="{ row }"><span class="mono xs host-cell">{{ row.domain }}</span></template>
@@ -175,7 +240,7 @@
 
       <!-- ═══════ HTTP ═══════ -->
       <el-tab-pane name="http">
-        <template #label><span class="tab-label"><el-icon><ChromeFilled /></el-icon> HTTP</span></template>
+        <template #label><span></span></template>
         <el-row :gutter="12" class="cat-stats-row">
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ formatNumber(httpRows.length) }}</div><div class="cat-stat-label">事务数</div></div></el-col>
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ httpStatsComputed.uniqueHosts }}</div><div class="cat-stat-label">独立 Host</div></div></el-col>
@@ -200,11 +265,20 @@
           <el-table-column prop="request_ts" label="请求时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.request_ts) }}</span></template>
           </el-table-column>
-          <el-table-column label="客户端" min-width="120">
+          <el-table-column label="响应时间" width="170">
+            <template #default="{ row }"><span v-if="row.response_ts" class="mono xs">{{ formatTime(row.response_ts) }}</span><span v-else-if="row.timeout" class="muted small">超时</span><span v-else class="muted small">—</span></template>
+          </el-table-column>
+          <el-table-column label="客户端 IP" min-width="120">
             <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.client_ip) }}</span></template>
           </el-table-column>
-          <el-table-column label="服务端" min-width="120">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.server_ip) }}:{{ row.server_port }}</span></template>
+          <el-table-column label="客户端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.client_port ?? '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端 IP" min-width="120">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.server_ip) }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.server_port ?? '—' }}</span></template>
           </el-table-column>
           <el-table-column prop="method" label="方法" width="70" align="center">
             <template #default="{ row }">
@@ -251,7 +325,7 @@
 
       <!-- ═══════ TLS ═══════ -->
       <el-tab-pane name="tls">
-        <template #label><span class="tab-label"><el-icon><Lock /></el-icon> TLS</span></template>
+        <template #label><span></span></template>
         <el-row :gutter="12" class="cat-stats-row">
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ formatNumber(tlsRows.length) }}</div><div class="cat-stat-label">会话数</div></div></el-col>
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ tlsStatsComputed.uniqueSni }}</div><div class="cat-stat-label">独立 SNI</div></div></el-col>
@@ -276,11 +350,17 @@
           <el-table-column prop="timestamp" label="时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
           </el-table-column>
-          <el-table-column label="客户端" min-width="130">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}:{{ row.five_tuple.src_port }}</span></template>
+          <el-table-column label="客户端 IP" min-width="130">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}</span></template>
           </el-table-column>
-          <el-table-column label="服务端" min-width="130">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}:{{ row.five_tuple.dst_port }}</span></template>
+          <el-table-column label="客户端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.src_port }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端 IP" min-width="130">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.dst_port }}</span></template>
           </el-table-column>
           <el-table-column prop="sni" label="SNI" min-width="200">
             <template #default="{ row }"><span class="mono xs host-cell">{{ row.sni || row.domain || '—' }}</span></template>
@@ -314,7 +394,7 @@
 
       <!-- ═══════ SSH ═══════ -->
       <el-tab-pane name="ssh">
-        <template #label><span class="tab-label"><el-icon><Monitor /></el-icon> SSH</span></template>
+        <template #label><span></span></template>
         <el-row :gutter="12" class="cat-stats-row">
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ formatNumber(sshRows.length) }}</div><div class="cat-stat-label">会话数</div></div></el-col>
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ sshStatsComputed.uniqueSrc }}</div><div class="cat-stat-label">独立源 IP</div></div></el-col>
@@ -339,11 +419,17 @@
           <el-table-column prop="timestamp" label="时间" width="170" sortable>
             <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
           </el-table-column>
-          <el-table-column label="客户端" min-width="160">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}:{{ row.five_tuple.src_port }}</span></template>
+          <el-table-column label="客户端 IP" min-width="130">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}</span></template>
           </el-table-column>
-          <el-table-column label="服务端" min-width="160">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}:{{ row.five_tuple.dst_port }}</span></template>
+          <el-table-column label="客户端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.src_port }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端 IP" min-width="130">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.dst_port }}</span></template>
           </el-table-column>
           <el-table-column prop="host" label="主机名" min-width="180">
             <template #default="{ row }"><span class="mono xs host-cell">{{ row.host || row.domain || '—' }}</span></template>
@@ -365,7 +451,7 @@
 
       <!-- ═══════ 端口级协议 Tab（通用模板）═══════ -->
       <el-tab-pane v-for="p in PROTO_TABS" :key="p.key" :name="p.key">
-        <template #label><span class="tab-label"><el-icon><component :is="p.icon" /></el-icon> {{ p.label }}</span></template>
+        <template #label><span></span></template>
         <!-- 统计 -->
         <el-row :gutter="12" class="cat-stats-row">
           <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ formatNumber(protoStat(p).flows) }}</div><div class="cat-stat-label">流数量</div></div></el-col>
@@ -387,11 +473,17 @@
           <el-table-column label="协议" width="90" align="center">
             <template #default="{ row }"><el-tag size="small" type="success" disable-transitions>{{ row.app_proto || row.master_proto || '—' }}</el-tag></template>
           </el-table-column>
-          <el-table-column label="源地址" min-width="140">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}<span class="port">:{{ row.five_tuple.src_port }}</span></span></template>
+          <el-table-column label="客户端 IP" min-width="130">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}</span></template>
           </el-table-column>
-          <el-table-column label="目的地址" min-width="140">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}<span class="port">:{{ row.five_tuple.dst_port }}</span></span></template>
+          <el-table-column label="客户端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.src_port }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端 IP" min-width="130">
+            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}</span></template>
+          </el-table-column>
+          <el-table-column label="服务端端口" width="90" align="center">
+            <template #default="{ row }"><span class="mono xs">{{ row.five_tuple.dst_port }}</span></template>
           </el-table-column>
           <el-table-column label="主机名" min-width="160">
             <template #default="{ row }"><span class="mono xs host-cell">{{ ellipsis(row.host, 36) || '—' }}</span></template>
@@ -487,6 +579,19 @@ function onTabChange() {
   }
 }
 
+function goTab(tab: string) {
+  activeTab.value = tab
+  onTabChange()
+}
+
+async function preloadOverview() {
+  void loadAllFlows()
+  if (dnsRows.value.length === 0) void reloadDns()
+  if (httpRows.value.length === 0) void reloadHttp()
+  if (tlsRows.value.length === 0) void reloadTls()
+  if (sshRows.value.length === 0) void reloadSsh()
+}
+
 // ── 总览：nDPI 统计 ──
 const appPieData = computed(() => {
   const rows = store.ndpi?.protocols ?? []
@@ -499,6 +604,33 @@ const appPieData = computed(() => {
     .sort((a, b) => b[1] - a[1])
     .slice(0, 15)
     .map(([name, value]) => ({ name, value }))
+})
+
+// ── 总览：其他协议卡片（基于 PROTO_TABS 定义，始终展示）──
+const protoOverviewCards = computed(() => {
+  return PROTO_TABS.map(p => {
+    const flows = protoFlows(p)
+    let bytes = 0, packets = 0, inbound = 0
+    const srcIps = new Set<string>(), dstIps = new Set<string>()
+    for (const f of flows) {
+      bytes += f.bytes_count ?? 0
+      packets += f.packet_count ?? 0
+      srcIps.add(f.five_tuple.src_ip)
+      dstIps.add(f.five_tuple.dst_ip)
+      if (f.direction === 'inbound') inbound++
+    }
+    return {
+      key: p.key,
+      name: p.label,
+      icon: p.icon,
+      flows: flows.length,
+      bytes,
+      packets,
+      srcIps: srcIps.size,
+      dstIps: dstIps.size,
+      inbound,
+    }
+  })
 })
 const appBarData = computed(() => {
   const rows = store.ndpi?.protocols ?? []
@@ -519,6 +651,13 @@ const activeAppCount = computed(() => {
   return seen.size
 })
 const topAppName = computed(() => appPieData.value[0]?.name ?? '—')
+const uniqueSrcIps = computed(() => {
+  const ips = new Set<string>()
+  for (const f of allFlows.value) {
+    ips.add(f.five_tuple.src_ip)
+  }
+  return ips.size
+})
 
 // ── DNS 数据 ──
 const dnsMode = ref<Mode>('live')
@@ -678,6 +817,14 @@ const sshTableRows = computed(() => {
   if (!q) return sshRows.value
   return sshRows.value.filter(r => [r.five_tuple.src_ip, r.five_tuple.dst_ip, r.host].filter(Boolean).join(' ').toLowerCase().includes(q))
 })
+function isSshFlow(f: Flow): boolean {
+  const ap = (f.app_proto || '').toUpperCase()
+  const mp = (f.master_proto || '').toUpperCase()
+  if (ap.includes('SSH') || mp.includes('SSH')) return true
+  if (f.five_tuple.dst_port === 22 || f.five_tuple.src_port === 22) return true
+  return false
+}
+
 async function reloadSsh() {
   sshLoading.value = true
   try {
@@ -686,10 +833,10 @@ async function reloadSsh() {
       const params: HistoryQuery = { since: sshRange.value[0], until: sshRange.value[1], q: 'SSH', limit: 200 }
       const env = await api.historyFlows(params)
       if (env.disabled) { chDisabled.value = true; sshMode.value = 'live'; reloadSsh(); return }
-      sshRows.value = env.items.filter(f => (f.app_proto || f.master_proto || '').toUpperCase().includes('SSH'))
+      sshRows.value = env.items.filter(f => isSshFlow(f))
     } else {
       const flows = await api.recentFlows(500)
-      sshRows.value = flows.filter(f => (f.app_proto || f.master_proto || '').toUpperCase().includes('SSH'))
+      sshRows.value = flows.filter(f => isSshFlow(f))
     }
   } catch { sshRows.value = [] } finally { sshLoading.value = false }
 }
@@ -709,7 +856,7 @@ const sshStatsComputed = computed(() => {
 interface ProtoTabDef { key: string; label: string; ports: number[]; protos: string[]; icon: any }
 const PROTO_TABS: ProtoTabDef[] = [
   { key: 'ftp',        label: 'FTP',        ports: [20, 21],         protos: ['FTP', 'FTP_DATA', 'FTP_CONTROL'], icon: DataLine },
-  { key: 'sftp',       label: 'SFTP',       ports: [22],             protos: ['SFTP'],            icon: Lock },
+  { key: 'sftp',       label: 'SFTP',       ports: [],               protos: ['SFTP'],            icon: Lock },
   { key: 'tftp',       label: 'TFTP',       ports: [69],             protos: ['TFTP'],            icon: DataLine },
   { key: 'telnet',     label: 'Telnet',     ports: [23],             protos: ['TELNET'],          icon: Monitor },
   { key: 'rdp',        label: 'RDP',        ports: [3389],           protos: ['RDP'],             icon: Monitor },
@@ -772,9 +919,6 @@ function protoStat(p: ProtoTabDef): ProtoStatResult {
   return { flows: flows.length, bytes, packets, srcIps: srcIps.size, dstIps: dstIps.size }
 }
 
-// 总览表数据
-const overviewTableRows = computed(() => allFlows.value.slice(0, 200))
-
 async function loadAllFlows() {
   allFlowsLoading.value = true
   try { allFlows.value = await api.recentFlows(500) } catch { /* ignore */ } finally { allFlowsLoading.value = false }
@@ -818,7 +962,7 @@ const onResize = () => { pieChart?.resize(); barChart?.resize() }
 
 onMounted(() => {
   initPie(); initBar(); rebuildPie(); rebuildBar()
-  void loadAllFlows()
+  void preloadOverview()
   window.addEventListener('resize', onResize)
   // Auto-load data for tab specified via route meta or query param
   if (resolveTab() !== 'overview') onTabChange()
@@ -842,10 +986,7 @@ watch(appBarData, rebuildBar, { deep: true })
 .app-tabs :deep(.el-tabs__header) { margin-bottom: 12px; }
 .app-tabs :deep(.el-tabs__nav-wrap)::after { display: none; }
 .app-tabs :deep(.el-tabs__nav-wrap) { overflow: visible !important; }
-.app-tabs :deep(.el-tabs__nav-scroll) { overflow: visible !important; }
-.app-tabs :deep(.el-tabs__nav) { flex-wrap: wrap !important; display: flex !important; white-space: normal !important; }
-.app-tabs :deep(.el-tabs__nav-next), .app-tabs :deep(.el-tabs__nav-prev) { display: none !important; }
-.tab-label { display: inline-flex; align-items: center; gap: 6px; }
+.app-tabs :deep(.el-tabs__header) { display: none !important; }
 .tab-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .pager { margin-top: 12px; display: flex; justify-content: flex-end; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -886,4 +1027,29 @@ watch(appBarData, rebuildBar, { deep: true })
   color: var(--el-text-color-secondary);
   margin-top: 2px;
 }
+.proto-col { margin-bottom: 14px; box-sizing: border-box; }
+.proto-card {
+  border: 1px solid var(--el-border-color-light, #e4e7ed);
+  border-radius: 10px;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: box-shadow .2s, border-color .2s;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+.proto-card:hover { box-shadow: 0 2px 12px rgba(0,0,0,.08); border-color: var(--el-color-primary-light-5, #a0cfff); }
+.proto-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.proto-ico { font-size: 18px; }
+.proto-card-title { font-weight: 700; font-size: 15px; flex: 1; }
+.proto-card-dns .proto-ico { color: #22c55e; }
+.proto-card-http .proto-ico { color: #3b82f6; }
+.proto-card-tls .proto-ico { color: #f59e0b; }
+.proto-card-ssh .proto-ico { color: #8b5cf6; }
+.proto-card-other .proto-ico { color: #06b6d4; }
+.proto-card-body { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.proto-metric { display: flex; justify-content: space-between; align-items: center; font-size: 12px; line-height: 22px; }
+.pm-label { color: var(--el-text-color-secondary); flex-shrink: 0; }
+.pm-value { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; margin-left: 8px; }
 </style>

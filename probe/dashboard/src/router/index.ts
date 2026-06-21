@@ -228,12 +228,6 @@ const router = createRouter({
 
     // ── 8. 运维管理 ──────────────────────────────────────────────────
     {
-      path: '/ops/health',
-      name: 'ops-health',
-      component: () => import('@/views/OpsHealthView.vue'),
-      meta: { title: '运维管理 — 探针健康' },
-    },
-    {
       path: '/ops/database',
       name: 'ops-database',
       component: () => import('@/views/OpsDbHealthView.vue'),

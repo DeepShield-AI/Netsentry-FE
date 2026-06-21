@@ -158,6 +158,7 @@ func (c *HTTPCorrelator) handleRequest(s *model.Session) {
 	tx := &model.HTTPTransaction{
 		RequestTimestamp: s.Timestamp,
 		ClientIP:         k.clientIP,
+		ClientPort:       k.clientPort,
 		ServerIP:         k.serverIP,
 		ServerPort:       k.serverPort,
 		Method:           s.Method,
@@ -190,6 +191,7 @@ func (c *HTTPCorrelator) handleResponse(s *model.Session) {
 			RequestTimestamp:    s.Timestamp,
 			ResponseTimestamp:   s.Timestamp,
 			ClientIP:            k.clientIP,
+			ClientPort:          k.clientPort,
 			ServerIP:            k.serverIP,
 			ServerPort:          k.serverPort,
 			StatusCode:          s.StatusCode,

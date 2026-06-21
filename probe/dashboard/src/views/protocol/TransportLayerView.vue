@@ -108,21 +108,31 @@
         <el-table-column prop="timestamp" label="时间" width="170" sortable>
           <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
         </el-table-column>
-        <el-table-column label="L4" width="62" align="center">
+        <el-table-column label="类型" width="62" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="l4TagType(row.five_tuple.protocol)" disable-transitions>
               {{ row.five_tuple.protocol }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="源地址" min-width="155">
+        <el-table-column label="源地址" min-width="130" align="center">
           <template #default="{ row }">
-            <span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}<span class="port">:{{ row.five_tuple.src_port }}</span></span>
+            <span class="mono xs">{{ prettyIP(row.five_tuple.src_ip) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="目的地址" min-width="155">
+        <el-table-column label="源端口" width="70" align="center">
           <template #default="{ row }">
-            <span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}<span class="port">:{{ row.five_tuple.dst_port }}</span></span>
+            <span class="mono xs port">{{ row.five_tuple.src_port }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="目的地址" min-width="130" align="center">
+          <template #default="{ row }">
+            <span class="mono xs">{{ prettyIP(row.five_tuple.dst_ip) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="目的端口" width="70" align="center">
+          <template #default="{ row }">
+            <span class="mono xs port">{{ row.five_tuple.dst_port }}</span>
           </template>
         </el-table-column>
         <el-table-column label="加密" width="60" align="center">
@@ -131,7 +141,7 @@
             <span v-else class="enc-no">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="应用协议" width="120">
+        <el-table-column label="应用协议" width="120" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.app_proto || row.master_proto" size="small" type="success" disable-transitions>
               {{ row.app_proto || row.master_proto }}

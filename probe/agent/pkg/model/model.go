@@ -157,6 +157,7 @@ type DNSTransaction struct {
 	ResponseTimestamp time.Time `json:"response_ts,omitempty" ts_type:"string"`
 	LatencyMs         float64   `json:"latency_ms,omitempty"` // 0 if Timeout
 	ClientIP          string    `json:"client_ip"`
+	ClientPort        uint16    `json:"client_port"`
 	ServerIP          string    `json:"server_ip"`
 	ServerPort        uint16    `json:"server_port"`
 	TxID              uint16    `json:"txid"`
@@ -179,6 +180,7 @@ type HTTPTransaction struct {
 	ResponseTimestamp   time.Time `json:"response_ts,omitempty" ts_type:"string"`
 	LatencyMs           float64   `json:"latency_ms,omitempty"` // 0 if Timeout
 	ClientIP            string    `json:"client_ip"`
+	ClientPort          uint16    `json:"client_port"`
 	ServerIP            string    `json:"server_ip"`
 	ServerPort          uint16    `json:"server_port"`
 	Method              string    `json:"method"`

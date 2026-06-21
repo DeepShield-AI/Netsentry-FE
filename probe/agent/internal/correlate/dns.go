@@ -161,6 +161,7 @@ func (c *DNSCorrelator) insertQuery(s *model.Session) {
 	tx := &model.DNSTransaction{
 		QueryTimestamp: s.Timestamp,
 		ClientIP:       clientIP,
+		ClientPort:     s.FiveTuple.SrcPort,
 		ServerIP:       serverIP,
 		ServerPort:     s.FiveTuple.DstPort,
 		TxID:           s.DNSTxID,
@@ -194,6 +195,7 @@ func (c *DNSCorrelator) handleResponse(s *model.Session) {
 			QueryTimestamp:    s.Timestamp,
 			ResponseTimestamp: s.Timestamp,
 			ClientIP:          k.clientIP,
+			ClientPort:        k.clientPort,
 			ServerIP:          k.serverIP,
 			ServerPort:        k.serverPort,
 			TxID:              s.DNSTxID,

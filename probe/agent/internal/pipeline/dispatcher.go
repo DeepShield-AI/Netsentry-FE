@@ -477,6 +477,16 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	cat := intel.NdpiCategory(f.Category)
 	final := f.NdpiFlags&ipc.NdpiFlagFinal != 0
 
+	// Port-based fallback: when nDPI couldn't classify (e.g. long-lived
+	// connections that started before capture), infer app_proto from
+	// well-known ports so the dashboard protocol distribution and protocol
+	// tabs still surface these flows.
+	if master == "" && app == "" {
+		if ph := portHeuristic(ft.SrcPort, ft.DstPort); ph != "" {
+			app = ph
+		}
+	}
+
 	durMs := uint32(0)
 	if f.LastSeenNs > f.FirstSeenNs {
 		durMs = uint32((f.LastSeenNs - f.FirstSeenNs) / 1_000_000)
@@ -489,7 +499,7 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		PacketCount: f.Packets,
 		BytesCount:  f.Bytes,
 		DurationMs:  durMs,
-		SessionType: sessionTypeFromProto(master, app, ft.Protocol),
+		SessionType: sessionTypeFromProto(master, app, ft.Protocol, ft.SrcPort, ft.DstPort),
 		MasterProto: master,
 		AppProto:    app,
 		Category:    cat,
@@ -620,7 +630,7 @@ func protoName(p uint8) string {
 // sessionTypeFromProto picks the high-level family used in
 // session_flows.session_type. Prefers nDPI master/app when available;
 // falls back to L4 proto otherwise.
-func sessionTypeFromProto(master, app, l4 string) string {
+func sessionTypeFromProto(master, app, l4 string, srcPort, dstPort uint16) string {
 	switch {
 	case master == "TLS" || app == "TLS":
 		return "TLS"
@@ -635,8 +645,71 @@ func sessionTypeFromProto(master, app, l4 string) string {
 	case app != "" && app != "UNKNOWN":
 		return app
 	default:
+		// Port-based heuristic fallback for flows nDPI couldn't classify
+		// (e.g. long-lived connections that started before capture).
+		if p := portHeuristic(srcPort, dstPort); p != "" {
+			return p
+		}
 		return "Other"
 	}
+}
+
+// portHeuristic maps well-known ports to protocol family names.
+// Returns "" if neither port matches a known service.
+func portHeuristic(srcPort, dstPort uint16) string {
+	// Pick the server side (well-known port is usually dst, but can be src
+	// for inbound flows where the remote server initiated).
+	p := dstPort
+	if isWellKnownPort(srcPort) && !isWellKnownPort(dstPort) {
+		p = srcPort
+	}
+	switch p {
+	case 22:
+		return "SSH"
+	case 23:
+		return "Telnet"
+	case 21:
+		return "FTP"
+	case 25, 465, 587:
+		return "SMTP"
+	case 110, 995:
+		return "POP3"
+	case 143, 993:
+		return "IMAP"
+	case 3389:
+		return "RDP"
+	case 3306:
+		return "MySQL"
+	case 5432:
+		return "PostgreSQL"
+	case 6379:
+		return "Redis"
+	case 27017:
+		return "MongoDB"
+	case 1433:
+		return "MSSQL"
+	case 5900:
+		return "VNC"
+	case 88:
+		return "Kerberos"
+	case 389, 636:
+		return "LDAP"
+	case 1812, 1813:
+		return "RADIUS"
+	case 5060, 5061:
+		return "SIP"
+	case 1883, 8883:
+		return "MQTT"
+	case 5672:
+		return "AMQP"
+	default:
+		return ""
+	}
+}
+
+func isWellKnownPort(p uint16) bool {
+	return p < 1024 || p == 1883 || p == 3306 || p == 3389 || p == 5432 ||
+		p == 5672 || p == 5900 || p == 6379 || p == 8883 || p == 27017
 }
 
 // OnHeartbeat 记录最近一次 worker 心跳，用于健康监测。

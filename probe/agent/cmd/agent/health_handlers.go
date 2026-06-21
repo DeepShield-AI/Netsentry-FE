@@ -44,6 +44,7 @@ type HealthSnapshot struct {
 
 	// Agent
 	AgentAlive        bool   `json:"agent_alive"`
+	ClickHouseAlive   bool   `json:"clickhouse_alive"`
 	StorePushed       uint64 `json:"store_pushed"`
 	StoreDropped      uint64 `json:"store_dropped"`
 	StoreInserted     uint64 `json:"store_inserted"`
@@ -171,6 +172,13 @@ func (hc *HealthCollector) collect() HealthSnapshot {
 		snap.StoreInserted = ss.Inserted.Load()
 		snap.StoreBatchFail = ss.BatchFail.Load()
 		snap.StoreBackpressure = ss.BackpressureHits.Load()
+	}
+
+	// ClickHouse alive check
+	if hc.chQuery != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		snap.ClickHouseAlive = hc.chQuery.Ping(ctx) == nil
+		cancel()
 	}
 
 	// System memory
