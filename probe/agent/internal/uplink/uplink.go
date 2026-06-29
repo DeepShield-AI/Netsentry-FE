@@ -27,14 +27,14 @@ import (
 
 // Config controls the uplink HTTP client behaviour.
 type Config struct {
-	ServerURL string        // e.g. "http://172.19.108.186:30417"
-	APIKey    string        // X-Api-Key header value
-	AgentID   uint32        // allocated by the server at registration
-	OrgID     uint16        // org scope (defaults to 1)
-	ProbeID   string        // local probe identifier
+	ServerURL string // e.g. "http://172.19.108.186:30417"
+	APIKey    string // X-Api-Key header value
+	AgentID   uint32 // allocated by the server at registration
+	OrgID     uint16 // org scope (defaults to 1)
+	ProbeID   string // local probe identifier
 
 	// Batching
-	BatchRows    int           // max rows per table before flush (default 500)
+	BatchRows     int           // max rows per table before flush (default 500)
 	FlushInterval time.Duration // max time between flushes (default 5s)
 
 	// HTTP
@@ -46,10 +46,12 @@ type Config struct {
 
 // Client sends probe data batches to the ZeroTrace Server.
 type Client struct {
-	cfg     Config
-	http    *http.Client
-	sent    atomic.Uint64
-	failed  atomic.Uint64
+	cfg            Config
+	http           *http.Client
+	sent           atomic.Uint64
+	failed         atomic.Uint64
+	totalBytesSent atomic.Uint64
+	lastSentBytes  atomic.Uint64
 }
 
 // NewClient creates an HTTP uplink client. The URL should include the scheme
@@ -101,6 +103,7 @@ func (c *Client) SendProbeData(ctx context.Context, tables map[string][]map[stri
 	url := c.cfg.ServerURL + "/api/v1/probe/data"
 
 	var bodyReader io.Reader = bytes.NewReader(body)
+	actualLen := len(body)
 	if c.cfg.Gzip {
 		var gz bytes.Buffer
 		gw := gzip.NewWriter(&gz)
@@ -111,6 +114,7 @@ func (c *Client) SendProbeData(ctx context.Context, tables map[string][]map[stri
 			return fmt.Errorf("gzip close: %w", err)
 		}
 		bodyReader = &gz
+		actualLen = gz.Len()
 	}
 
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bodyReader)
@@ -137,6 +141,8 @@ func (c *Client) SendProbeData(ctx context.Context, tables map[string][]map[stri
 	}
 
 	c.sent.Add(1)
+	c.lastSentBytes.Store(uint64(actualLen))
+	c.totalBytesSent.Add(uint64(actualLen))
 	return nil
 }
 
@@ -145,6 +151,12 @@ func (c *Client) Sent() uint64 { return c.sent.Load() }
 
 // Failed returns the number of failed upload attempts.
 func (c *Client) Failed() uint64 { return c.failed.Load() }
+
+// TotalBytesSent returns the total bytes sent across all successful uploads.
+func (c *Client) TotalBytesSent() uint64 { return c.totalBytesSent.Load() }
+
+// LastSentBytes returns the bytes sent in the most recent successful upload.
+func (c *Client) LastSentBytes() uint64 { return c.lastSentBytes.Load() }
 
 // SetAgentID updates the agent ID after registration.
 func (c *Client) SetAgentID(id uint32) {

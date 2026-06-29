@@ -466,6 +466,20 @@ export interface Session {
   direction?: 'inbound' | 'outbound' | 'internal' | 'unknown'
 }
 
+// Uplink per-table stats
+export interface TableStat {
+  table: string
+  rows_pushed: number
+  rows_sent: number
+  rows_failed: number
+  flush_success: number
+  flush_failed: number
+  bytes_sent: number
+  pending: number
+  last_error?: string
+  last_flush_at?: string
+}
+
 // Uplink status — GET /api/uplink/status
 export interface UplinkStatus {
   connected: boolean
@@ -484,6 +498,11 @@ export interface UplinkStatus {
   flush_interval_s: number
   gzip: boolean
   error?: string
+  upload_policy?: Record<string, string>
+  aggregator_buckets?: number
+  aggregator_window_s?: number
+  total_bytes_sent?: number
+  table_stats?: TableStat[]
 }
 
 // Uplink connect request — POST /api/uplink/connect

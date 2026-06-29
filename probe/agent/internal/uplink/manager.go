@@ -71,6 +71,8 @@ type UplinkStatus struct {
 	UploadPolicy       map[string]string `json:"upload_policy,omitempty"`
 	AggregatorBuckets  int               `json:"aggregator_buckets,omitempty"`
 	AggregatorWindowS  int               `json:"aggregator_window_s,omitempty"`
+	TotalBytesSent     uint64            `json:"total_bytes_sent,omitempty"`
+	TableStats         []TableStat       `json:"table_stats,omitempty"`
 }
 
 // ConnectRequest is the JSON body for POST /api/uplink/connect.
@@ -283,6 +285,7 @@ func (m *Manager) Status() UplinkStatus {
 		st.OrgID = cfg.OrgID
 		st.SentBatches = m.client.Sent()
 		st.FailedBatches = m.client.Failed()
+		st.TotalBytesSent = m.client.TotalBytesSent()
 		st.BatchRows = cfg.BatchRows
 		st.FlushIntervalS = int(cfg.FlushInterval.Seconds())
 		st.Gzip = cfg.Gzip
@@ -321,6 +324,11 @@ func (m *Manager) Status() UplinkStatus {
 		buckets, _ := m.aggregator.Stats()
 		st.AggregatorBuckets = buckets
 		st.AggregatorWindowS = int(m.aggregator.window.Seconds())
+	}
+
+	// Per-table stats
+	if m.batcher != nil {
+		st.TableStats = m.batcher.TableStats()
 	}
 
 	return st

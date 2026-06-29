@@ -60,8 +60,8 @@
       </el-col>
       <el-col :xs="24" :sm="12" :md="6">
         <el-card shadow="never" class="kpi-card">
-          <div class="kpi-label">心跳间隔</div>
-          <div class="kpi-value">{{ status.heartbeat_interval_s }}s</div>
+          <div class="kpi-label">总上传量</div>
+          <div class="kpi-value-sm">{{ formatBytes(status.total_bytes_sent || 0) }}</div>
         </el-card>
       </el-col>
       <el-col :xs="24" :sm="12" :md="6">
@@ -69,6 +69,34 @@
           <div class="kpi-label">上次心跳</div>
           <div class="kpi-value-sm" :class="{ 'text-danger': status.heartbeat_error }">{{ heartbeatLabel }}</div>
           <div v-if="status.heartbeat_error" class="kpi-error">{{ status.heartbeat_error }}</div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- ── Summary KPI row 2 ──────────────────────────────────────────── -->
+    <el-row :gutter="14" class="kpi-row" v-if="status?.connected">
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">总行数推送</div>
+          <div class="kpi-value-sm">{{ formatNum(totalRowsPushed) }}</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">总行数发送成功</div>
+          <div class="kpi-value-sm" :class="{ 'text-success': totalRowsSent > 0 }">{{ formatNum(totalRowsSent) }}</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">总行数发送失败</div>
+          <div class="kpi-value-sm" :class="{ 'text-danger': totalRowsFailed > 0 }">{{ formatNum(totalRowsFailed) }}</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">待发送队列</div>
+          <div class="kpi-value-sm" :class="{ 'text-warning': totalPending > 0 }">{{ formatNum(totalPending) }}</div>
         </el-card>
       </el-col>
     </el-row>
@@ -86,6 +114,52 @@
         <el-descriptions-item label="批量行数">{{ status.batch_rows }}</el-descriptions-item>
         <el-descriptions-item label="刷新间隔">{{ status.flush_interval_s }}s</el-descriptions-item>
       </el-descriptions>
+    </el-card>
+
+    <!-- ── Per-table upload stats ──────────────────────────────────────── -->
+    <el-card shadow="never" class="detail-card" v-if="status?.connected && status.table_stats?.length">
+      <template #header><span>数据上传明细</span></template>
+      <el-table :data="status.table_stats" stripe size="small" :default-sort="{ prop: 'rows_pushed', order: 'descending' }">
+        <el-table-column prop="table" label="数据表" min-width="140" sortable>
+          <template #default="{ row }">
+            <span class="mono">{{ row.table }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="rows_pushed" label="推送行数" width="100" sortable :formatter="numFmt" />
+        <el-table-column prop="rows_sent" label="成功行数" width="100" sortable :formatter="numFmt">
+          <template #default="{ row }">
+            <span :class="{ 'text-success': row.rows_sent > 0 }">{{ formatNum(row.rows_sent) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="rows_failed" label="失败行数" width="100" sortable :formatter="numFmt">
+          <template #default="{ row }">
+            <span :class="{ 'text-danger': row.rows_failed > 0 }">{{ formatNum(row.rows_failed) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="flush_success" label="成功批次" width="90" sortable :formatter="numFmt" />
+        <el-table-column prop="flush_failed" label="失败批次" width="90" sortable :formatter="numFmt">
+          <template #default="{ row }">
+            <span :class="{ 'text-danger': row.flush_failed > 0 }">{{ row.flush_failed }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="bytes_sent" label="已传字节" width="100" sortable :formatter="bytesFmt" />
+        <el-table-column prop="pending" label="待发" width="70" sortable>
+          <template #default="{ row }">
+            <span :class="{ 'text-warning': row.pending > 0 }">{{ row.pending }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="last_flush_at" label="上次发送" width="140" sortable>
+          <template #default="{ row }">
+            {{ row.last_flush_at ? formatTime(row.last_flush_at) : '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="last_error" label="错误" min-width="200">
+          <template #default="{ row }">
+            <span v-if="row.last_error" class="text-danger xs">{{ row.last_error }}</span>
+            <span v-else class="text-muted">—</span>
+          </template>
+        </el-table-column>
+      </el-table>
     </el-card>
 
     <!-- ── Connect dialog ─────────────────────────────────────────────── -->
@@ -127,7 +201,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh, Link, Delete } from '@element-plus/icons-vue'
 import { CircleCheckFilled, CircleCloseFilled } from '@element-plus/icons-vue'
 import { api } from '@/api/client'
-import type { UplinkStatus, UplinkConnectRequest } from '@/api/types'
+import type { UplinkStatus, UplinkConnectRequest, TableStat } from '@/api/types'
 
 const status = ref<UplinkStatus | null>(null)
 const showConnectDialog = ref(false)
@@ -194,6 +268,47 @@ const heartbeatLabel = computed(() => {
   if (age < 60) return `${age} 秒前`
   return `${Math.floor(age / 60)} 分钟前`
 })
+
+const totalRowsPushed = computed(() =>
+  status.value?.table_stats?.reduce((s, t) => s + t.rows_pushed, 0) || 0
+)
+const totalRowsSent = computed(() =>
+  status.value?.table_stats?.reduce((s, t) => s + t.rows_sent, 0) || 0
+)
+const totalRowsFailed = computed(() =>
+  status.value?.table_stats?.reduce((s, t) => s + t.rows_failed, 0) || 0
+)
+const totalPending = computed(() =>
+  status.value?.table_stats?.reduce((s, t) => s + t.pending, 0) || 0
+)
+
+function formatNum(n: number): string {
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K'
+  return String(n)
+}
+
+function formatBytes(n: number): string {
+  if (n >= 1_073_741_824) return (n / 1_073_741_824).toFixed(2) + ' GiB'
+  if (n >= 1_048_576) return (n / 1_048_576).toFixed(1) + ' MiB'
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KiB'
+  return n + ' B'
+}
+
+function formatTime(ts: string): string {
+  const d = new Date(ts)
+  const age = Math.max(0, Math.round((nowTick.value - d.getTime()) / 1000))
+  if (age < 60) return `${age}秒前`
+  if (age < 3600) return `${Math.floor(age / 60)}分钟前`
+  return d.toLocaleTimeString('zh-CN')
+}
+
+function numFmt(_row: any, _col: any, val: number) {
+  return formatNum(val)
+}
+function bytesFmt(_row: any, _col: any, val: number) {
+  return formatBytes(val)
+}
 
 onMounted(() => {
   fetchStatus()
@@ -282,6 +397,21 @@ export default {}
 }
 .text-danger {
   color: #ef4444;
+}
+.text-success {
+  color: #22c55e;
+}
+.text-warning {
+  color: #d97706;
+}
+.text-muted {
+  color: var(--el-text-color-secondary);
+}
+.mono {
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+.xs {
+  font-size: 11px;
 }
 
 .detail-card {
