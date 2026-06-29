@@ -95,6 +95,21 @@ type AgentConfig struct {
 		IgnorePorts   []int `yaml:"ignore_ports"`
 	} `yaml:"flow_filter"`
 
+	// ZeroTrace controls the uplink to the ZeroTrace / DeepShield Server.
+	// When Enabled is true, the agent registers with the server, sends
+	// periodic heartbeats, and mirrors all data to the server via
+	// /api/v1/probe/data in addition to writing locally.
+	ZeroTrace struct {
+		Enabled            bool   `yaml:"enabled"`
+		ServerURL          string `yaml:"server_url"`
+		APIKey             string `yaml:"api_key"`
+		OrgID              uint16 `yaml:"org_id"`
+		BatchRows          int    `yaml:"batch_rows"`
+		FlushIntervalS     int    `yaml:"flush_interval_s"`
+		HeartbeatIntervalS int    `yaml:"heartbeat_interval_s"`
+		Gzip               bool   `yaml:"gzip"`
+	} `yaml:"zerotrace"`
+
 	Store struct {
 		L2Frames   bool `yaml:"l2_frames"`
 		ClickHouse struct {
@@ -171,6 +186,15 @@ func DefaultAgentConfig() AgentConfig {
 	c.FlowFilter.Enabled = true
 	c.FlowFilter.TCPMinPackets = 3
 	c.FlowFilter.TCPMinBytes = 0
+
+	c.ZeroTrace.Enabled = false
+	c.ZeroTrace.ServerURL = ""
+	c.ZeroTrace.APIKey = ""
+	c.ZeroTrace.OrgID = 1
+	c.ZeroTrace.BatchRows = 500
+	c.ZeroTrace.FlushIntervalS = 5
+	c.ZeroTrace.HeartbeatIntervalS = 30
+	c.ZeroTrace.Gzip = true
 
 	c.Store.L2Frames = true
 	c.Store.ClickHouse.Endpoint = "tcp://127.0.0.1:9000"
@@ -251,6 +275,10 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 		Flowfeat struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"flowfeat"`
+		ZeroTrace struct {
+			Enabled *bool `yaml:"enabled"`
+			Gzip    *bool `yaml:"gzip"`
+		} `yaml:"zerotrace"`
 	}
 	if err := yaml.Unmarshal(data, &b); err == nil {
 		if b.Store.L2Frames != nil {
@@ -261,6 +289,12 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 		}
 		if b.Flowfeat.Enabled != nil {
 			cfg.Flowfeat.Enabled = *b.Flowfeat.Enabled
+		}
+		if b.ZeroTrace.Enabled != nil {
+			cfg.ZeroTrace.Enabled = *b.ZeroTrace.Enabled
+		}
+		if b.ZeroTrace.Gzip != nil {
+			cfg.ZeroTrace.Gzip = *b.ZeroTrace.Gzip
 		}
 	}
 	return cfg, nil
@@ -315,6 +349,26 @@ func mergeAgentConfig(c, f *AgentConfig) {
 
 	// store.l2_frames and store.retention.enabled (bools) are handled
 	// separately via a pointer overlay in loadAgentConfig.
+
+	// ZeroTrace uplink
+	if f.ZeroTrace.ServerURL != "" {
+		c.ZeroTrace.ServerURL = f.ZeroTrace.ServerURL
+	}
+	if f.ZeroTrace.APIKey != "" {
+		c.ZeroTrace.APIKey = f.ZeroTrace.APIKey
+	}
+	if f.ZeroTrace.OrgID > 0 {
+		c.ZeroTrace.OrgID = f.ZeroTrace.OrgID
+	}
+	if f.ZeroTrace.BatchRows > 0 {
+		c.ZeroTrace.BatchRows = f.ZeroTrace.BatchRows
+	}
+	if f.ZeroTrace.FlushIntervalS > 0 {
+		c.ZeroTrace.FlushIntervalS = f.ZeroTrace.FlushIntervalS
+	}
+	if f.ZeroTrace.HeartbeatIntervalS > 0 {
+		c.ZeroTrace.HeartbeatIntervalS = f.ZeroTrace.HeartbeatIntervalS
+	}
 
 	str(&c.Store.ClickHouse.Endpoint, f.Store.ClickHouse.Endpoint)
 	str(&c.Store.ClickHouse.Database, f.Store.ClickHouse.Database)
@@ -466,6 +520,16 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 		Dashboard struct {
 			DistDir string `yaml:"dist_dir"`
 		} `yaml:"dashboard"`
+		ZeroTrace struct {
+			Enabled            bool   `yaml:"enabled"`
+			ServerURL          string `yaml:"server_url"`
+			APIKey             string `yaml:"api_key"`
+			OrgID              uint16 `yaml:"org_id"`
+			BatchRows          int    `yaml:"batch_rows"`
+			FlushIntervalS     int    `yaml:"flush_interval_s"`
+			HeartbeatIntervalS int    `yaml:"heartbeat_interval_s"`
+			Gzip               bool   `yaml:"gzip"`
+		} `yaml:"zerotrace"`
 	}
 	if err := yaml.Unmarshal(data, &u); err != nil {
 		return cfg, fmt.Errorf("parse unified config: %w", err)
@@ -609,5 +673,26 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	if u.FlowFeat.FFTTopN > 0 {
 		cfg.Flowfeat.FFTTopN = u.FlowFeat.FFTTopN
 	}
+	// ZeroTrace uplink
+	cfg.ZeroTrace.Enabled = u.ZeroTrace.Enabled
+	if u.ZeroTrace.ServerURL != "" {
+		cfg.ZeroTrace.ServerURL = u.ZeroTrace.ServerURL
+	}
+	if u.ZeroTrace.APIKey != "" {
+		cfg.ZeroTrace.APIKey = u.ZeroTrace.APIKey
+	}
+	if u.ZeroTrace.OrgID > 0 {
+		cfg.ZeroTrace.OrgID = u.ZeroTrace.OrgID
+	}
+	if u.ZeroTrace.BatchRows > 0 {
+		cfg.ZeroTrace.BatchRows = u.ZeroTrace.BatchRows
+	}
+	if u.ZeroTrace.FlushIntervalS > 0 {
+		cfg.ZeroTrace.FlushIntervalS = u.ZeroTrace.FlushIntervalS
+	}
+	if u.ZeroTrace.HeartbeatIntervalS > 0 {
+		cfg.ZeroTrace.HeartbeatIntervalS = u.ZeroTrace.HeartbeatIntervalS
+	}
+	cfg.ZeroTrace.Gzip = u.ZeroTrace.Gzip
 	return cfg, nil
 }

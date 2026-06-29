@@ -28,6 +28,7 @@ import (
 	"siteguard/probe/agent/internal/pipeline"
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
+	"siteguard/probe/agent/internal/uplink"
 	"siteguard/probe/agent/pkg/model"
 )
 
@@ -160,6 +161,41 @@ func main() {
 				"queue", cfg.Store.ClickHouse.QueueCap, "batch", cfg.Store.ClickHouse.BatchRows,
 				"flush", cfg.flushInterval())
 		}
+	}
+
+	// ─── ZeroTrace uplink (optional) ─────────────────────────────────────
+	// When zerotrace.enabled is true, wrap the local store with a TeeStore
+	// that mirrors data to the ZeroTrace Server via HTTP. The agent also
+	// registers and sends periodic heartbeats.
+	var uplinkBatcher *uplink.Batcher
+	var uplinkHeartbeat *uplink.Heartbeat
+	if cfg.ZeroTrace.Enabled && cfg.ZeroTrace.ServerURL != "" {
+		uplinkClient := uplink.NewClient(uplink.Config{
+			ServerURL:     cfg.ZeroTrace.ServerURL,
+			APIKey:        cfg.ZeroTrace.APIKey,
+			OrgID:         cfg.ZeroTrace.OrgID,
+			ProbeID:       cfg.Agent.ProbeID,
+			BatchRows:     cfg.ZeroTrace.BatchRows,
+			FlushInterval: time.Duration(cfg.ZeroTrace.FlushIntervalS) * time.Second,
+			Timeout:       10 * time.Second,
+			Gzip:          cfg.ZeroTrace.Gzip,
+		})
+		uplinkBatcher = uplink.NewBatcher(uplinkClient, cfg.ZeroTrace.BatchRows,
+			time.Duration(cfg.ZeroTrace.FlushIntervalS)*time.Second)
+		st = uplink.NewTeeStore(st, uplinkBatcher, cfg.Agent.ProbeID)
+		uplinkHeartbeat = uplink.NewHeartbeat(uplink.HeartbeatConfig{
+			ServerURL: cfg.ZeroTrace.ServerURL,
+			APIKey:    cfg.ZeroTrace.APIKey,
+			ProbeID:   cfg.Agent.ProbeID,
+			Interval:  time.Duration(cfg.ZeroTrace.HeartbeatIntervalS) * time.Second,
+		}, uplinkClient)
+		slog.Info("uplink: enabled",
+			"server", cfg.ZeroTrace.ServerURL,
+			"probe_id", cfg.Agent.ProbeID,
+			"batch_rows", cfg.ZeroTrace.BatchRows,
+			"flush_interval", cfg.ZeroTrace.FlushIntervalS)
+	} else {
+		slog.Info("uplink: disabled")
 	}
 
 	// Alert rate-limiter: suppress identical (flow_hash, rule_id) alerts
@@ -379,6 +415,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// ─── ZeroTrace uplink goroutines ────────────────────────────────────
+	if uplinkBatcher != nil {
+		go uplinkBatcher.Run(ctx)
+	}
+	if uplinkHeartbeat != nil {
+		go uplinkHeartbeat.Run(ctx)
+	}
 
 	// ─── 数据库行数保留（max_rows）后台 janitor ───────────────────────────
 	// ClickHouse TTL 按时间裁剪；这里按"最多存储多少条目"裁剪：保留每张表最新

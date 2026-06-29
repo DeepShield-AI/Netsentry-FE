@@ -216,6 +216,25 @@ dashboard:
   # 构建产物目录（agent 从此目录 serve /ui/）
   dist_dir: "/root/SiteGuard/probe/dashboard/dist"
 
+# ─── ZeroTrace / DeepShield Server 对接 ────────────────────────────────────────
+zerotrace:
+  # 是否启用 uplink（注册 + 心跳 + 数据镜像到 DeepShield Server）
+  enabled: false
+  # DeepShield Server HTTP 地址
+  server_url: "http://172.19.108.186:30417"
+  # API Key（X-Api-Key 认证）
+  api_key: "sk-sg-probe-001"
+  # 组织 ID
+  org_id: 1
+  # 批量上传行数上限
+  batch_rows: 500
+  # 距上一批多久强制刷新（秒）
+  flush_interval_s: 5
+  # 心跳间隔（秒）
+  heartbeat_interval_s: 30
+  # 是否 gzip 压缩请求体
+  gzip: true
+
 # ─── 后续阶段（预留）─────────────────────────────────────────────────────────
 manager:
   endpoint: "grpc://127.0.0.1:7100"
