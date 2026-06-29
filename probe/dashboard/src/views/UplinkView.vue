@@ -1,0 +1,283 @@
+<template>
+  <div class="page">
+    <!-- ── Status banner ──────────────────────────────────────────────── -->
+    <el-card shadow="never" class="status-banner" :class="status?.connected ? 'connected' : 'disconnected'">
+      <div class="banner-inner">
+        <el-icon :size="40">
+          <CircleCheckFilled v-if="status?.connected" />
+          <CircleCloseFilled v-else />
+        </el-icon>
+        <div class="banner-text">
+          <div class="banner-title">
+            {{ status?.connected ? '已连接 DeepShield Server' : '未连接 DeepShield Server' }}
+          </div>
+          <div class="banner-sub" v-if="status?.connected">
+            {{ status.server_url }} · Agent ID: {{ status.agent_id }} · Probe: {{ status.probe_id }}
+          </div>
+          <div class="banner-sub" v-else>
+            点击下方"连接"按钮，或编辑 config.yaml 中的 zerotrace 段落来启用数据上送
+          </div>
+        </div>
+        <div class="banner-actions">
+          <el-button
+            v-if="!status?.connected"
+            type="primary"
+            :icon="Link"
+            @click="showConnectDialog = true"
+          >
+            连接 Server
+          </el-button>
+          <el-button
+            v-if="status?.connected"
+            type="danger"
+            plain
+            :icon="Delete"
+            :loading="disconnecting"
+            @click="handleDisconnect"
+          >
+            断开连接
+          </el-button>
+          <el-button :icon="Refresh" @click="fetchStatus">刷新</el-button>
+        </div>
+      </div>
+    </el-card>
+
+    <!-- ── KPI cards ──────────────────────────────────────────────────── -->
+    <el-row :gutter="14" class="kpi-row" v-if="status?.connected">
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">已发送批次</div>
+          <div class="kpi-value">{{ status.sent_batches }}</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">发送失败</div>
+          <div class="kpi-value" :class="{ 'text-danger': status.failed_batches > 0 }">
+            {{ status.failed_batches }}
+          </div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">心跳间隔</div>
+          <div class="kpi-value">{{ status.heartbeat_interval_s }}s</div>
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="12" :md="6">
+        <el-card shadow="never" class="kpi-card">
+          <div class="kpi-label">上次心跳</div>
+          <div class="kpi-value-sm">{{ heartbeatLabel }}</div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- ── Connection details ─────────────────────────────────────────── -->
+    <el-card shadow="never" class="detail-card" v-if="status?.connected">
+      <template #header><span>连接详情</span></template>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="Server URL">{{ status.server_url }}</el-descriptions-item>
+        <el-descriptions-item label="API Key">{{ status.api_key_masked }}</el-descriptions-item>
+        <el-descriptions-item label="Agent ID">{{ status.agent_id }}</el-descriptions-item>
+        <el-descriptions-item label="Probe ID">{{ status.probe_id }}</el-descriptions-item>
+        <el-descriptions-item label="组织 ID">{{ status.org_id }}</el-descriptions-item>
+        <el-descriptions-item label="Gzip 压缩">{{ status.gzip ? '启用' : '禁用' }}</el-descriptions-item>
+        <el-descriptions-item label="批量行数">{{ status.batch_rows }}</el-descriptions-item>
+        <el-descriptions-item label="刷新间隔">{{ status.flush_interval_s }}s</el-descriptions-item>
+      </el-descriptions>
+    </el-card>
+
+    <!-- ── Connect dialog ─────────────────────────────────────────────── -->
+    <el-dialog v-model="showConnectDialog" title="连接 DeepShield Server" width="520px">
+      <el-form label-width="140px" :model="connectForm">
+        <el-form-item label="Server URL" required>
+          <el-input v-model="connectForm.server_url" placeholder="http://172.19.108.186:30417" />
+        </el-form-item>
+        <el-form-item label="API Key" required>
+          <el-input v-model="connectForm.api_key" placeholder="sk-sg-probe-001" show-password />
+        </el-form-item>
+        <el-form-item label="组织 ID">
+          <el-input-number v-model="connectForm.org_id" :min="1" />
+        </el-form-item>
+        <el-form-item label="批量行数">
+          <el-input-number v-model="connectForm.batch_rows" :min="10" :max="10000" :step="100" />
+        </el-form-item>
+        <el-form-item label="刷新间隔(秒)">
+          <el-input-number v-model="connectForm.flush_interval_s" :min="1" :max="300" />
+        </el-form-item>
+        <el-form-item label="心跳间隔(秒)">
+          <el-input-number v-model="connectForm.heartbeat_interval_s" :min="5" :max="600" />
+        </el-form-item>
+        <el-form-item label="Gzip 压缩">
+          <el-switch v-model="connectForm.gzip" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showConnectDialog = false">取消</el-button>
+        <el-button type="primary" :loading="connecting" @click="handleConnect">连接</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh, Link, Delete } from '@element-plus/icons-vue'
+import { CircleCheckFilled, CircleCloseFilled } from '@element-plus/icons-vue'
+import { api } from '@/api/client'
+import type { UplinkStatus, UplinkConnectRequest } from '@/api/types'
+
+const status = ref<UplinkStatus | null>(null)
+const showConnectDialog = ref(false)
+const connecting = ref(false)
+const disconnecting = ref(false)
+const nowTick = ref(Date.now())
+
+const connectForm = ref<UplinkConnectRequest>({
+  server_url: 'http://172.19.108.186:30417',
+  api_key: '',
+  org_id: 1,
+  batch_rows: 500,
+  flush_interval_s: 5,
+  heartbeat_interval_s: 30,
+  gzip: true,
+})
+
+let pollTimer: number | null = null
+
+const fetchStatus = async () => {
+  try {
+    status.value = await api.uplinkStatus()
+  } catch (e) {
+    console.error('uplink status failed', e)
+  }
+}
+
+const handleConnect = async () => {
+  if (!connectForm.value.server_url || !connectForm.value.api_key) {
+    ElMessage.warning('请填写 Server URL 和 API Key')
+    return
+  }
+  connecting.value = true
+  try {
+    await api.uplinkConnect(connectForm.value)
+    ElMessage.success('已连接到 DeepShield Server')
+    showConnectDialog.value = false
+    await fetchStatus()
+  } catch (e: any) {
+    ElMessage.error('连接失败: ' + (e?.message ?? String(e)))
+  } finally {
+    connecting.value = false
+  }
+}
+
+const handleDisconnect = async () => {
+  disconnecting.value = true
+  try {
+    await api.uplinkDisconnect()
+    ElMessage.success('已断开连接')
+    await fetchStatus()
+  } catch (e: any) {
+    ElMessage.error('断开失败: ' + (e?.message ?? String(e)))
+  } finally {
+    disconnecting.value = false
+  }
+}
+
+const heartbeatLabel = computed(() => {
+  if (!status.value?.last_heartbeat) return '—'
+  const ts = new Date(status.value.last_heartbeat).getTime()
+  const age = Math.max(0, Math.round((nowTick.value - ts) / 1000))
+  if (age < 1) return '刚刚'
+  if (age < 60) return `${age} 秒前`
+  return `${Math.floor(age / 60)} 分钟前`
+})
+
+onMounted(() => {
+  fetchStatus()
+  pollTimer = window.setInterval(fetchStatus, 3000)
+  const tick = window.setInterval(() => (nowTick.value = Date.now()), 1000)
+  // store tick for cleanup
+  pollTimer = pollTimer! // keep poll
+  window._uplinkTick = tick
+})
+
+onBeforeUnmount(() => {
+  if (pollTimer) window.clearInterval(pollTimer)
+  if (window._uplinkTick) window.clearInterval(window._uplinkTick)
+})
+</script>
+
+<script lang="ts">
+// Global tick cleanup hack (avoid TS error for window property)
+declare global {
+  interface Window {
+    _uplinkTick?: number
+  }
+}
+export default {}
+</script>
+
+<style scoped>
+.status-banner {
+  margin-bottom: 16px;
+  border: none;
+}
+.status-banner.connected {
+  border-left: 4px solid #22c55e;
+}
+.status-banner.disconnected {
+  border-left: 4px solid #ef4444;
+}
+.banner-inner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.banner-text {
+  flex: 1;
+}
+.banner-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+.banner-sub {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-top: 4px;
+}
+.banner-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.kpi-row {
+  margin-bottom: 16px;
+}
+.kpi-card {
+  text-align: center;
+  padding: 8px 0;
+}
+.kpi-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.kpi-value {
+  font-size: 28px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+.kpi-value-sm {
+  font-size: 16px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+.text-danger {
+  color: #ef4444;
+}
+
+.detail-card {
+  margin-bottom: 16px;
+}
+</style>

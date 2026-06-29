@@ -163,39 +163,40 @@ func main() {
 		}
 	}
 
-	// ─── ZeroTrace uplink (optional) ─────────────────────────────────────
-	// When zerotrace.enabled is true, wrap the local store with a TeeStore
-	// that mirrors data to the ZeroTrace Server via HTTP. The agent also
-	// registers and sends periodic heartbeats.
-	var uplinkBatcher *uplink.Batcher
-	var uplinkHeartbeat *uplink.Heartbeat
+	// ─── ZeroTrace uplink (optional, hot-connectable) ──────────────────
+	// The Manager wraps the local store and supports runtime connect/
+	// disconnect via HTTP API. When zerotrace.enabled is true in config,
+	// it auto-connects at startup. The dashboard can also trigger
+	// connect/disconnect via /api/uplink/connect and /api/uplink/disconnect.
+	uplinkStatePath := "/var/lib/siteguard/uplink_state.json"
+	uplinkManager = uplink.NewManager(st, cfg.Agent.ProbeID, uplinkStatePath)
 	if cfg.ZeroTrace.Enabled && cfg.ZeroTrace.ServerURL != "" {
-		uplinkClient := uplink.NewClient(uplink.Config{
-			ServerURL:     cfg.ZeroTrace.ServerURL,
-			APIKey:        cfg.ZeroTrace.APIKey,
-			OrgID:         cfg.ZeroTrace.OrgID,
-			ProbeID:       cfg.Agent.ProbeID,
-			BatchRows:     cfg.ZeroTrace.BatchRows,
-			FlushInterval: time.Duration(cfg.ZeroTrace.FlushIntervalS) * time.Second,
-			Timeout:       10 * time.Second,
-			Gzip:          cfg.ZeroTrace.Gzip,
-		})
-		uplinkBatcher = uplink.NewBatcher(uplinkClient, cfg.ZeroTrace.BatchRows,
-			time.Duration(cfg.ZeroTrace.FlushIntervalS)*time.Second)
-		st = uplink.NewTeeStore(st, uplinkBatcher, cfg.Agent.ProbeID)
-		uplinkHeartbeat = uplink.NewHeartbeat(uplink.HeartbeatConfig{
-			ServerURL: cfg.ZeroTrace.ServerURL,
-			APIKey:    cfg.ZeroTrace.APIKey,
-			ProbeID:   cfg.Agent.ProbeID,
-			Interval:  time.Duration(cfg.ZeroTrace.HeartbeatIntervalS) * time.Second,
-		}, uplinkClient)
+		gzip := cfg.ZeroTrace.Gzip
+		if err := uplinkManager.Connect(uplink.ConnectRequest{
+			ServerURL:          cfg.ZeroTrace.ServerURL,
+			APIKey:             cfg.ZeroTrace.APIKey,
+			OrgID:              cfg.ZeroTrace.OrgID,
+			BatchRows:          cfg.ZeroTrace.BatchRows,
+			FlushIntervalS:     cfg.ZeroTrace.FlushIntervalS,
+			HeartbeatIntervalS: cfg.ZeroTrace.HeartbeatIntervalS,
+			Gzip:               &gzip,
+		}); err != nil {
+			slog.Warn("uplink: auto-connect failed", "err", err)
+		}
+	} else {
+		// Try to load persisted state from a previous runtime connect
+		if err := uplinkManager.LoadState(); err != nil {
+			slog.Warn("uplink: load state failed", "err", err)
+		}
+	}
+	// Use the manager's store (may be TeeStore if connected, or local if not)
+	st = uplinkManager.Store()
+	if uplinkManager.Status().Connected {
 		slog.Info("uplink: enabled",
 			"server", cfg.ZeroTrace.ServerURL,
-			"probe_id", cfg.Agent.ProbeID,
-			"batch_rows", cfg.ZeroTrace.BatchRows,
-			"flush_interval", cfg.ZeroTrace.FlushIntervalS)
+			"probe_id", cfg.Agent.ProbeID)
 	} else {
-		slog.Info("uplink: disabled")
+		slog.Info("uplink: disabled (connect via dashboard or config)")
 	}
 
 	// Alert rate-limiter: suppress identical (flow_hash, rule_id) alerts
@@ -367,6 +368,11 @@ func main() {
 		}
 	})
 
+	// ─── ZeroTrace uplink control ────────────────────────────────────────
+	mux.HandleFunc("/api/uplink/status", handleUplinkStatus)
+	mux.HandleFunc("/api/uplink/connect", handleUplinkConnect)
+	mux.HandleFunc("/api/uplink/disconnect", handleUplinkDisconnect)
+
 	// ─── 运维健康监控 ─────────────────────────────────────────────────────
 	healthCollector := NewHealthCollector(stats, st, chQuery, cfg.Agent.Iface, cfg.Agent.TenantID, cfg.Agent.ProbeID)
 	go healthCollector.Start(context.Background(), 5*time.Second)
@@ -415,14 +421,6 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-
-	// ─── ZeroTrace uplink goroutines ────────────────────────────────────
-	if uplinkBatcher != nil {
-		go uplinkBatcher.Run(ctx)
-	}
-	if uplinkHeartbeat != nil {
-		go uplinkHeartbeat.Run(ctx)
-	}
 
 	// ─── 数据库行数保留（max_rows）后台 janitor ───────────────────────────
 	// ClickHouse TTL 按时间裁剪；这里按"最多存储多少条目"裁剪：保留每张表最新

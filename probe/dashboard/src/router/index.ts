@@ -228,6 +228,12 @@ const router = createRouter({
 
     // ── 8. 运维管理 ──────────────────────────────────────────────────
     {
+      path: '/ops/uplink',
+      name: 'ops-uplink',
+      component: () => import('@/views/UplinkView.vue'),
+      meta: { title: '运维管理 — Server 对接' },
+    },
+    {
       path: '/ops/database',
       name: 'ops-database',
       component: () => import('@/views/OpsDbHealthView.vue'),

@@ -465,3 +465,33 @@ export interface Session {
   process_exe?: string
   direction?: 'inbound' | 'outbound' | 'internal' | 'unknown'
 }
+
+// Uplink status — GET /api/uplink/status
+export interface UplinkStatus {
+  connected: boolean
+  enabled: boolean
+  server_url: string
+  api_key_masked: string
+  agent_id: number
+  probe_id: string
+  org_id: number
+  sent_batches: number
+  failed_batches: number
+  last_heartbeat?: string
+  heartbeat_interval_s: number
+  batch_rows: number
+  flush_interval_s: number
+  gzip: boolean
+  error?: string
+}
+
+// Uplink connect request — POST /api/uplink/connect
+export interface UplinkConnectRequest {
+  server_url: string
+  api_key: string
+  org_id?: number
+  batch_rows?: number
+  flush_interval_s?: number
+  heartbeat_interval_s?: number
+  gzip?: boolean
+}

@@ -35,6 +35,8 @@ import type {
   Session,
   StoreStats,
   TxInsights,
+  UplinkStatus,
+  UplinkConnectRequest,
 } from './types'
 
 // historyQS serialises a HistoryQuery into a `?k=v&...` string. Empty /
@@ -319,6 +321,20 @@ export const api = {
     ])
     return { dns, http, tls, icmp, flows }
   },
+
+  // ── Uplink API ──────────────────────────────────────────────────
+  uplinkStatus: () => getJSON<UplinkStatus>('/api/uplink/status'),
+  uplinkConnect: (req: UplinkConnectRequest) =>
+    getJSON<{ status: string; message: string }>('/api/uplink/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(req),
+    }),
+  uplinkDisconnect: () =>
+    getJSON<{ status: string; message: string }>('/api/uplink/disconnect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    }),
 }
 
 export type Api = typeof api
