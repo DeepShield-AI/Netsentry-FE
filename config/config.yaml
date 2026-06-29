@@ -218,8 +218,8 @@ dashboard:
 
 # ─── ZeroTrace / DeepShield Server 对接 ────────────────────────────────────────
 zerotrace:
-  # 是否启用 uplink（注册 + 心跳 + 数据镜像到 DeepShield Server）
-  enabled: false
+  # 是否启用 uplink（注册 + 心跳 + 数据上传到 DeepShield Server）
+  enabled: true
   # DeepShield Server HTTP 地址
   server_url: "http://172.19.108.186:30417"
   # API Key（X-Api-Key 认证）
@@ -234,6 +234,28 @@ zerotrace:
   heartbeat_interval_s: 30
   # 是否 gzip 压缩请求体
   gzip: true
+
+  # ─── 分级上传策略 ───────────────────────────────────────────────────────────
+  # 每个表的上传模式: full / none / summary / sample_N (N=百分比)
+  upload_policy:
+    alert_logs: "full"           # 安全告警全量上报
+    dns_sessions: "full"         # DNS 全量（安全价值高）
+    http_sessions: "full"        # HTTP 全量
+    tls_sessions: "full"         # TLS 全量
+    dns_transactions: "full"     # DNS 事务全量
+    http_transactions: "full"    # HTTP 事务全量
+    session_flows: "summary"     # 流量→聚合摘要（节省 99% 带宽）
+    l2_frames: "none"            # L2 帧不上传
+    icmp_sessions: "sample_10"   # ICMP 10% 采样
+
+  # ─── 聚合摘要配置（用于 summary 模式）──────────────────────────────────────
+  summary_window_s: 300          # 5 分钟窗口聚合
+
+  # ─── 按需拉取（Server 可远程查询 Agent 本地数据）─────────────────────────────
+  pull:
+    enabled: true
+    max_time_range: "24h"
+    max_rows: 100000
 
 # ─── 后续阶段（预留）─────────────────────────────────────────────────────────
 manager:

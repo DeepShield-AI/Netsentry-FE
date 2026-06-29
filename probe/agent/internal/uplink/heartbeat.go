@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -26,10 +27,13 @@ type HeartbeatConfig struct {
 // startup, then periodic heartbeats. It updates the Client's AgentID once
 // registration succeeds so subsequent data uploads are attributed correctly.
 type Heartbeat struct {
-	cfg     HeartbeatConfig
-	client  *Client
-	agentID uint32
-	http    *http.Client
+	cfg         HeartbeatConfig
+	client      *Client
+	agentID     uint32
+	http        *http.Client
+	lastSuccess time.Time
+	lastError   string
+	mu          sync.Mutex
 }
 
 // NewHeartbeat creates a heartbeat manager linked to the given uplink Client.
@@ -126,6 +130,7 @@ func (h *Heartbeat) Run(ctx context.Context) {
 	for i := 0; i < 5; i++ {
 		if err := h.Register(ctx); err != nil {
 			slog.Warn("uplink: registration failed, retrying", "attempt", i+1, "err", err)
+			h.setLastError(fmt.Sprintf("registration: %v", err))
 			select {
 			case <-ctx.Done():
 				return
@@ -138,6 +143,7 @@ func (h *Heartbeat) Run(ctx context.Context) {
 
 	if h.agentID == 0 {
 		slog.Error("uplink: registration failed after retries; heartbeats disabled")
+		h.setLastError("registration failed after retries")
 		return
 	}
 
@@ -169,6 +175,7 @@ func (h *Heartbeat) sendHeartbeat(ctx context.Context) {
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
 		slog.Warn("uplink: heartbeat request error", "err", err)
+		h.setLastError(fmt.Sprintf("request: %v", err))
 		return
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -177,14 +184,21 @@ func (h *Heartbeat) sendHeartbeat(ctx context.Context) {
 	resp, err := h.http.Do(httpReq)
 	if err != nil {
 		slog.Warn("uplink: heartbeat failed", "err", err)
+		h.setLastError(fmt.Sprintf("http: %v", err))
 		return
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
 		slog.Warn("uplink: heartbeat server error", "status", resp.StatusCode)
+		h.setLastError(fmt.Sprintf("server returned %d", resp.StatusCode))
 		return
 	}
+
+	h.mu.Lock()
+	h.lastSuccess = time.Now()
+	h.lastError = ""
+	h.mu.Unlock()
 
 	var hbResp heartbeatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&hbResp); err == nil && hbResp.ConfigChanged {
@@ -194,6 +208,26 @@ func (h *Heartbeat) sendHeartbeat(ctx context.Context) {
 
 // AgentID returns the allocated agent ID (0 until registration succeeds).
 func (h *Heartbeat) AgentID() uint32 { return h.agentID }
+
+// LastSuccess returns the time of the last successful heartbeat.
+func (h *Heartbeat) LastSuccess() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastSuccess
+}
+
+// LastError returns the last heartbeat error string, or empty if none.
+func (h *Heartbeat) LastError() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastError
+}
+
+func (h *Heartbeat) setLastError(msg string) {
+	h.mu.Lock()
+	h.lastError = msg
+	h.mu.Unlock()
+}
 
 // detectCtrlIP returns the first non-loopback IPv4 address of the host.
 func (h *Heartbeat) detectCtrlIP() string {

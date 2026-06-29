@@ -27,10 +27,10 @@ type Batcher struct {
 	maxRows  int
 	interval time.Duration
 
-	mu      sync.Mutex
-	tables  map[string]*tableBatcher
-	done    chan struct{}
-	closed  bool
+	mu     sync.Mutex
+	tables map[string]*tableBatcher
+	done   chan struct{}
+	closed bool
 }
 
 // NewBatcher creates a Batcher that flushes to the given Client.
@@ -148,6 +148,8 @@ func (tb *tableBatcher) flush(b *Batcher) {
 
 // MarshalRow converts a Go struct to a map[string]any using JSON tags.
 // This allows the TeeStore to serialize any model type uniformly.
+// Complex values (maps, slices) are flattened to JSON strings so the
+// server can store them in String columns without type errors.
 func MarshalRow(v any) map[string]any {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -156,6 +158,14 @@ func MarshalRow(v any) map[string]any {
 	var m map[string]any
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil
+	}
+	// Flatten complex values to JSON strings.
+	for k, val := range m {
+		switch val.(type) {
+		case map[string]any, []any:
+			b, _ := json.Marshal(val)
+			m[k] = string(b)
+		}
 	}
 	return m
 }

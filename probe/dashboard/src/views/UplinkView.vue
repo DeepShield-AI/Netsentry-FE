@@ -67,7 +67,8 @@
       <el-col :xs="24" :sm="12" :md="6">
         <el-card shadow="never" class="kpi-card">
           <div class="kpi-label">上次心跳</div>
-          <div class="kpi-value-sm">{{ heartbeatLabel }}</div>
+          <div class="kpi-value-sm" :class="{ 'text-danger': status.heartbeat_error }">{{ heartbeatLabel }}</div>
+          <div v-if="status.heartbeat_error" class="kpi-error">{{ status.heartbeat_error }}</div>
         </el-card>
       </el-col>
     </el-row>
@@ -78,7 +79,7 @@
       <el-descriptions :column="2" border>
         <el-descriptions-item label="Server URL">{{ status.server_url }}</el-descriptions-item>
         <el-descriptions-item label="API Key">{{ status.api_key_masked }}</el-descriptions-item>
-        <el-descriptions-item label="Agent ID">{{ status.agent_id }}</el-descriptions-item>
+        <el-descriptions-item label="Agent ID">{{ status.agent_id || '未注册' }}</el-descriptions-item>
         <el-descriptions-item label="Probe ID">{{ status.probe_id }}</el-descriptions-item>
         <el-descriptions-item label="组织 ID">{{ status.org_id }}</el-descriptions-item>
         <el-descriptions-item label="Gzip 压缩">{{ status.gzip ? '启用' : '禁用' }}</el-descriptions-item>
@@ -272,6 +273,12 @@ export default {}
   font-size: 16px;
   font-weight: 600;
   margin-top: 8px;
+}
+.kpi-error {
+  font-size: 11px;
+  color: #ef4444;
+  margin-top: 4px;
+  word-break: break-all;
 }
 .text-danger {
   color: #ef4444;

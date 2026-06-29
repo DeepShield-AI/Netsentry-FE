@@ -478,6 +478,7 @@ export interface UplinkStatus {
   sent_batches: number
   failed_batches: number
   last_heartbeat?: string
+  heartbeat_error?: string
   heartbeat_interval_s: number
   batch_rows: number
   flush_interval_s: number

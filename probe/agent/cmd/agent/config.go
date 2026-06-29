@@ -97,17 +97,23 @@ type AgentConfig struct {
 
 	// ZeroTrace controls the uplink to the ZeroTrace / DeepShield Server.
 	// When Enabled is true, the agent registers with the server, sends
-	// periodic heartbeats, and mirrors all data to the server via
-	// /api/v1/probe/data in addition to writing locally.
+	// periodic heartbeats, and uploads data according to upload_policy.
 	ZeroTrace struct {
-		Enabled            bool   `yaml:"enabled"`
-		ServerURL          string `yaml:"server_url"`
-		APIKey             string `yaml:"api_key"`
-		OrgID              uint16 `yaml:"org_id"`
-		BatchRows          int    `yaml:"batch_rows"`
-		FlushIntervalS     int    `yaml:"flush_interval_s"`
-		HeartbeatIntervalS int    `yaml:"heartbeat_interval_s"`
-		Gzip               bool   `yaml:"gzip"`
+		Enabled            bool              `yaml:"enabled"`
+		ServerURL          string            `yaml:"server_url"`
+		APIKey             string            `yaml:"api_key"`
+		OrgID              uint16            `yaml:"org_id"`
+		BatchRows          int               `yaml:"batch_rows"`
+		FlushIntervalS     int               `yaml:"flush_interval_s"`
+		HeartbeatIntervalS int               `yaml:"heartbeat_interval_s"`
+		Gzip               bool              `yaml:"gzip"`
+		UploadPolicy       map[string]string `yaml:"upload_policy"`
+		SummaryWindowS     int               `yaml:"summary_window_s"`
+		Pull               struct {
+			Enabled      bool   `yaml:"enabled"`
+			MaxTimeRange string `yaml:"max_time_range"`
+			MaxRows      int    `yaml:"max_rows"`
+		} `yaml:"pull"`
 	} `yaml:"zerotrace"`
 
 	Store struct {
@@ -521,14 +527,21 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			DistDir string `yaml:"dist_dir"`
 		} `yaml:"dashboard"`
 		ZeroTrace struct {
-			Enabled            bool   `yaml:"enabled"`
-			ServerURL          string `yaml:"server_url"`
-			APIKey             string `yaml:"api_key"`
-			OrgID              uint16 `yaml:"org_id"`
-			BatchRows          int    `yaml:"batch_rows"`
-			FlushIntervalS     int    `yaml:"flush_interval_s"`
-			HeartbeatIntervalS int    `yaml:"heartbeat_interval_s"`
-			Gzip               bool   `yaml:"gzip"`
+			Enabled            bool              `yaml:"enabled"`
+			ServerURL          string            `yaml:"server_url"`
+			APIKey             string            `yaml:"api_key"`
+			OrgID              uint16            `yaml:"org_id"`
+			BatchRows          int               `yaml:"batch_rows"`
+			FlushIntervalS     int               `yaml:"flush_interval_s"`
+			HeartbeatIntervalS int               `yaml:"heartbeat_interval_s"`
+			Gzip               bool              `yaml:"gzip"`
+			UploadPolicy       map[string]string `yaml:"upload_policy"`
+			SummaryWindowS     int               `yaml:"summary_window_s"`
+			Pull               struct {
+				Enabled      bool   `yaml:"enabled"`
+				MaxTimeRange string `yaml:"max_time_range"`
+				MaxRows      int    `yaml:"max_rows"`
+			} `yaml:"pull"`
 		} `yaml:"zerotrace"`
 	}
 	if err := yaml.Unmarshal(data, &u); err != nil {
@@ -694,5 +707,18 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 		cfg.ZeroTrace.HeartbeatIntervalS = u.ZeroTrace.HeartbeatIntervalS
 	}
 	cfg.ZeroTrace.Gzip = u.ZeroTrace.Gzip
+	if len(u.ZeroTrace.UploadPolicy) > 0 {
+		cfg.ZeroTrace.UploadPolicy = u.ZeroTrace.UploadPolicy
+	}
+	if u.ZeroTrace.SummaryWindowS > 0 {
+		cfg.ZeroTrace.SummaryWindowS = u.ZeroTrace.SummaryWindowS
+	}
+	cfg.ZeroTrace.Pull.Enabled = u.ZeroTrace.Pull.Enabled
+	if u.ZeroTrace.Pull.MaxTimeRange != "" {
+		cfg.ZeroTrace.Pull.MaxTimeRange = u.ZeroTrace.Pull.MaxTimeRange
+	}
+	if u.ZeroTrace.Pull.MaxRows > 0 {
+		cfg.ZeroTrace.Pull.MaxRows = u.ZeroTrace.Pull.MaxRows
+	}
 	return cfg, nil
 }

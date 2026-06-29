@@ -77,3 +77,17 @@ func handleUplinkDisconnect(w http.ResponseWriter, _ *http.Request) {
 		"message": "已断开 DeepShield Server 连接",
 	})
 }
+
+// pullHandler is set in main.go when the pull subsystem is initialized.
+var pullHandler *uplink.PullHandler
+
+// handlePullQuery handles POST /api/query — server-initiated pull queries.
+func handlePullQuery(w http.ResponseWriter, r *http.Request) {
+	if pullHandler == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "pull query not available",
+		})
+		return
+	}
+	pullHandler.ServeHTTP(w, r)
+}

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"siteguard/probe/agent/internal/store"
-	_ "siteguard/probe/agent/pkg/model"
+	"siteguard/probe/agent/pkg/model"
 )
 
 // Manager provides runtime control over the uplink subsystem.
@@ -27,9 +27,10 @@ type Manager struct {
 	current atomic.Pointer[store.Store]
 
 	// Active uplink components (nil when disconnected)
-	batcher   *Batcher
-	heartbeat *Heartbeat
-	client    *Client
+	batcher    *Batcher
+	heartbeat  *Heartbeat
+	client     *Client
+	aggregator *Aggregator
 
 	// Cancel function for the uplink goroutines
 	cancel context.CancelFunc
@@ -38,8 +39,12 @@ type Manager struct {
 	probeID   string
 	connected bool
 
+	// Upload policy
+	policy PolicyConfig
+
 	// Last heartbeat time
-	lastHeartbeat time.Time
+	lastHeartbeat      time.Time
+	lastHeartbeatError string
 
 	// Config persistence
 	statePath string
@@ -47,32 +52,38 @@ type Manager struct {
 
 // UplinkStatus is the JSON response for GET /api/uplink/status.
 type UplinkStatus struct {
-	Connected          bool   `json:"connected"`
-	Enabled            bool   `json:"enabled"`
-	ServerURL          string `json:"server_url"`
-	APIKeyMasked       string `json:"api_key_masked"`
-	AgentID            uint32 `json:"agent_id"`
-	ProbeID            string `json:"probe_id"`
-	OrgID              uint16 `json:"org_id"`
-	SentBatches        uint64 `json:"sent_batches"`
-	FailedBatches      uint64 `json:"failed_batches"`
-	LastHeartbeat      string `json:"last_heartbeat,omitempty"`
-	HeartbeatIntervalS int    `json:"heartbeat_interval_s"`
-	BatchRows          int    `json:"batch_rows"`
-	FlushIntervalS     int    `json:"flush_interval_s"`
-	Gzip               bool   `json:"gzip"`
-	Error              string `json:"error,omitempty"`
+	Connected          bool              `json:"connected"`
+	Enabled            bool              `json:"enabled"`
+	ServerURL          string            `json:"server_url"`
+	APIKeyMasked       string            `json:"api_key_masked"`
+	AgentID            uint32            `json:"agent_id"`
+	ProbeID            string            `json:"probe_id"`
+	OrgID              uint16            `json:"org_id"`
+	SentBatches        uint64            `json:"sent_batches"`
+	FailedBatches      uint64            `json:"failed_batches"`
+	LastHeartbeat      string            `json:"last_heartbeat,omitempty"`
+	HeartbeatError     string            `json:"heartbeat_error,omitempty"`
+	HeartbeatIntervalS int               `json:"heartbeat_interval_s"`
+	BatchRows          int               `json:"batch_rows"`
+	FlushIntervalS     int               `json:"flush_interval_s"`
+	Gzip               bool              `json:"gzip"`
+	Error              string            `json:"error,omitempty"`
+	UploadPolicy       map[string]string `json:"upload_policy,omitempty"`
+	AggregatorBuckets  int               `json:"aggregator_buckets,omitempty"`
+	AggregatorWindowS  int               `json:"aggregator_window_s,omitempty"`
 }
 
 // ConnectRequest is the JSON body for POST /api/uplink/connect.
 type ConnectRequest struct {
-	ServerURL          string `json:"server_url"`
-	APIKey             string `json:"api_key"`
-	OrgID              uint16 `json:"org_id"`
-	BatchRows          int    `json:"batch_rows"`
-	FlushIntervalS     int    `json:"flush_interval_s"`
-	HeartbeatIntervalS int    `json:"heartbeat_interval_s"`
-	Gzip               *bool  `json:"gzip"`
+	ServerURL          string            `json:"server_url"`
+	APIKey             string            `json:"api_key"`
+	OrgID              uint16            `json:"org_id"`
+	BatchRows          int               `json:"batch_rows"`
+	FlushIntervalS     int               `json:"flush_interval_s"`
+	HeartbeatIntervalS int               `json:"heartbeat_interval_s"`
+	Gzip               *bool             `json:"gzip"`
+	UploadPolicy       map[string]string `json:"upload_policy,omitempty"`
+	SummaryWindowS     int               `json:"summary_window_s,omitempty"`
 }
 
 // NewManager creates a new uplink manager. The localStore is the
@@ -97,6 +108,25 @@ func (m *Manager) Store() store.Store {
 	}
 	return *ptr
 }
+
+// ── Manager implements store.Store via indirection through the atomic pointer.
+// This allows the pipeline to hold a reference to the Manager itself, and
+// hot-swap the underlying store when connect/disconnect happens at runtime.
+
+func (m *Manager) store() store.Store { return m.Store() }
+
+func (m *Manager) PushDNS(s *model.Session)            { m.store().PushDNS(s) }
+func (m *Manager) PushHTTP(s *model.Session)           { m.store().PushHTTP(s) }
+func (m *Manager) PushTLS(s *model.Session)            { m.store().PushTLS(s) }
+func (m *Manager) PushICMP(s *model.Session)           { m.store().PushICMP(s) }
+func (m *Manager) PushFlow(f *model.Flow)              { m.store().PushFlow(f) }
+func (m *Manager) PushL2Frame(f *model.Flow)           { m.store().PushL2Frame(f) }
+func (m *Manager) PushAlert(a *model.Alert)            { m.store().PushAlert(a) }
+func (m *Manager) PushDNSTx(t *model.DNSTransaction)   { m.store().PushDNSTx(t) }
+func (m *Manager) PushHTTPTx(t *model.HTTPTransaction) { m.store().PushHTTPTx(t) }
+func (m *Manager) PushSegment(s *model.PcapSegment)    { m.store().PushSegment(s) }
+func (m *Manager) Stats() *store.Stats                 { return m.store().Stats() }
+func (m *Manager) Close(ctx context.Context) error     { return m.store().Close(ctx) }
 
 // Connect establishes the uplink: creates client, batcher, heartbeat,
 // wraps the store with TeeStore, and starts goroutines.
@@ -151,8 +181,24 @@ func (m *Manager) Connect(req ConnectRequest) error {
 		Interval:  time.Duration(req.HeartbeatIntervalS) * time.Second,
 	}, client)
 
+	// Build upload policy
+	policy := DefaultPolicy()
+	if req.UploadPolicy != nil {
+		for table, mode := range req.UploadPolicy {
+			policy[table] = ParsePolicy(mode)
+		}
+	}
+	m.policy = policy
+
+	// Build aggregator for summary-mode tables
+	summaryWindow := 5 * time.Minute
+	if req.SummaryWindowS > 0 {
+		summaryWindow = time.Duration(req.SummaryWindowS) * time.Second
+	}
+	aggregator := NewAggregator(summaryWindow, batcher)
+
 	// Wrap store with TeeStore
-	tee := NewTeeStore(m.localStore, batcher, m.probeID)
+	tee := NewTeeStore(m.localStore, batcher, m.probeID, policy, aggregator)
 	var s store.Store = tee
 	m.current.Store(&s)
 
@@ -160,11 +206,13 @@ func (m *Manager) Connect(req ConnectRequest) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	go batcher.Run(ctx)
 	go heartbeat.Run(ctx)
+	go aggregator.Run(ctx)
 	go m.heartbeatWatcher(ctx, heartbeat)
 
 	m.client = client
 	m.batcher = batcher
 	m.heartbeat = heartbeat
+	m.aggregator = aggregator
 	m.cancel = cancel
 	m.connected = true
 
@@ -205,6 +253,7 @@ func (m *Manager) Disconnect() error {
 	m.client = nil
 	m.batcher = nil
 	m.heartbeat = nil
+	m.aggregator = nil
 	m.cancel = nil
 	m.connected = false
 
@@ -247,6 +296,32 @@ func (m *Manager) Status() UplinkStatus {
 	if !m.lastHeartbeat.IsZero() {
 		st.LastHeartbeat = m.lastHeartbeat.Format(time.RFC3339)
 	}
+	st.HeartbeatError = m.lastHeartbeatError
+
+	// Upload policy
+	if m.policy != nil {
+		policyMap := make(map[string]string)
+		for table, p := range m.policy {
+			switch p.Mode {
+			case UploadFull:
+				policyMap[table] = "full"
+			case UploadNone:
+				policyMap[table] = "none"
+			case UploadSummary:
+				policyMap[table] = "summary"
+			case UploadSample:
+				policyMap[table] = "sample"
+			}
+		}
+		st.UploadPolicy = policyMap
+	}
+
+	// Aggregator stats
+	if m.aggregator != nil {
+		buckets, _ := m.aggregator.Stats()
+		st.AggregatorBuckets = buckets
+		st.AggregatorWindowS = int(m.aggregator.window.Seconds())
+	}
 
 	return st
 }
@@ -260,11 +335,16 @@ func (m *Manager) heartbeatWatcher(ctx context.Context, hb *Heartbeat) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if hb.AgentID() > 0 {
-				m.mu.Lock()
-				m.lastHeartbeat = time.Now()
-				m.mu.Unlock()
+			// Read the actual last successful heartbeat time from the
+			// Heartbeat struct, which is only updated when sendHeartbeat()
+			// gets a 2xx response.
+			last := hb.LastSuccess()
+			m.mu.Lock()
+			if !last.IsZero() {
+				m.lastHeartbeat = last
 			}
+			m.lastHeartbeatError = hb.LastError()
+			m.mu.Unlock()
 		}
 	}
 }
@@ -290,6 +370,8 @@ func (m *Manager) saveState(req ConnectRequest) {
 		"flush_interval_s":     req.FlushIntervalS,
 		"heartbeat_interval_s": req.HeartbeatIntervalS,
 		"gzip":                 gzip,
+		"upload_policy":        req.UploadPolicy,
+		"summary_window_s":     req.SummaryWindowS,
 	}, "", "  ")
 	_ = os.WriteFile(m.statePath, data, 0600)
 }
@@ -325,9 +407,18 @@ func (m *Manager) LoadState() error {
 		BatchRows:          intVal(raw, "batch_rows"),
 		FlushIntervalS:     intVal(raw, "flush_interval_s"),
 		HeartbeatIntervalS: intVal(raw, "heartbeat_interval_s"),
+		SummaryWindowS:     intVal(raw, "summary_window_s"),
 	}
 	if v, ok := raw["gzip"].(bool); ok {
 		req.Gzip = &v
+	}
+	if policyRaw, ok := raw["upload_policy"].(map[string]any); ok {
+		req.UploadPolicy = make(map[string]string)
+		for k, v := range policyRaw {
+			if s, ok := v.(string); ok {
+				req.UploadPolicy[k] = s
+			}
+		}
 	}
 
 	if req.ServerURL == "" || req.APIKey == "" {

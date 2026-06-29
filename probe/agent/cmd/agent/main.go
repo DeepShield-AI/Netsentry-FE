@@ -180,6 +180,8 @@ func main() {
 			FlushIntervalS:     cfg.ZeroTrace.FlushIntervalS,
 			HeartbeatIntervalS: cfg.ZeroTrace.HeartbeatIntervalS,
 			Gzip:               &gzip,
+			UploadPolicy:       cfg.ZeroTrace.UploadPolicy,
+			SummaryWindowS:     cfg.ZeroTrace.SummaryWindowS,
 		}); err != nil {
 			slog.Warn("uplink: auto-connect failed", "err", err)
 		}
@@ -189,8 +191,9 @@ func main() {
 			slog.Warn("uplink: load state failed", "err", err)
 		}
 	}
-	// Use the manager's store (may be TeeStore if connected, or local if not)
-	st = uplinkManager.Store()
+	// Use the manager itself as the store — it implements store.Store and
+	// delegates through an atomic pointer, enabling hot connect/disconnect.
+	st = uplinkManager
 	if uplinkManager.Status().Connected {
 		slog.Info("uplink: enabled",
 			"server", cfg.ZeroTrace.ServerURL,
@@ -372,6 +375,18 @@ func main() {
 	mux.HandleFunc("/api/uplink/status", handleUplinkStatus)
 	mux.HandleFunc("/api/uplink/connect", handleUplinkConnect)
 	mux.HandleFunc("/api/uplink/disconnect", handleUplinkDisconnect)
+
+	// ─── Pull query endpoint (server queries agent's local data) ─────────
+	if cfg.ZeroTrace.Pull.Enabled && chQuery != nil {
+		pullHandler = uplink.NewPullHandler(uplink.PullConfig{
+			Conn:     chQuery.Conn(),
+			Database: cfg.Store.ClickHouse.Database,
+			MaxRows:  cfg.ZeroTrace.Pull.MaxRows,
+			APIKey:   cfg.ZeroTrace.APIKey,
+		})
+		mux.HandleFunc("/api/query", handlePullQuery)
+		slog.Info("uplink: pull query endpoint enabled", "path", "/api/query")
+	}
 
 	// ─── 运维健康监控 ─────────────────────────────────────────────────────
 	healthCollector := NewHealthCollector(stats, st, chQuery, cfg.Agent.Iface, cfg.Agent.TenantID, cfg.Agent.ProbeID)
