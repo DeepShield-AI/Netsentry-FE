@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"siteguard/probe/agent/internal/feature"
 	"siteguard/probe/agent/internal/store"
 	"siteguard/probe/agent/pkg/model"
 )
@@ -69,16 +70,32 @@ func (t *TeeStore) push(table string, row map[string]any) {
 func (t *TeeStore) PushDNS(s *model.Session) {
 	t.local.PushDNS(s)
 	t.push("dns_sessions", MarshalRow(s))
+	// Feature extraction — always push to dns_features regardless of raw policy
+	if t.batch != nil {
+		if f := feature.ExtractDNS(s); f != nil {
+			t.batch.Push("dns_features", MarshalRow(f))
+		}
+	}
 }
 
 func (t *TeeStore) PushHTTP(s *model.Session) {
 	t.local.PushHTTP(s)
 	t.push("http_sessions", MarshalRow(s))
+	if t.batch != nil {
+		if f := feature.ExtractHTTP(s); f != nil {
+			t.batch.Push("http_features", MarshalRow(f))
+		}
+	}
 }
 
 func (t *TeeStore) PushTLS(s *model.Session) {
 	t.local.PushTLS(s)
 	t.push("tls_sessions", MarshalRow(s))
+	if t.batch != nil {
+		if f := feature.ExtractTLS(s); f != nil {
+			t.batch.Push("tls_features", MarshalRow(f))
+		}
+	}
 }
 
 func (t *TeeStore) PushICMP(s *model.Session) {
