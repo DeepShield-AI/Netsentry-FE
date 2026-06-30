@@ -371,7 +371,7 @@ func (c *ClickHouse) Close(ctx context.Context) error {
 
 func (c *ClickHouse) mkFlushDNS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.dns_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.dns_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, domain, query_type, response_ip, process_pid, process_name, direction)")
 		if err != nil {
 			return fmt.Errorf("dns prepare: %w", err)
 		}
@@ -400,7 +400,7 @@ func (c *ClickHouse) mkFlushDNS(conn driver.Conn, pb prepareBatchFn) flushFn[*mo
 
 func (c *ClickHouse) mkFlushHTTP(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.http_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.http_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, method, host, path, status_code, user_agent, content_type, process_pid, process_name, direction)")
 		if err != nil {
 			return fmt.Errorf("http prepare: %w", err)
 		}
@@ -432,7 +432,7 @@ func (c *ClickHouse) mkFlushHTTP(conn driver.Conn, pb prepareBatchFn) flushFn[*m
 
 func (c *ClickHouse) mkFlushTLS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.tls_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.tls_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, sni, ja3_md5, cert_sha1, process_pid, process_name, direction)")
 		if err != nil {
 			return fmt.Errorf("tls prepare: %w", err)
 		}
@@ -461,7 +461,7 @@ func (c *ClickHouse) mkFlushTLS(conn driver.Conn, pb prepareBatchFn) flushFn[*mo
 
 func (c *ClickHouse) mkFlushICMP(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.icmp_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.icmp_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, icmp_type, icmp_code, icmp_seq, payload_size, process_pid, process_name, direction)")
 		if err != nil {
 			return fmt.Errorf("icmp prepare: %w", err)
 		}
@@ -491,7 +491,7 @@ func (c *ClickHouse) mkFlushICMP(conn driver.Conn, pb prepareBatchFn) flushFn[*m
 // order MUST match the CREATE TABLE in schema/clickhouse.sql.
 func (c *ClickHouse) mkFlushFlow(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Flow] {
 	return func(ctx context.Context, rows []*model.Flow) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.session_flows")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.session_flows (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, protocol, packet_count, bytes_count, duration_ms, session_type, process_pid, process_name, direction, process_exe, flow_hash, master_proto, app_proto, category, ndpi_risk, ndpi_final, host_server_name, segment_ids)")
 		if err != nil {
 			return fmt.Errorf("flow prepare: %w", err)
 		}
@@ -567,7 +567,7 @@ func boolU8(b bool) uint8 {
 // Column order MUST match the CREATE TABLE in schema/clickhouse.sql.
 func (c *ClickHouse) mkFlushL2Frame(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Flow] {
 	return func(ctx context.Context, rows []*model.Flow) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.l2_frames")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.l2_frames (tenant_id, probe_id, timestamp, flow_hash, src_mac, dst_mac, ether_type, inner_ether_type, l2_proto, vlan_id, vlan_depth, is_broadcast, is_multicast, has_l3, l3_proto, icmpv6_type, ipv6_ext_mask, ip_version, src_ip, dst_ip, src_port, dst_port, protocol, packet_count, bytes_count, session_type, media)")
 		if err != nil {
 			return fmt.Errorf("l2_frames prepare: %w", err)
 		}
@@ -610,7 +610,7 @@ func (c *ClickHouse) mkFlushL2Frame(conn driver.Conn, pb prepareBatchFn) flushFn
 
 func (c *ClickHouse) mkFlushAlert(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Alert] {
 	return func(ctx context.Context, rows []*model.Alert) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.alert_logs")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.alert_logs (tenant_id, probe_id, timestamp, rule_id, rule_name, rule_type, alert_level, src_ip, dst_ip, protocol, domain, url, details, flow_hash)")
 		if err != nil {
 			return fmt.Errorf("alert prepare: %w", err)
 		}
@@ -644,7 +644,7 @@ func (c *ClickHouse) mkFlushAlert(conn driver.Conn, pb prepareBatchFn) flushFn[*
 // stores it as 1970-01-01 which we treat as the timeout sentinel.
 func (c *ClickHouse) mkFlushDNSTx(conn driver.Conn, pb prepareBatchFn) flushFn[*model.DNSTransaction] {
 	return func(ctx context.Context, rows []*model.DNSTransaction) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.dns_transactions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.dns_transactions (tenant_id, probe_id, query_ts, response_ts, latency_ms, client_ip, server_ip, server_port, txid, domain, query_type, rcode, rcode_text, response_ips, timeout, process_pid, process_name, direction)")
 		if err != nil {
 			return fmt.Errorf("dns_tx prepare: %w", err)
 		}
@@ -684,7 +684,7 @@ func (c *ClickHouse) mkFlushDNSTx(conn driver.Conn, pb prepareBatchFn) flushFn[*
 
 func (c *ClickHouse) mkFlushHTTPTx(conn driver.Conn, pb prepareBatchFn) flushFn[*model.HTTPTransaction] {
 	return func(ctx context.Context, rows []*model.HTTPTransaction) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.http_transactions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.http_transactions (tenant_id, probe_id, request_ts, response_ts, latency_ms, client_ip, server_ip, server_port, method, host, path, user_agent, status_code, response_content_type, request_size, response_size, timeout, process_pid, process_name, direction)")
 		if err != nil {
 			return fmt.Errorf("http_tx prepare: %w", err)
 		}
@@ -720,7 +720,7 @@ func (c *ClickHouse) mkFlushHTTPTx(conn driver.Conn, pb prepareBatchFn) flushFn[
 
 func (c *ClickHouse) mkFlushSegment(conn driver.Conn, pb prepareBatchFn) flushFn[*model.PcapSegment] {
 	return func(ctx context.Context, rows []*model.PcapSegment) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.pcap_segments")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.pcap_segments (tenant_id, probe_id, segment_id, name, store_node, path, worker_id, ts_start, ts_end, bytes, packets, sealed_at, zeek_done, flowfeat_done)")
 		if err != nil {
 			return fmt.Errorf("segment prepare: %w", err)
 		}
