@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS siteguard.session_flows
 ENGINE = MergeTree
 PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp, flow_hash)
-TTL toDateTime(timestamp) + INTERVAL 90 DAY
+TTL toDateTime(timestamp) + INTERVAL 7 DAY
 SETTINGS index_granularity = 8192;
 
 -- Self-healing migrations: `CREATE TABLE IF NOT EXISTS` above never adds new
@@ -56,6 +56,8 @@ ALTER TABLE siteguard.session_flows
     ADD COLUMN IF NOT EXISTS host_server_name String DEFAULT '' AFTER ndpi_final;
 ALTER TABLE siteguard.session_flows
     ADD COLUMN IF NOT EXISTS segment_ids Array(UInt32) DEFAULT [] AFTER host_server_name;
+ALTER TABLE siteguard.session_flows MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
+ALTER TABLE siteguard.flow_features MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -103,7 +105,7 @@ CREATE TABLE IF NOT EXISTS siteguard.flow_features
 ENGINE = MergeTree
 PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp, flow_hash)
-TTL toDateTime(timestamp) + INTERVAL 90 DAY
+TTL toDateTime(timestamp) + INTERVAL 7 DAY
 SETTINGS index_granularity = 8192;
 
 

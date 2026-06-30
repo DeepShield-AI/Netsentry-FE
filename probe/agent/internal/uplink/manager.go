@@ -33,6 +33,7 @@ type Manager struct {
 	client     *Client
 	aggregator *Aggregator
 	profiler   *feature.ProfileAggregator
+	flowAgg    *store.FlowAggregator
 
 	// Cancel function for the uplink goroutines
 	cancel context.CancelFunc
@@ -104,15 +105,29 @@ type ConnectRequest struct {
 // NewManager creates a new uplink manager. The localStore is the
 // unwrapped store that will be used when uplink is disconnected.
 func NewManager(localStore store.Store, probeID, statePath, walDir string) *Manager {
+	// Wrap local store with flow aggregation even without uplink,
+	// so session_flows volume is reduced ~25x regardless of connection state.
+	flowAgg := store.NewFlowAggregator(localStore, 30*time.Second)
+	wrapped := &flowAggStore{inner: localStore, flowAgg: flowAgg}
+	var s store.Store = wrapped
 	m := &Manager{
 		localStore: localStore,
 		probeID:    probeID,
 		statePath:  statePath,
 		walDir:     walDir,
+		flowAgg:    flowAgg,
 	}
-	var s store.Store = localStore
 	m.current.Store(&s)
 	return m
+}
+
+// StartFlowAgg starts the flow aggregator's periodic flush goroutine.
+// Called once at agent startup; the goroutine runs until the aggregator's
+// context is cancelled (on Disconnect or Close).
+func (m *Manager) StartFlowAgg(ctx context.Context) {
+	if m.flowAgg != nil {
+		go m.flowAgg.Run(ctx)
+	}
 }
 
 // Store returns the current store.Store (either local or TeeStore).
@@ -238,6 +253,12 @@ func (m *Manager) Connect(req ConnectRequest) error {
 
 	// Wrap store with TeeStore
 	tee := NewTeeStore(m.localStore, batcher, m.probeID, policy, aggregator, profiler)
+
+	// Flow aggregator: batches per-flow_hash snapshots and flushes
+	// one aggregated row every 30s, reducing session_flows volume ~25x.
+	flowAgg := store.NewFlowAggregator(&flowDirectStore{tee: tee}, 30*time.Second)
+	tee.SetFlowAggregator(flowAgg)
+
 	var s store.Store = tee
 	m.current.Store(&s)
 
@@ -247,6 +268,7 @@ func (m *Manager) Connect(req ConnectRequest) error {
 	go heartbeat.Run(ctx)
 	go aggregator.Run(ctx)
 	go profiler.Run(ctx)
+	go flowAgg.Run(ctx)
 	go m.heartbeatWatcher(ctx, heartbeat)
 
 	m.client = client
@@ -287,9 +309,13 @@ func (m *Manager) Disconnect() error {
 		cancel()
 	}
 
-	// Restore original store
-	var s store.Store = m.localStore
+	// Restore flow-aggregated local store
+	flowAgg := store.NewFlowAggregator(m.localStore, 30*time.Second)
+	wrapped := &flowAggStore{inner: m.localStore, flowAgg: flowAgg}
+	var s store.Store = wrapped
 	m.current.Store(&s)
+	m.flowAgg = flowAgg
+	go flowAgg.Run(context.Background())
 
 	m.client = nil
 	m.batcher = nil
@@ -502,3 +528,24 @@ func intVal(m map[string]any, k string) int {
 	}
 	return 0
 }
+
+// flowAggStore wraps a store.Store so that PushFlow routes through a
+// FlowAggregator while all other methods delegate directly to the inner
+// store. Used when uplink is disconnected to still get flow aggregation.
+type flowAggStore struct {
+	inner   store.Store
+	flowAgg *store.FlowAggregator
+}
+
+func (f *flowAggStore) PushDNS(s *model.Session)             { f.inner.PushDNS(s) }
+func (f *flowAggStore) PushHTTP(s *model.Session)            { f.inner.PushHTTP(s) }
+func (f *flowAggStore) PushTLS(s *model.Session)             { f.inner.PushTLS(s) }
+func (f *flowAggStore) PushICMP(s *model.Session)            { f.inner.PushICMP(s) }
+func (f *flowAggStore) PushFlow(fl *model.Flow)              { f.flowAgg.Push(fl) }
+func (f *flowAggStore) PushL2Frame(fl *model.Flow)           { f.inner.PushL2Frame(fl) }
+func (f *flowAggStore) PushAlert(a *model.Alert)             { f.inner.PushAlert(a) }
+func (f *flowAggStore) PushDNSTx(tx *model.DNSTransaction)   { f.inner.PushDNSTx(tx) }
+func (f *flowAggStore) PushHTTPTx(tx *model.HTTPTransaction) { f.inner.PushHTTPTx(tx) }
+func (f *flowAggStore) PushSegment(s *model.PcapSegment)     { f.inner.PushSegment(s) }
+func (f *flowAggStore) Stats() *store.Stats                  { return f.inner.Stats() }
+func (f *flowAggStore) Close(ctx context.Context) error      { return f.inner.Close(ctx) }

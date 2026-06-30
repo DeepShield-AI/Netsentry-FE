@@ -31,6 +31,7 @@ type TeeStore struct {
 	policy     PolicyConfig
 	aggregator *Aggregator
 	profiler   *feature.ProfileAggregator
+	flowAgg    *store.FlowAggregator
 }
 
 // NewTeeStore wraps a local store with an uplink batcher. The batcher must
@@ -116,9 +117,47 @@ func (t *TeeStore) PushICMP(s *model.Session) {
 }
 
 func (t *TeeStore) PushFlow(f *model.Flow) {
+	if t.flowAgg != nil {
+		t.flowAgg.Push(f)
+		return
+	}
+	t.pushFlowDirect(f)
+}
+
+// pushFlowDirect writes a flow to both local store and uplink without
+// aggregation. Called by FlowAggregator on flush, or directly when
+// aggregation is disabled.
+func (t *TeeStore) pushFlowDirect(f *model.Flow) {
 	t.local.PushFlow(f)
 	t.push("session_flows", MarshalRow(f))
 }
+
+// SetFlowAggregator installs a flow aggregator that will batch PushFlow
+// calls and flush aggregated rows periodically. Must be called before
+// the store is used. The caller is responsible for starting Run(ctx).
+func (t *TeeStore) SetFlowAggregator(fa *store.FlowAggregator) {
+	t.flowAgg = fa
+}
+
+// flowDirectStore adapts a TeeStore into a store.Store that only
+// implements PushFlow (via pushFlowDirect). Used as the flush target
+// for FlowAggregator.
+type flowDirectStore struct {
+	tee *TeeStore
+}
+
+func (f *flowDirectStore) PushDNS(s *model.Session)             {}
+func (f *flowDirectStore) PushHTTP(s *model.Session)            {}
+func (f *flowDirectStore) PushTLS(s *model.Session)             {}
+func (f *flowDirectStore) PushICMP(s *model.Session)            {}
+func (f *flowDirectStore) PushFlow(fl *model.Flow)              { f.tee.pushFlowDirect(fl) }
+func (f *flowDirectStore) PushL2Frame(fl *model.Flow)           {}
+func (f *flowDirectStore) PushAlert(a *model.Alert)             {}
+func (f *flowDirectStore) PushDNSTx(tx *model.DNSTransaction)   {}
+func (f *flowDirectStore) PushHTTPTx(tx *model.HTTPTransaction) {}
+func (f *flowDirectStore) PushSegment(s *model.PcapSegment)     {}
+func (f *flowDirectStore) Stats() *store.Stats                  { return f.tee.local.Stats() }
+func (f *flowDirectStore) Close(ctx context.Context) error      { return nil }
 
 func (t *TeeStore) PushL2Frame(f *model.Flow) {
 	t.local.PushL2Frame(f)
@@ -153,6 +192,9 @@ func (t *TeeStore) Stats() *store.Stats {
 }
 
 func (t *TeeStore) Close(ctx context.Context) error {
+	if t.flowAgg != nil {
+		t.flowAgg.Flush()
+	}
 	if t.aggregator != nil {
 		t.aggregator.Flush()
 	}

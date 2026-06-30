@@ -47,7 +47,7 @@ capture:
   # 流表
   flow_table_size_per_core: 65536
   flow_expire_seconds: 300
-  flow_snapshot_interval_ms: 100
+  flow_snapshot_interval_ms: 1000
   # 采样策略：all / first_n / periodic
   sample_strategy: "all"
   sample_first_n: 10

@@ -175,6 +175,7 @@ func main() {
 	uplinkStatePath := "/var/lib/siteguard/uplink_state.json"
 	uplinkWALDir := "/var/lib/siteguard/wal"
 	uplinkManager = uplink.NewManager(st, cfg.Agent.ProbeID, uplinkStatePath, uplinkWALDir)
+	uplinkManager.StartFlowAgg(context.Background())
 
 	// Create ConfigSync for hot-update from server (wired to heartbeat).
 	if cfg.ZeroTrace.ServerURL != "" {
