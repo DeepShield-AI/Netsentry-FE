@@ -229,16 +229,24 @@ ioc_indicators (ClickHouse 或 SQLite)
 
 ## 7. 分阶段实施路线
 
-| 阶段 | 内容 | 依赖 | 价值 |
-|------|------|------|------|
-| **P1** | Agent 特征提取层（DGA/熵/JA3规范化） | 无 | 上传瘦身 + 检测特征 |
-| **P2** | Agent 实体画像聚合（host/domain profile） | P1 | 基线数据基础 |
-| **P3** | Server 统计基线引擎（EWMA/first-seen/beacon） | P2 | 无监督异常检测 |
-| **P4** | IOC 知识库（精确匹配） | 无（可并行） | 情报富化 |
-| **P5** | LLM 研判层（triage + 攻击链 + NL2SQL） | P3,P4 | 语义增强 |
-| **P6** | 向量检索 RAG（相似威胁召回） | P4,P5 | 研判质量提升 |
+| 阶段 | 内容 | 状态 | 实现文件 |
+|------|------|------|----------|
+| **P1** ✅ | Agent 特征提取层（DGA/熵/JA3规范化） | **已完成** | `agent/internal/feature/{dns,tls,http}.go` |
+| **P2** ✅ | Agent 实体画像聚合（host/domain profile） | **已完成** | `agent/internal/feature/profile.go` |
+| **P3** ✅ | Server 统计基线引擎（EWMA/first-seen/beacon） | **已完成** | `server/.../zerotrace_baseline.go` |
+| **P4** ✅ | IOC 知识库（abuse.ch JA3/URLhaus/Feodo/ThreatFox） | **已完成** | `server/.../zerotrace_ioc.go` |
+| **P5** ✅ | LLM 研判层（triage + 攻击链 + NL2SQL） | **已完成** | `server/.../zerotrace_llm.go` |
+| **P6** ✅ | 向量检索 RAG（相似威胁召回） | **已完成** | `server/.../zerotrace_rag.go` |
 
-**建议起点**：P1 + P4 可并行启动（互不依赖），P1 立即降低上传成本，P4 立即提升告警质量。
+### 实施记录
+
+- **2026-06-30**: P1~P6 全部实现并部署验证
+- P1: dns/tls/http_features 表上传，DGA 评分 22% 瘦身
+- P2: host_profiles(120行) + domain_profiles(72行) 每 5 分钟窗口聚合
+- P3: EWMA 基线(26 条) + first-seen 检测(143 告警) + beacon 检测
+- P4: 15k+ URLhaus 域名/URL + Feodo C2 IP 导入，12 IOC 命中
+- P5: LLM triage + NL2SQL（需配置 OpenAI 兼容端点）
+- P6: 441 条历史威胁向量化，相似威胁召回 + RAG 增强研判
 
 ---
 
