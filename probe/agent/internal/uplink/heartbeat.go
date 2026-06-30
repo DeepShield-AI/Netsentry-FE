@@ -34,6 +34,9 @@ type Heartbeat struct {
 	lastSuccess time.Time
 	lastError   string
 	mu          sync.Mutex
+	// configSync is called when the server signals ConfigChanged=true.
+	// If nil, the flag is logged but no action is taken.
+	configSync *ConfigSync
 }
 
 // NewHeartbeat creates a heartbeat manager linked to the given uplink Client.
@@ -50,6 +53,14 @@ func NewHeartbeat(cfg HeartbeatConfig, client *Client) *Heartbeat {
 		client: client,
 		http:   &http.Client{Timeout: 10 * time.Second},
 	}
+}
+
+// SetConfigSync attaches a ConfigSync that will be triggered when the server
+// signals ConfigChanged=true in heartbeat responses.
+func (h *Heartbeat) SetConfigSync(cs *ConfigSync) {
+	h.mu.Lock()
+	h.configSync = cs
+	h.mu.Unlock()
 }
 
 // registerRequest is the body for /api/v1/agent/register.
@@ -203,6 +214,19 @@ func (h *Heartbeat) sendHeartbeat(ctx context.Context) {
 	var hbResp heartbeatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&hbResp); err == nil && hbResp.ConfigChanged {
 		slog.Info("uplink: config changed flag received", "server_time", hbResp.ServerTime)
+		// Trigger hot config update if ConfigSync is attached.
+		h.mu.Lock()
+		cs := h.configSync
+		h.mu.Unlock()
+		if cs != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if err := cs.FetchAndApply(ctx, h.agentID); err != nil {
+					slog.Warn("uplink: config sync failed", "err", err)
+				}
+			}()
+		}
 	}
 }
 

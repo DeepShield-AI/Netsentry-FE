@@ -129,7 +129,7 @@ func (c *ClickHouse) QueryFlows(ctx context.Context, q HistQuery) ([]*model.Flow
 // flowsSelectCols is the shared column list for session_flows reads.
 const flowsSelectCols = "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, protocol, " +
 	"packet_count, bytes_count, duration_ms, session_type, process_pid, process_name, " +
-	"direction, process_exe, flow_hash, master_proto, app_proto, category, ndpi_risk, ndpi_final, host_server_name "
+	"direction, process_exe, flow_hash, master_proto, app_proto, category, ndpi_risk, ndpi_final, host_server_name, segment_ids "
 
 // scanFlowRows decodes session_flows rows into model.Flow values.
 func scanFlowRows(rows interface {
@@ -147,7 +147,7 @@ func scanFlowRows(rows interface {
 			&f.Timestamp, &srcIP, &dstIP, &f.FiveTuple.SrcPort, &f.FiveTuple.DstPort, &f.FiveTuple.Protocol,
 			&f.PacketCount, &f.BytesCount, &f.DurationMs, &f.SessionType, &f.ProcessPID, &f.ProcessName,
 			&f.Direction, &f.ProcessExe, &f.FlowHash, &f.MasterProto, &f.AppProto, &f.Category, &f.NdpiRisk, &ndpiFinal,
-			&f.Host,
+			&f.Host, &f.SegmentIDs,
 		); err != nil {
 			return nil, fmt.Errorf("flows scan: %w", err)
 		}

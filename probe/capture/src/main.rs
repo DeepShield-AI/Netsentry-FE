@@ -344,6 +344,7 @@ async fn storage_janitor(cfg: StorageCfg, stop: Arc<AtomicBool>) {
 }
 
 /// 单次回收。返回 (删除文件数, 回收后总字节数)。
+/// 递归遍历 YYYY/MM/DD/HH/ 子目录以支持分片目录结构 (PCAP-P3)。
 fn run_eviction(
     dir: &std::path::Path,
     max_bytes: u64,
@@ -354,24 +355,7 @@ fn run_eviction(
     // 收集已封口段（*.pcap，排除 *.pcap.active），记录大小与修改时间。
     let mut sealed: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
     let mut active_bytes: u64 = 0;
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let name = match path.file_name().and_then(|s| s.to_str()) {
-            Some(n) => n,
-            None => continue,
-        };
-        let meta = match entry.metadata() {
-            Ok(m) if m.is_file() => m,
-            _ => continue,
-        };
-        if name.ends_with(".pcap.active") {
-            active_bytes += meta.len();
-        } else if name.ends_with(".pcap") {
-            let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            sealed.push((path, meta.len(), mtime));
-        }
-    }
+    collect_pcap_files(dir, &mut sealed, &mut active_bytes);
 
     // 最旧优先
     sealed.sort_by(|a, b| a.2.cmp(&b.2));
@@ -387,8 +371,11 @@ fn run_eviction(
             if *mtime < cutoff {
                 if std::fs::remove_file(path).is_ok() {
                     deleted += 1;
+                    // Also remove sidecar .idx file if present.
+                    let idx = format!("{}.idx", path.to_string_lossy());
+                    let _ = std::fs::remove_file(&idx);
                 }
-                false // 已删除，移出列表
+                false
             } else {
                 true
             }
@@ -401,13 +388,71 @@ fn run_eviction(
     while total > max_bytes && idx < sealed.len() {
         let (path, sz, _) = &sealed[idx];
         if std::fs::remove_file(path).is_ok() {
+            // Also remove sidecar .idx file if present.
+            let idx_path = format!("{}.idx", path.to_string_lossy());
+            let _ = std::fs::remove_file(&idx_path);
             total = total.saturating_sub(*sz);
             deleted += 1;
         }
         idx += 1;
     }
 
+    // 3) Clean up empty shard directories.
+    cleanup_empty_dirs(dir);
+
     Ok((deleted, total))
+}
+
+/// Recursively collect .pcap and .pcap.active files from dir and subdirectories.
+fn collect_pcap_files(
+    dir: &std::path::Path,
+    sealed: &mut Vec<(std::path::PathBuf, u64, std::time::SystemTime)>,
+    active_bytes: &mut u64,
+) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.is_dir() {
+            collect_pcap_files(&path, sealed, active_bytes);
+            continue;
+        }
+        if !meta.is_file() {
+            continue;
+        }
+        let name = match path.file_name().and_then(|s| s.to_str()) {
+            Some(n) => n,
+            None => continue,
+        };
+        if name.ends_with(".pcap.active") {
+            *active_bytes += meta.len();
+        } else if name.ends_with(".pcap") || name.ends_with(".pcap.zst") {
+            let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            sealed.push((path, meta.len(), mtime));
+        }
+    }
+}
+
+/// Remove empty directories recursively (bottom-up).
+fn cleanup_empty_dirs(dir: &std::path::Path) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            cleanup_empty_dirs(&path);
+            // Try to remove the directory if it's now empty.
+            let _ = std::fs::remove_dir(&path);
+        }
+    }
 }
 
 async fn serve_prometheus(

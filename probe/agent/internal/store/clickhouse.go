@@ -34,6 +34,9 @@ func ndpiFinalInt(b bool) uint8 {
 	return 0
 }
 
+// prepareBatchFn wraps conn.PrepareBatch with optional async_insert settings.
+type prepareBatchFn func(conn driver.Conn, ctx context.Context, sql string) (driver.Batch, error)
+
 // Config configures a ClickHouse-backed Store.
 type Config struct {
 	// DSN is parsed by clickhouse-go/v2. Examples:
@@ -64,6 +67,24 @@ type Config struct {
 	// FlushConns: number of independent ClickHouse connections for parallel
 	// flushing. Each batcher uses a round-robin connection. Default 3.
 	FlushConns int
+
+	// AsyncInsert enables ClickHouse server-side batching via async_insert.
+	// When true, small batches are sent to the server which groups them
+	// internally, reducing RTT overhead. Requires ClickHouse >= 21.11.
+	// Default: false (safe fallback).
+	AsyncInsert bool
+
+	// AsyncInsertWait controls whether Send() waits for the server to flush.
+	// false = fire-and-forget (lowest latency, data is durable on server).
+	// true = wait for server confirmation (slower but confirms insertion).
+	// Default: false.
+	AsyncInsertWait bool
+
+	// AdaptiveBackpressure enables dynamic pushTimeout adjustment based on
+	// recent flush latency. When flush latency rises, pushTimeout increases
+	// to absorb CH slowdowns; when latency drops, it decreases back.
+	// Default: true.
+	AdaptiveBackpressure bool
 }
 
 const (
@@ -142,6 +163,11 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 		cfg.ProbeID = "probe-1"
 	}
 
+	// Enable adaptive backpressure by default.
+	if !cfg.AdaptiveBackpressure && cfg.AdaptiveBackpressure != false {
+		cfg.AdaptiveBackpressure = true
+	}
+
 	opts, err := clickhouse.ParseDSN(cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("store: parse DSN: %w", err)
@@ -185,6 +211,27 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 		return c
 	}
 
+	// asyncInsertCtx returns a context with async_insert settings when enabled.
+	// clickhouse-go/v2 applies settings via context, not via PrepareBatchOption.
+	asyncInsertCtx := func(ctx context.Context) context.Context {
+		if !cfg.AsyncInsert {
+			return ctx
+		}
+		settings := clickhouse.Settings{
+			"async_insert":          1,
+			"wait_for_async_insert": 0,
+		}
+		if cfg.AsyncInsertWait {
+			settings["wait_for_async_insert"] = 1
+		}
+		return clickhouse.Context(ctx, clickhouse.WithSettings(settings))
+	}
+
+	// prepareBatch wraps conn.PrepareBatch with async_insert settings via context.
+	prepareBatch := func(conn driver.Conn, ctx context.Context, sql string) (driver.Batch, error) {
+		return conn.PrepareBatch(asyncInsertCtx(ctx), sql)
+	}
+
 	// queueCap returns the queue capacity for a given priority.
 	queueCap := func(p Priority) int {
 		switch p {
@@ -217,23 +264,24 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 			FlushInterval: cfg.FlushInterval,
 			PushTimeout:   bpTimeout(prio),
 			Priority:      prio,
+			Adaptive:      cfg.AdaptiveBackpressure,
 		}
 	}
 
 	// Create batchers with per-table priority. Each flush function is bound
 	// to a round-robin connection for parallel I/O.
 	_ = nextConn // suppress unused when FlushConns=1
-	ch.dnsBatcher = newBatcher(mkCfg("dns_sessions", PriorityHigh), ch.mkFlushDNS(nextConn()), &ch.stats)
-	ch.alertBatcher = newBatcher(mkCfg("alert_logs", PriorityHigh), ch.mkFlushAlert(nextConn()), &ch.stats)
-	ch.httpBatcher = newBatcher(mkCfg("http_sessions", PriorityNormal), ch.mkFlushHTTP(nextConn()), &ch.stats)
-	ch.tlsBatcher = newBatcher(mkCfg("tls_sessions", PriorityNormal), ch.mkFlushTLS(nextConn()), &ch.stats)
-	ch.icmpBatcher = newBatcher(mkCfg("icmp_sessions", PriorityNormal), ch.mkFlushICMP(nextConn()), &ch.stats)
-	ch.flowBatcher = newBatcher(mkCfg("session_flows", PriorityHigh), ch.mkFlushFlow(nextConn()), &ch.stats)
-	ch.dnsTxBatcher = newBatcher(mkCfg("dns_transactions", PriorityNormal), ch.mkFlushDNSTx(nextConn()), &ch.stats)
-	ch.httpTxBatcher = newBatcher(mkCfg("http_transactions", PriorityNormal), ch.mkFlushHTTPTx(nextConn()), &ch.stats)
-	ch.l2Batcher = newBatcher(mkCfg("l2_frames", PriorityLow), ch.mkFlushL2Frame(nextConn()), &ch.stats)
-	ch.flowFeatBatcher = newBatcher(mkCfg("flow_features", PriorityLow), ch.mkFlushFlowFeature(nextConn()), &ch.stats)
-	ch.segmentBatcher = newBatcher(mkCfg("pcap_segments", PriorityLow), ch.mkFlushSegment(nextConn()), &ch.stats)
+	ch.dnsBatcher = newBatcher(mkCfg("dns_sessions", PriorityHigh), ch.mkFlushDNS(nextConn(), prepareBatch), &ch.stats)
+	ch.alertBatcher = newBatcher(mkCfg("alert_logs", PriorityHigh), ch.mkFlushAlert(nextConn(), prepareBatch), &ch.stats)
+	ch.httpBatcher = newBatcher(mkCfg("http_sessions", PriorityNormal), ch.mkFlushHTTP(nextConn(), prepareBatch), &ch.stats)
+	ch.tlsBatcher = newBatcher(mkCfg("tls_sessions", PriorityNormal), ch.mkFlushTLS(nextConn(), prepareBatch), &ch.stats)
+	ch.icmpBatcher = newBatcher(mkCfg("icmp_sessions", PriorityNormal), ch.mkFlushICMP(nextConn(), prepareBatch), &ch.stats)
+	ch.flowBatcher = newBatcher(mkCfg("session_flows", PriorityHigh), ch.mkFlushFlow(nextConn(), prepareBatch), &ch.stats)
+	ch.dnsTxBatcher = newBatcher(mkCfg("dns_transactions", PriorityNormal), ch.mkFlushDNSTx(nextConn(), prepareBatch), &ch.stats)
+	ch.httpTxBatcher = newBatcher(mkCfg("http_transactions", PriorityNormal), ch.mkFlushHTTPTx(nextConn(), prepareBatch), &ch.stats)
+	ch.l2Batcher = newBatcher(mkCfg("l2_frames", PriorityLow), ch.mkFlushL2Frame(nextConn(), prepareBatch), &ch.stats)
+	ch.flowFeatBatcher = newBatcher(mkCfg("flow_features", PriorityLow), ch.mkFlushFlowFeature(nextConn(), prepareBatch), &ch.stats)
+	ch.segmentBatcher = newBatcher(mkCfg("pcap_segments", PriorityLow), ch.mkFlushSegment(nextConn(), prepareBatch), &ch.stats)
 
 	// Each batcher loop runs until Close(). We use a fresh background
 	// context so Close()'s ctx only governs shutdown deadlines.
@@ -256,6 +304,8 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 		"queue_normal", cfg.QueueCapNormal,
 		"queue_low", cfg.QueueCapLow,
 		"backpressure", cfg.BackpressureTimeout,
+		"async_insert", cfg.AsyncInsert,
+		"adaptive_bp", cfg.AdaptiveBackpressure,
 	)
 
 	return ch, nil
@@ -319,9 +369,9 @@ func (c *ClickHouse) Close(ctx context.Context) error {
 // Each mkFlush* captures a specific driver.Conn so batchers can flush to
 // different connections in parallel, avoiding single-conn contention.
 
-func (c *ClickHouse) mkFlushDNS(conn driver.Conn) flushFn[*model.Session] {
+func (c *ClickHouse) mkFlushDNS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.dns_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.dns_sessions")
 		if err != nil {
 			return fmt.Errorf("dns prepare: %w", err)
 		}
@@ -348,9 +398,9 @@ func (c *ClickHouse) mkFlushDNS(conn driver.Conn) flushFn[*model.Session] {
 	}
 }
 
-func (c *ClickHouse) mkFlushHTTP(conn driver.Conn) flushFn[*model.Session] {
+func (c *ClickHouse) mkFlushHTTP(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.http_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.http_sessions")
 		if err != nil {
 			return fmt.Errorf("http prepare: %w", err)
 		}
@@ -380,9 +430,9 @@ func (c *ClickHouse) mkFlushHTTP(conn driver.Conn) flushFn[*model.Session] {
 	}
 }
 
-func (c *ClickHouse) mkFlushTLS(conn driver.Conn) flushFn[*model.Session] {
+func (c *ClickHouse) mkFlushTLS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.tls_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.tls_sessions")
 		if err != nil {
 			return fmt.Errorf("tls prepare: %w", err)
 		}
@@ -409,9 +459,9 @@ func (c *ClickHouse) mkFlushTLS(conn driver.Conn) flushFn[*model.Session] {
 	}
 }
 
-func (c *ClickHouse) mkFlushICMP(conn driver.Conn) flushFn[*model.Session] {
+func (c *ClickHouse) mkFlushICMP(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.icmp_sessions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.icmp_sessions")
 		if err != nil {
 			return fmt.Errorf("icmp prepare: %w", err)
 		}
@@ -439,9 +489,9 @@ func (c *ClickHouse) mkFlushICMP(conn driver.Conn) flushFn[*model.Session] {
 
 // mkFlushFlow creates a flush function for session_flows. Column
 // order MUST match the CREATE TABLE in schema/clickhouse.sql.
-func (c *ClickHouse) mkFlushFlow(conn driver.Conn) flushFn[*model.Flow] {
+func (c *ClickHouse) mkFlushFlow(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Flow] {
 	return func(ctx context.Context, rows []*model.Flow) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.session_flows")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.session_flows")
 		if err != nil {
 			return fmt.Errorf("flow prepare: %w", err)
 		}
@@ -470,6 +520,7 @@ func (c *ClickHouse) mkFlushFlow(conn driver.Conn) flushFn[*model.Flow] {
 				f.NdpiRisk,
 				ndpiFinalInt(f.NdpiFinal),
 				f.Host,
+				f.SegmentIDs,
 			); err != nil {
 				return fmt.Errorf("flow append: %w", err)
 			}
@@ -514,9 +565,9 @@ func boolU8(b bool) uint8 {
 
 // mkFlushL2Frame creates a flush function for l2_frames.
 // Column order MUST match the CREATE TABLE in schema/clickhouse.sql.
-func (c *ClickHouse) mkFlushL2Frame(conn driver.Conn) flushFn[*model.Flow] {
+func (c *ClickHouse) mkFlushL2Frame(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Flow] {
 	return func(ctx context.Context, rows []*model.Flow) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.l2_frames")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.l2_frames")
 		if err != nil {
 			return fmt.Errorf("l2_frames prepare: %w", err)
 		}
@@ -557,9 +608,9 @@ func (c *ClickHouse) mkFlushL2Frame(conn driver.Conn) flushFn[*model.Flow] {
 	}
 }
 
-func (c *ClickHouse) mkFlushAlert(conn driver.Conn) flushFn[*model.Alert] {
+func (c *ClickHouse) mkFlushAlert(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Alert] {
 	return func(ctx context.Context, rows []*model.Alert) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.alert_logs")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.alert_logs")
 		if err != nil {
 			return fmt.Errorf("alert prepare: %w", err)
 		}
@@ -591,9 +642,9 @@ func (c *ClickHouse) mkFlushAlert(conn driver.Conn) flushFn[*model.Alert] {
 // Column order MUST match the CREATE TABLE in schema/clickhouse.sql.
 // Note `response_ts` is the zero value (0001-01-01) for timeouts — CH
 // stores it as 1970-01-01 which we treat as the timeout sentinel.
-func (c *ClickHouse) mkFlushDNSTx(conn driver.Conn) flushFn[*model.DNSTransaction] {
+func (c *ClickHouse) mkFlushDNSTx(conn driver.Conn, pb prepareBatchFn) flushFn[*model.DNSTransaction] {
 	return func(ctx context.Context, rows []*model.DNSTransaction) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.dns_transactions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.dns_transactions")
 		if err != nil {
 			return fmt.Errorf("dns_tx prepare: %w", err)
 		}
@@ -631,9 +682,9 @@ func (c *ClickHouse) mkFlushDNSTx(conn driver.Conn) flushFn[*model.DNSTransactio
 	}
 }
 
-func (c *ClickHouse) mkFlushHTTPTx(conn driver.Conn) flushFn[*model.HTTPTransaction] {
+func (c *ClickHouse) mkFlushHTTPTx(conn driver.Conn, pb prepareBatchFn) flushFn[*model.HTTPTransaction] {
 	return func(ctx context.Context, rows []*model.HTTPTransaction) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.http_transactions")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.http_transactions")
 		if err != nil {
 			return fmt.Errorf("http_tx prepare: %w", err)
 		}
@@ -667,9 +718,9 @@ func (c *ClickHouse) mkFlushHTTPTx(conn driver.Conn) flushFn[*model.HTTPTransact
 	}
 }
 
-func (c *ClickHouse) mkFlushSegment(conn driver.Conn) flushFn[*model.PcapSegment] {
+func (c *ClickHouse) mkFlushSegment(conn driver.Conn, pb prepareBatchFn) flushFn[*model.PcapSegment] {
 	return func(ctx context.Context, rows []*model.PcapSegment) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.pcap_segments")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.pcap_segments")
 		if err != nil {
 			return fmt.Errorf("segment prepare: %w", err)
 		}

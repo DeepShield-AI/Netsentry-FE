@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::afpacket::AfPacketRing;
+use crate::afpacket_source::AfPacketSource;
 use crate::config::Config;
 use crate::error::Result;
 use crate::flow::{FlowSnapshot, FlowTable};
@@ -13,6 +13,8 @@ use crate::metrics::{Metrics, WorkerWatchdog};
 use crate::ndpi::{Classification, Detector};
 use crate::parser::{self, ParsedPacket};
 use crate::pcap::PcapWriter;
+use crate::source::PacketSource;
+use crate::xdp::XdpSocket;
 
 /// PacketPayload.ndpi_flags bits.
 const NDPI_FLAG_FINAL: u16 = 1 << 0;
@@ -29,17 +31,28 @@ pub fn run(
 ) -> Result<()> {
     pin_to_cpu(cpu);
 
-    tracing::info!(worker = worker_id, cpu, iface = %cfg.capture.iface, "worker starting");
+    tracing::info!(worker = worker_id, cpu, iface = %cfg.capture.iface, mode = %cfg.capture.mode, "worker starting");
 
-    // ─── 资源初始化 ────────────────────────────────────────────────────────
-    let mut ring = AfPacketRing::open(
-        &cfg.capture.iface,
-        cfg.capture.block_size,
-        cfg.capture.block_count,
-        cfg.capture.frame_size,
-        cfg.capture.block_timeout_ms,
-        cfg.capture.fanout_id,
-    )?;
+    // ─── 初始化 PacketSource（AF_XDP 或 AF_PACKET）───────────────────────
+    // AF_XDP 优先；如果不可用或失败，回退到 AF_PACKET。
+    let mut src: Box<dyn PacketSource> = if cfg.capture.mode == "af_xdp" {
+        match open_xdp_source(&cfg, worker_id) {
+            Ok(s) => {
+                tracing::info!(worker = worker_id, "using AF_XDP zero-copy source");
+                Box::new(s)
+            }
+            Err(e) => {
+                tracing::warn!(
+                    worker = worker_id,
+                    error = %e,
+                    "AF_XDP open failed — falling back to AF_PACKET"
+                );
+                Box::new(open_af_packet_source(&cfg, worker_id)?)
+            }
+        }
+    } else {
+        Box::new(open_af_packet_source(&cfg, worker_id)?)
+    };
 
     let ipc_path = cfg.ipc.shm_dir.join(format!("cap-w{worker_id}.ring"));
     let writer = IpcWriter::create(&ipc_path, cfg.ipc.ring_capacity, cfg.ipc.ring_slot_size)?;
@@ -53,6 +66,8 @@ pub fn run(
             cfg.storage.snaplen,
             cfg.storage.segment_mb,
             cfg.storage.segment_seconds,
+            cfg.storage.compress_sealed,
+            cfg.storage.compress_level,
         ) {
             Ok(w) => {
                 tracing::info!(worker = worker_id, dir = ?cfg.storage.dir,
@@ -109,142 +124,148 @@ pub fn run(
         watchdog.heartbeat(worker_id, now_ns());
 
         // poll 阻塞 100ms：让 stop / timer 检查也能在低流量时发生
-        let has_data = ring.poll(100)?;
+        let has_data = src.poll(100)?;
 
         if has_data {
-            while let Some(block) = ring.next_block() {
+            while let Some(frame) = src.next_frame() {
+                let ts_ns = frame.ts_ns;
+                let orig_len = frame.orig_len;
+                let frame_data = frame.data;
                 metrics.blocks_processed.fetch_add(1, Ordering::Relaxed);
+                metrics.rx_packets.fetch_add(1, Ordering::Relaxed);
+                metrics.rx_bytes.fetch_add(orig_len as u64, Ordering::Relaxed);
 
-                for frame in block.iter() {
-                    let ts_ns = frame.ts_sec as u64 * 1_000_000_000 + frame.ts_nsec as u64;
-                    metrics.rx_packets.fetch_add(1, Ordering::Relaxed);
-                    metrics.rx_bytes.fetch_add(frame.orig_len as u64, Ordering::Relaxed);
-
-                    // ── 全流量存储：磁盘满保护 ──
-                    let mut pcap_loc: Option<crate::pcap::FrameLocation> = None;
-                    if let Some(w) = pcap.as_mut() {
-                        if pcap_paused {
-                            metrics.pcap_skipped.fetch_add(1, Ordering::Relaxed);
-                        } else {
-                            match w.write_frame(frame.data, frame.orig_len, ts_ns) {
-                                Ok(loc) => {
-                                    metrics.pcap_packets.fetch_add(1, Ordering::Relaxed);
-                                    metrics.pcap_bytes.fetch_add(frame.data.len() as u64, Ordering::Relaxed);
-                                    pcap_loc = Some(loc);
-                                }
-                                Err(_) => { metrics.pcap_errors.fetch_add(1, Ordering::Relaxed); }
-                            }
-                        }
-                    }
-
-                    let Some(parsed) = parser::parse(frame.data, ts_ns, frame.orig_len) else {
-                        metrics.parse_errors.fetch_add(1, Ordering::Relaxed);
-                        if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
-                            w.write_index(0, loc);
-                        }
-                        continue;
-                    };
-
-                    if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
-                        w.write_index(parsed.five_tuple.flow_hash(), loc);
-                    }
-
-                    // ── L2-only 帧（ARP/LLDP/STP等）：跳过流表和 nDPI，直接推 IPC ──
-                    if !parsed.has_l3 {
-                        let n = encode_packet_frame(
-                            &mut frame_buf, &parsed, snaplen,
-                            &Classification::default(), NDPI_FLAG_FIRST_PKT,
-                        );
-                        if n > 0 {
-                            if writer.try_push(&frame_buf[..n]).is_ok() {
-                                metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
-                                ipc_consecutive_drops = 0;
-                            } else {
-                                metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
-                                ipc_consecutive_drops += 1;
-                            }
-                        }
-                        continue;
-                    }
-
-                    let is_new = flow.upsert(parsed.five_tuple, frame.orig_len, ts_ns);
-                    if is_new {
-                        flow.set_l2_info(&parsed.five_tuple, parsed.l2,
-                                         parsed.l3_proto, parsed.icmpv6_type, parsed.ipv6_ext_mask);
-                        // 流表驱逐计数（upsert 内部若触发了 evict_one 则新流 + 满表 = 1次驱逐）
-                        if flow.len() >= cfg.flow_table.size_per_core {
-                            metrics.flow_evictions.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-
-                    // ── nDPI classification ─────────────────────────────
-                    let mut ndpi_flags: u16 = if is_new { NDPI_FLAG_FIRST_PKT } else { 0 };
-                    let cls: Classification = if let Some(st) = flow.ndpi_state_mut(&parsed.five_tuple) {
-                        if st.finalised {
-                            st.cls
-                        } else {
-                            let ip_slice = &parsed.bytes[parsed.ip_offset..];
-                            let c = detector.process(&mut st.ctx, ip_slice, ts_ns / 1_000_000);
-                            st.cls = c;
-                            if let Some(ctx) = st.ctx.as_ref() {
-                                if let Some(h) = detector.flow_host(ctx) {
-                                    let bytes = h.as_bytes();
-                                    let n = bytes.len().min(st.host.len() - 1);
-                                    st.host[..n].copy_from_slice(&bytes[..n]);
-                                    if n < st.host.len() {
-                                        st.host[n] = 0;
-                                    }
-                                }
-                            }
-                            if c.is_final {
-                                st.finalised = true;
-                                ndpi_flags |= NDPI_FLAG_FINAL;
-                                st.ctx = None;
-                            }
-                            c
-                        }
+                // ── 全流量存储：磁盘满保护 ──
+                let mut pcap_loc: Option<crate::pcap::FrameLocation> = None;
+                if let Some(w) = pcap.as_mut() {
+                    if pcap_paused {
+                        metrics.pcap_skipped.fetch_add(1, Ordering::Relaxed);
                     } else {
-                        Classification::default()
-                    };
-
-                    // ── IPC 背压降级：连续丢帧过多时切到采样模式 ──
-                    let should_push = if backpressure_active {
-                        // 降级模式：只推新流首包
-                        is_new
-                    } else {
-                        decide_sample(&cfg, is_new, &parsed)
-                    };
-
-                    if should_push {
-                        let n = encode_packet_frame(&mut frame_buf, &parsed, snaplen, &cls, ndpi_flags);
-                        if n > 0 {
-                            if writer.try_push(&frame_buf[..n]).is_ok() {
-                                metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
-                                ipc_consecutive_drops = 0;
-                                // 恢复检测：连续推送成功 → 解除背压
-                                if backpressure_active {
-                                    backpressure_active = false;
-                                    tracing::info!(worker = worker_id, "IPC backpressure released");
-                                }
-                            } else {
-                                metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
-                                ipc_consecutive_drops += 1;
+                        match w.write_frame(frame_data, orig_len, ts_ns) {
+                            Ok(loc) => {
+                                metrics.pcap_packets.fetch_add(1, Ordering::Relaxed);
+                                metrics.pcap_bytes.fetch_add(frame_data.len() as u64, Ordering::Relaxed);
+                                pcap_loc = Some(loc);
                             }
+                            Err(_) => { metrics.pcap_errors.fetch_add(1, Ordering::Relaxed); }
                         }
-                    }
-
-                    // 触发背压
-                    if !backpressure_active && ipc_consecutive_drops >= backpressure_threshold {
-                        backpressure_active = true;
-                        metrics.ipc_backpressure_events.fetch_add(1, Ordering::Relaxed);
-                        tracing::warn!(
-                            worker = worker_id,
-                            consecutive_drops = ipc_consecutive_drops,
-                            "IPC backpressure activated — switching to first-packet-only mode"
-                        );
                     }
                 }
-                // block dropped here → released to kernel + cursor advanced
+
+                let Some(parsed) = parser::parse(frame_data, ts_ns, orig_len) else {
+                    metrics.parse_errors.fetch_add(1, Ordering::Relaxed);
+                    if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
+                        w.write_index(0, loc);
+                    }
+                    continue;
+                };
+
+                if let (Some(w), Some(loc)) = (pcap.as_mut(), pcap_loc) {
+                    if parsed.has_l3 {
+                        let is_v4 = !parsed.five_tuple.is_v6;
+                        let ip_len = if is_v4 { 4 } else { 16 };
+                        w.write_index_with_ip(
+                            parsed.five_tuple.flow_hash(),
+                            loc,
+                            &parsed.five_tuple.src_ip[..ip_len],
+                            &parsed.five_tuple.dst_ip[..ip_len],
+                            is_v4,
+                        );
+                    } else {
+                        w.write_index(parsed.five_tuple.flow_hash(), loc);
+                    }
+                }
+
+                // ── L2-only 帧（ARP/LLDP/STP等）：跳过流表和 nDPI，直接推 IPC ──
+                if !parsed.has_l3 {
+                    let n = encode_packet_frame(
+                        &mut frame_buf, &parsed, snaplen,
+                        &Classification::default(), NDPI_FLAG_FIRST_PKT,
+                    );
+                    if n > 0 {
+                        if writer.try_push(&frame_buf[..n]).is_ok() {
+                            metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
+                            ipc_consecutive_drops = 0;
+                        } else {
+                            metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+                            ipc_consecutive_drops += 1;
+                        }
+                    }
+                    continue;
+                }
+
+                let is_new = flow.upsert(parsed.five_tuple, orig_len, ts_ns);
+                if is_new {
+                    flow.set_l2_info(&parsed.five_tuple, parsed.l2,
+                                     parsed.l3_proto, parsed.icmpv6_type, parsed.ipv6_ext_mask);
+                    if flow.len() >= cfg.flow_table.size_per_core {
+                        metrics.flow_evictions.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+
+                // ── nDPI classification ─────────────────────────────
+                let mut ndpi_flags: u16 = if is_new { NDPI_FLAG_FIRST_PKT } else { 0 };
+                let cls: Classification = if let Some(st) = flow.ndpi_state_mut(&parsed.five_tuple) {
+                    if st.finalised {
+                        st.cls
+                    } else {
+                        let ip_slice = &parsed.bytes[parsed.ip_offset..];
+                        let c = detector.process(&mut st.ctx, ip_slice, ts_ns / 1_000_000);
+                        st.cls = c;
+                        if let Some(ctx) = st.ctx.as_ref() {
+                            if let Some(h) = detector.flow_host(ctx) {
+                                let bytes = h.as_bytes();
+                                let n = bytes.len().min(st.host.len() - 1);
+                                st.host[..n].copy_from_slice(&bytes[..n]);
+                                if n < st.host.len() {
+                                    st.host[n] = 0;
+                                }
+                            }
+                        }
+                        if c.is_final {
+                            st.finalised = true;
+                            ndpi_flags |= NDPI_FLAG_FINAL;
+                            st.ctx = None;
+                        }
+                        c
+                    }
+                } else {
+                    Classification::default()
+                };
+
+                // ── IPC 背压降级：连续丢帧过多时切到采样模式 ──
+                let should_push = if backpressure_active {
+                    is_new
+                } else {
+                    decide_sample(&cfg, is_new, &parsed)
+                };
+
+                if should_push {
+                    let n = encode_packet_frame(&mut frame_buf, &parsed, snaplen, &cls, ndpi_flags);
+                    if n > 0 {
+                        if writer.try_push(&frame_buf[..n]).is_ok() {
+                            metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
+                            ipc_consecutive_drops = 0;
+                            if backpressure_active {
+                                backpressure_active = false;
+                                tracing::info!(worker = worker_id, "IPC backpressure released");
+                            }
+                        } else {
+                            metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+                            ipc_consecutive_drops += 1;
+                        }
+                    }
+                }
+
+                if !backpressure_active && ipc_consecutive_drops >= backpressure_threshold {
+                    backpressure_active = true;
+                    metrics.ipc_backpressure_events.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!(
+                        worker = worker_id,
+                        consecutive_drops = ipc_consecutive_drops,
+                        "IPC backpressure activated — switching to first-packet-only mode"
+                    );
+                }
             }
         }
 
@@ -259,12 +280,12 @@ pub fn run(
 
         if now.duration_since(last_hb) >= hb_interval {
             push_heartbeat(&writer, worker_id, &metrics);
-            if let Ok(stats) = ring.read_stats() {
-                if stats.tp_drops > 0 {
+            if let Ok(stats) = src.read_stats() {
+                if stats.drops > 0 {
                     tracing::warn!(
                         worker = worker_id,
-                        kernel_drops = stats.tp_drops,
-                        kernel_pkts = stats.tp_packets,
+                        kernel_drops = stats.drops,
+                        kernel_pkts = stats.packets,
                         "kernel reports drops since last poll"
                     );
                 }
@@ -574,4 +595,32 @@ fn disk_free_bytes(path: &std::path::Path) -> u64 {
             u64::MAX // 查询失败不暂停写入
         }
     }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// PacketSource construction helpers
+// ───────────────────────────────────────────────────────────────────────────
+
+/// Open an AF_PACKET source using the existing ring configuration.
+fn open_af_packet_source(cfg: &Config, worker_id: u32) -> Result<AfPacketSource> {
+    AfPacketSource::open(
+        &cfg.capture.iface,
+        cfg.capture.block_size,
+        cfg.capture.block_count,
+        cfg.capture.frame_size,
+        cfg.capture.block_timeout_ms,
+        cfg.capture.fanout_id,
+    )
+}
+
+/// Open an AF_XDP source. Each worker binds to a specific RX queue.
+fn open_xdp_source(cfg: &Config, worker_id: u32) -> Result<XdpSocket> {
+    let queue_id = match &cfg.capture.xdp_queue_ids {
+        Some(ids) => {
+            let idx = worker_id as usize % ids.len();
+            ids[idx]
+        }
+        None => worker_id, // default: worker_id % num_queues
+    };
+    XdpSocket::open(&cfg.capture.iface, queue_id, cfg.capture.xdp_zero_copy)
 }

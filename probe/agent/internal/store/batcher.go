@@ -57,6 +57,7 @@ type batcherConfig struct {
 	RetryBackoff  time.Duration
 	PushTimeout   time.Duration // 0 = pure non-blocking (legacy)
 	Priority      Priority
+	Adaptive      bool // enable adaptive backpressure
 }
 
 // batcher accumulates rows of type T and periodically flushes them.
@@ -69,11 +70,15 @@ type batcher[T any] struct {
 	flushInterval time.Duration
 	maxRetries    int
 	retryBackoff  time.Duration
-	pushTimeout   time.Duration
+	pushTimeout   atomic.Int64 // current push timeout in nanoseconds (atomic for adaptive BP)
 	priority      Priority
 	flush         flushFn[T]
-	stats         *Stats // shared with the parent Store
+	stats         *Stats        // shared with the parent Store
 	localDropped  atomic.Uint64 // per-table drop counter
+
+	// adaptive backpressure
+	adaptive     bool
+	flushLatency atomic.Int64 // EMA of flush duration in nanoseconds
 
 	closeOnce sync.Once
 	done      chan struct{}
@@ -86,19 +91,20 @@ func newBatcher[T any](cfg batcherConfig, fn flushFn[T], stats *Stats) *batcher[
 	if cfg.RetryBackoff <= 0 {
 		cfg.RetryBackoff = 200 * time.Millisecond
 	}
-	return &batcher[T]{
+	b := &batcher[T]{
 		name:          cfg.Name,
 		queue:         make(chan T, cfg.QueueCap),
 		maxRows:       cfg.MaxRows,
 		flushInterval: cfg.FlushInterval,
 		maxRetries:    cfg.MaxRetries,
 		retryBackoff:  cfg.RetryBackoff,
-		pushTimeout:   cfg.PushTimeout,
 		priority:      cfg.Priority,
 		flush:         fn,
 		stats:         stats,
 		done:          make(chan struct{}),
 	}
+	b.pushTimeout.Store(int64(cfg.PushTimeout))
+	return b
 }
 
 // push tries to enqueue a row. Strategy:
@@ -115,8 +121,9 @@ func (b *batcher[T]) push(s T) bool {
 	}
 
 	// Backpressure: wait briefly before giving up.
-	if b.pushTimeout > 0 {
-		timer := time.NewTimer(b.pushTimeout)
+	pt := time.Duration(b.pushTimeout.Load())
+	if pt > 0 {
+		timer := time.NewTimer(pt)
 		select {
 		case b.queue <- s:
 			timer.Stop()
@@ -213,7 +220,11 @@ func (b *batcher[T]) run(ctx context.Context) {
 }
 
 // flushWithRetry retries the flush function with exponential backoff.
+// When adaptive backpressure is enabled, it tracks flush latency and adjusts
+// pushTimeout dynamically: high latency → longer timeout (absorb CH stalls);
+// low latency → shorter timeout (faster drops, less memory pressure).
 func (b *batcher[T]) flushWithRetry(parentCtx context.Context, rows []T) {
+	start := time.Now()
 	delay := b.retryBackoff
 	for attempt := 0; attempt <= b.maxRetries; attempt++ {
 		ctx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
@@ -222,6 +233,7 @@ func (b *batcher[T]) flushWithRetry(parentCtx context.Context, rows []T) {
 		if err == nil {
 			b.stats.BatchOK.Add(1)
 			b.stats.Inserted.Add(uint64(len(rows)))
+			b.updateAdaptiveBackpressure(time.Since(start), true)
 			return
 		}
 		// Record last error message for visibility.
@@ -238,6 +250,68 @@ func (b *batcher[T]) flushWithRetry(parentCtx context.Context, rows []T) {
 		delay *= 2
 	}
 	b.stats.BatchFail.Add(1)
+	b.updateAdaptiveBackpressure(time.Since(start), false)
+}
+
+// updateAdaptiveBackpressure adjusts pushTimeout based on flush latency.
+// Uses EMA (exponential moving average) with α=0.3 to smooth jitter.
+// On success: if latency is low, decrease timeout; if high, increase.
+// On failure: increase timeout to absorb CH stalls.
+func (b *batcher[T]) updateAdaptiveBackpressure(elapsed time.Duration, success bool) {
+	if !b.adaptive {
+		return
+	}
+	elapsedNs := elapsed.Nanoseconds()
+	// Update EMA of flush latency.
+	prev := b.flushLatency.Load()
+	if prev == 0 {
+		b.flushLatency.Store(elapsedNs)
+	} else {
+		// EMA: new = α*current + (1-α)*old, α=0.3
+		newEma := int64(float64(elapsedNs)*0.3 + float64(prev)*0.7)
+		b.flushLatency.Store(newEma)
+	}
+
+	current := b.pushTimeout.Load()
+	if current <= 0 {
+		return // adaptive BP disabled for this priority (Low)
+	}
+
+	latency := time.Duration(b.flushLatency.Load())
+	var newTimeout time.Duration
+
+	if !success {
+		// On failure, increase timeout by 50% (cap at 2s).
+		newTimeout = time.Duration(float64(current) * 1.5)
+		if newTimeout > 2*time.Second {
+			newTimeout = 2 * time.Second
+		}
+	} else if latency > 500*time.Millisecond {
+		// High latency: increase timeout to absorb stalls (cap at 2s).
+		newTimeout = time.Duration(float64(current) * 1.3)
+		if newTimeout > 2*time.Second {
+			newTimeout = 2 * time.Second
+		}
+	} else if latency < 100*time.Millisecond {
+		// Low latency: decrease timeout back toward baseline (floor at 50ms).
+		newTimeout = time.Duration(float64(current) * 0.8)
+		if newTimeout < 50*time.Millisecond {
+			newTimeout = 50 * time.Millisecond
+		}
+	} else {
+		// Normal latency: no change.
+		return
+	}
+
+	if newTimeout != time.Duration(current) {
+		b.pushTimeout.Store(int64(newTimeout))
+		slog.Debug("batcher: adaptive backpressure adjusted",
+			"table", b.name,
+			"flush_latency_ema", latency,
+			"old_timeout", time.Duration(current),
+			"new_timeout", newTimeout,
+		)
+	}
 }
 
 // close signals the consumer loop to drain and exit. Returns once the

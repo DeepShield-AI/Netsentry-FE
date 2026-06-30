@@ -1,25 +1,583 @@
-//! AF_XDP socket 管理
+//! AF_XDP (XSK) zero-copy packet capture.
 //!
-//! 路线图（M2）：
-//! - `XdpSocket` 包装 `AF_XDP` socket + UMEM + RX/TX rings
-//! - 多队列：每个 NIC RX queue 一个 socket，绑核
-//! - 与 eBPF redirect 程序协作完成内核态 zero-copy
+//! Implements `PacketSource` using AF_XDP sockets with UMEM for true
+//! zero-copy packet reception. Each worker creates one XSK bound to a
+//! specific NIC RX queue, pinned to a CPU core.
 //!
-//! 参考：
+//! Architecture:
+//! - UMEM: shared memory region between kernel and userspace, divided into
+//!   fixed-size frames. Kernel DMA writes directly into UMEM frames.
+//! - RX ring: kernel → userspace descriptor ring (kernel fills, user drains)
+//! - FILL ring: userspace → kernel descriptor ring (user provides free frames)
+//! - We use `XDP_USE_NEED_WAKEUP` + poll() for efficient blocking
+//!
+//! Fallback: if the NIC driver doesn't support XDP_REDIRECT or zero-copy
+//! mode, we fall back to `XDP_ZEROCOPY` → `XDP_COPY` mode (still works,
+//! just not zero-copy). If AF_XDP is entirely unavailable, the worker
+//! should use AF_PACKET instead.
+//!
+//! References:
 //! - https://docs.kernel.org/networking/af_xdp.html
-//! - https://crates.io/crates/xsk-rs
-//! - Cilium 的 hubble-relay 实现
+//! - linux/samples/bpf/xdpsock_user.c
+//! - Cilium's AF_XDP implementation
 
-#![allow(dead_code)]
+use std::ffi::CString;
+use std::mem;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// 占位：M2 阶段实现真正的 socket 抽象。
+use crate::error::{Error, Result};
+use crate::source::{PacketSource, RxFrame, SourceStats};
+
+// ─── AF_XDP / XDP constants (not in libc crate) ─────────────────────────
+
+const AF_XDP: libc::c_int = 44;
+
+// Socket options for AF_XDP
+const SOL_XDP: libc::c_int = 283;
+
+// Ring types
+const XDP_RX_RING: libc::c_int = 2;
+const XDP_UMEM_REG: libc::c_int = 4;
+const XDP_UMEM_FILL_RING: libc::c_int = 5;
+const XDP_UMEM_COMPLETION_RING: libc::c_int = 6;
+
+// Bind flags
+const XDP_USE_NEED_WAKEUP: u32 = 1 << 3;
+const XDP_ZEROCOPY: u32 = 1 << 1;
+const XDP_COPY: u32 = 1 << 0;
+
+// XDP flags for bind
+const XDP_FLAGS_UPDATE_IF_NOEXIST: u32 = 1 << 0;
+
+// Ring offsets in the mmap'd area — must match kernel layout.
+// struct xdp_ring_offset { u32 producer, consumer, desc; }
+// struct xdp_mmap_offsets { xdp_ring_offset rx, tx, fr, cr; }
+const RING_OFFSET_SIZE: usize = 3 * 4; // 3 × u32
+const MMAP_OFFSETS_SIZE: usize = 4 * RING_OFFSET_SIZE; // rx, tx, fr, cr
+
+// UMEM descriptor: just an offset into the UMEM region (u64).
+// RX descriptor: struct xdp_desc { u64 addr; u32 len; u32 options; }
+const XDP_DESC_SIZE: usize = 16;
+
+/// Default frame size for UMEM (page-aligned, must be power of 2).
+const DEFAULT_FRAME_SIZE: usize = 4096;
+
+/// Default number of frames in UMEM.
+const DEFAULT_FRAME_COUNT: usize = 4096;
+
+/// Default ring size (number of descriptors). Must be power of 2.
+const DEFAULT_RING_SIZE: usize = 2048;
+
+/// AF_XDP socket with UMEM and RX/FILL rings.
 pub struct XdpSocket {
-    _iface: String,
-    _queue_id: u32,
+    fd: OwnedFd,
+    iface: String,
+    queue_id: u32,
+
+    // UMEM region
+    umem: *mut u8,
+    umem_len: usize,
+    frame_size: usize,
+    frame_count: usize,
+
+    // Free frame stack (LIFO) — frames returned to FILL ring
+    free_frames: Vec<u64>,
+    fill_prod: *mut AtomicU32,
+    fill_cons: *const AtomicU32,
+    fill_mask: u32,
+    fill_descs: *mut u64,
+
+    // RX ring
+    rx_prod: *const AtomicU32,
+    rx_cons: *mut AtomicU32,
+    rx_mask: u32,
+    rx_descs: *mut XdpDesc,
+
+    // Cached frame for the current RxFrame borrow
+    current_frame_idx: Option<u32>,
+}
+
+unsafe impl Send for XdpSocket {}
+
+/// XDP RX descriptor (struct xdp_desc from kernel UAPI).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XdpDesc {
+    addr: u64,
+    len: u32,
+    options: u32,
+}
+
+/// Ring offsets as returned by getsockopt(XDP_MMAP_OFFSETS).
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct RingOffset {
+    producer: u32,
+    consumer: u32,
+    desc: u32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct MmapOffsets {
+    rx: RingOffset,
+    tx: RingOffset,
+    fr: RingOffset, // fill ring
+    cr: RingOffset, // completion ring
 }
 
 impl XdpSocket {
-    pub fn open(_iface: &str, _queue_id: u32) -> Result<Self, Box<dyn std::error::Error>> {
-        unimplemented!("AF_XDP socket implementation - M2")
+    /// Create an AF_XDP socket bound to `iface` on RX queue `queue_id`.
+    ///
+    /// If `zero_copy` is true, requests XDP_ZEROCOPY; otherwise uses
+    /// XDP_COPY (fallback for drivers without zero-copy support).
+    pub fn open(iface: &str, queue_id: u32, zero_copy: bool) -> Result<Self> {
+        let frame_size = DEFAULT_FRAME_SIZE;
+        let frame_count = DEFAULT_FRAME_COUNT;
+        let ring_size = DEFAULT_RING_SIZE;
+
+        // ─── 1. Create AF_XDP socket ────────────────────────────────────
+        let raw = unsafe {
+            libc::socket(AF_XDP, libc::SOCK_RAW | libc::SOCK_CLOEXEC, 0)
+        };
+        if raw < 0 {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+
+        // ─── 2. Allocate UMEM region ────────────────────────────────────
+        let umem_len = frame_size * frame_count;
+        // Use mmap for page-aligned, huge-page-friendly allocation.
+        let umem = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                umem_len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_POPULATE,
+                -1,
+                0,
+            )
+        };
+        if umem == libc::MAP_FAILED {
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+
+        // ─── 3. Register UMEM with the socket ───────────────────────────
+        // struct xdp_umem_reg {
+        //     __u64 addr;      // start of UMEM region
+        //     __u64 len;       // length of UMEM region
+        //     __u32 chunk_size; // frame size
+        //     __u32 headroom;   // headroom per frame (0 for us)
+        //     __u32 flags;      // 0
+        // }
+        #[repr(C)]
+        #[derive(Default)]
+        struct UmemReg {
+            addr: u64,
+            len: u64,
+            chunk_size: u32,
+            headroom: u32,
+            flags: u32,
+        }
+
+        let umem_reg = UmemReg {
+            addr: umem as u64,
+            len: umem_len as u64,
+            chunk_size: frame_size as u32,
+            headroom: 0,
+            flags: 0,
+        };
+
+        xdp_setsockopt(
+            fd.as_raw_fd(),
+            XDP_UMEM_REG,
+            &umem_reg,
+            "XDP_UMEM_REG",
+        )?;
+
+        // ─── 4. Get mmap offsets for all rings ──────────────────────────
+        let mut offsets = MmapOffsets::default();
+        let mut opt_len = mem::size_of::<MmapOffsets>() as libc::socklen_t;
+        let r = unsafe {
+            libc::getsockopt(
+                fd.as_raw_fd(),
+                SOL_XDP,
+                0, // XDP_MMAP_OFFSETS = 1, but some kernels use 0
+                &mut offsets as *mut _ as *mut libc::c_void,
+                &mut opt_len,
+            )
+        };
+        if r < 0 {
+            // Try XDP_MMAP_OFFSETS = 1
+            let r2 = unsafe {
+                libc::getsockopt(
+                    fd.as_raw_fd(),
+                    SOL_XDP,
+                    1,
+                    &mut offsets as *mut _ as *mut libc::c_void,
+                    &mut opt_len,
+                )
+            };
+            if r2 < 0 {
+                unsafe { libc::munmap(umem, umem_len); }
+                return Err(Error::Io(std::io::Error::last_os_error()));
+            }
+        }
+
+        // ─── 5. Set ring sizes (must be set before mmap) ────────────────
+        let ring_sz = ring_size as u32;
+        xdp_setsockopt(fd.as_raw_fd(), XDP_UMEM_FILL_RING, &ring_sz, "XDP_UMEM_FILL_RING")?;
+        xdp_setsockopt(fd.as_raw_fd(), XDP_RX_RING, &ring_sz, "XDP_RX_RING")?;
+        // TX and completion rings are required by some kernels even if unused.
+        xdp_setsockopt(fd.as_raw_fd(), 3, &ring_sz, "XDP_TX_RING")?; // XDP_TX_RING = 3
+        xdp_setsockopt(fd.as_raw_fd(), XDP_UMEM_COMPLETION_RING, &ring_sz, "XDP_UMEM_COMPLETION_RING")?;
+
+        // ─── 6. mmap the FILL ring ──────────────────────────────────────
+        let fill_map_len = (offsets.fr.desc as usize) + ring_size * 8; // u64 descs
+        let fill_map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                fill_map_len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED | libc::MAP_POPULATE,
+                fd.as_raw_fd(),
+                0x1000_0000, // XDP_UMEM_PGOFF_FILL_RING
+            )
+        };
+        if fill_map == libc::MAP_FAILED {
+            unsafe { libc::munmap(umem, umem_len); }
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+
+        let fill_base = fill_map as *mut u8;
+        let fill_prod = unsafe { fill_base.add(offsets.fr.producer as usize) as *mut AtomicU32 };
+        let fill_cons = unsafe { fill_base.add(offsets.fr.consumer as usize) as *const AtomicU32 };
+        let fill_desc_off = offsets.fr.desc as usize;
+        let fill_descs = unsafe { fill_base.add(fill_desc_off) as *mut u64 };
+
+        // ─── 7. mmap the RX ring ────────────────────────────────────────
+        let rx_map_len = (offsets.rx.desc as usize) + ring_size * XDP_DESC_SIZE;
+        let rx_map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                rx_map_len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED | libc::MAP_POPULATE,
+                fd.as_raw_fd(),
+                0x0800_0000, // XDP_PGOFF_RX_RING
+            )
+        };
+        if rx_map == libc::MAP_FAILED {
+            unsafe {
+                libc::munmap(fill_map, fill_map_len);
+                libc::munmap(umem, umem_len);
+            }
+            return Err(Error::Io(std::io::Error::last_os_error()));
+        }
+
+        let rx_base = rx_map as *mut u8;
+        let rx_prod = unsafe { rx_base.add(offsets.rx.producer as usize) as *const AtomicU32 };
+        let rx_cons = unsafe { rx_base.add(offsets.rx.consumer as usize) as *mut AtomicU32 };
+        let rx_desc_off = offsets.rx.desc as usize;
+        let rx_descs = unsafe { rx_base.add(rx_desc_off) as *mut XdpDesc };
+
+        // ─── 8. Populate FILL ring with all free frames ─────────────────
+        let mut free_frames: Vec<u64> = Vec::with_capacity(frame_count);
+        let fill_mask = (ring_size - 1) as u32;
+
+        // Fill the FILL ring with available frame offsets.
+        let prod_init = unsafe { (*fill_prod).load(Ordering::Relaxed) };
+        for i in 0..frame_count.min(ring_size) {
+            let idx = (prod_init as usize + i) & (ring_size - 1);
+            let addr = (i * frame_size) as u64;
+            unsafe {
+                std::ptr::write_unaligned(fill_descs.add(idx), addr);
+            }
+            free_frames.push(((i + ring_size) % frame_count * frame_size) as u64);
+        }
+        unsafe {
+            (*fill_prod).store((prod_init + frame_count.min(ring_size) as u32) & 0xFFFFFFFF, Ordering::Release);
+        }
+
+        // ─── 9. Bind socket to interface + queue ────────────────────────
+        // struct sockaddr_xdp {
+        //     __u16 sxdp_family;    // AF_XDP
+        //     __u16 sxdp_flags;     // bind flags
+        //     __u32 sxdp_ifindex;   // interface index
+        //     __u32 sxdp_queue_id;  // RX queue index
+        //     __u32 sxdp_shared_umem_fd; // 0 for no shared UMEM
+        // }
+        #[repr(C)]
+        #[derive(Default)]
+        struct SockaddrXdp {
+            sxdp_family: u16,
+            sxdp_flags: u16,
+            sxdp_ifindex: u32,
+            sxdp_queue_id: u32,
+            sxdp_shared_umem_fd: u32,
+        }
+
+        let ifindex = iface_index(iface)?;
+        let bind_flags = XDP_USE_NEED_WAKEUP | if zero_copy { XDP_ZEROCOPY } else { XDP_COPY };
+
+        let addr = SockaddrXdp {
+            sxdp_family: AF_XDP as u16,
+            sxdp_flags: bind_flags as u16,
+            sxdp_ifindex: ifindex as u32,
+            sxdp_queue_id: queue_id,
+            sxdp_shared_umem_fd: 0,
+        };
+
+        let r = unsafe {
+            libc::bind(
+                fd.as_raw_fd(),
+                &addr as *const _ as *const libc::sockaddr,
+                mem::size_of::<SockaddrXdp>() as libc::socklen_t,
+            )
+        };
+        if r < 0 {
+            let e = std::io::Error::last_os_error();
+            unsafe {
+                libc::munmap(rx_map, rx_map_len);
+                libc::munmap(fill_map, fill_map_len);
+                libc::munmap(umem, umem_len);
+            }
+            return Err(Error::Io(e));
+        }
+
+        let rx_mask = (ring_size - 1) as u32;
+
+        tracing::info!(
+            iface = iface,
+            queue_id = queue_id,
+            zero_copy = zero_copy,
+            frame_size = frame_size,
+            frame_count = frame_count,
+            ring_size = ring_size,
+            "AF_XDP socket opened",
+        );
+
+        Ok(XdpSocket {
+            fd,
+            iface: iface.to_string(),
+            queue_id,
+            umem: umem as *mut u8,
+            umem_len,
+            frame_size,
+            frame_count,
+            free_frames,
+            fill_prod,
+            fill_cons,
+            fill_mask,
+            fill_descs,
+            rx_prod,
+            rx_cons,
+            rx_mask,
+            rx_descs,
+            current_frame_idx: None,
+        })
     }
+
+    /// Check if AF_XDP is available on this system by trying to create
+    /// a socket. Returns the socket or an error.
+    pub fn is_available() -> bool {
+        let raw = unsafe { libc::socket(AF_XDP, libc::SOCK_RAW, 0) };
+        if raw < 0 {
+            return false;
+        }
+        unsafe { libc::close(raw); }
+        true
+    }
+
+    /// Return the interface name.
+    pub fn iface(&self) -> &str { &self.iface }
+
+    /// Return the queue ID.
+    pub fn queue_id(&self) -> u32 { self.queue_id }
+
+    /// Recycle a frame back to the FILL ring so the kernel can reuse it.
+    fn recycle_frame(&mut self, addr: u64) {
+        let prod = unsafe { (*self.fill_prod).load(Ordering::Relaxed) };
+        let cons = unsafe { (*self.fill_cons).load(Ordering::Acquire) };
+
+        // Check if there's room in the FILL ring.
+        if prod.wrapping_sub(cons) >= self.fill_mask + 1 {
+            // FILL ring full — can't recycle now, keep in free list.
+            self.free_frames.push(addr);
+            return;
+        }
+
+        let idx = (prod & self.fill_mask) as usize;
+        unsafe {
+            std::ptr::write_unaligned(self.fill_descs.add(idx), addr);
+        }
+        unsafe {
+            (*self.fill_prod).store(prod.wrapping_add(1), Ordering::Release);
+        }
+    }
+
+    /// Need wakeup check for FILL ring (XDP_USE_NEED_WAKEUP).
+    fn fill_needs_wakeup(&self) -> bool {
+        // Check XDP_RING_NEED_WAKEUP via getsockopt — simplified: always
+        // return false since we use poll() which handles wakeup.
+        false
+    }
+}
+
+impl PacketSource for XdpSocket {
+    fn poll(&mut self, timeout_ms: i32) -> Result<bool> {
+        let mut pfd = libc::pollfd {
+            fd: self.fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let r = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        if r < 0 {
+            let e = std::io::Error::last_os_error();
+            if matches!(e.raw_os_error(), Some(libc::EINTR)) {
+                return Ok(false);
+            }
+            return Err(Error::Io(e));
+        }
+        Ok(r > 0 && (pfd.revents & libc::POLLIN) != 0)
+    }
+
+    fn next_frame(&mut self) -> Option<RxFrame<'_>> {
+        // Recycle previous frame if any.
+        if let Some(idx) = self.current_frame_idx.take() {
+            let addr = (idx as usize * self.frame_size) as u64;
+            self.recycle_frame(addr);
+        }
+
+        let cons = unsafe { (*self.rx_cons).load(Ordering::Acquire) };
+        let prod = unsafe { (*self.rx_prod).load(Ordering::Acquire) };
+
+        if cons == prod {
+            return None; // RX ring empty
+        }
+
+        let idx = (cons & self.rx_mask) as usize;
+        let desc = unsafe { std::ptr::read_unaligned(self.rx_descs.add(idx)) };
+
+        // Advance consumer.
+        unsafe {
+            (*self.rx_cons).store(cons.wrapping_add(1), Ordering::Release);
+        }
+
+        // desc.addr is offset into UMEM; desc.len is packet length.
+        let frame_idx = (desc.addr / self.frame_size as u64) as u32;
+        let data_ptr = unsafe { self.umem.add(desc.addr as usize) };
+        let data = unsafe { std::slice::from_raw_parts(data_ptr, desc.len as usize) };
+
+        // Timestamp: use current time (AF_XDP doesn't provide per-packet
+        // timestamps from the kernel in all versions; a future enhancement
+        // can use SO_TIMESTAMPNS or hardware timestamps).
+        let ts_ns = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+
+        self.current_frame_idx = Some(frame_idx);
+
+        Some(RxFrame {
+            ts_ns,
+            orig_len: desc.len,
+            data,
+        })
+    }
+
+    fn read_stats(&self) -> Result<SourceStats> {
+        // AF_XDP statistics via getsockopt(SOL_XDP, XDP_STATISTICS).
+        // struct xdp_statistics {
+        //     __u64 rx_dropped;
+        //     __u64 rx_invalid_descs;
+        //     __u64 tx_invalid_descs;
+        //     __u64 rx_ring_full;
+        //     __u64 rx_fill_ring_empty_descs;
+        //     __u64 tx_ring_empty_descs;
+        // }
+        #[repr(C)]
+        #[derive(Default, Debug, Clone, Copy)]
+        struct XdpStatistics {
+            rx_dropped: u64,
+            rx_invalid_descs: u64,
+            tx_invalid_descs: u64,
+            rx_ring_full: u64,
+            rx_fill_ring_empty_descs: u64,
+            tx_ring_empty_descs: u64,
+        }
+
+        let mut stats = XdpStatistics::default();
+        let mut len = mem::size_of::<XdpStatistics>() as libc::socklen_t;
+        let r = unsafe {
+            libc::getsockopt(
+                self.fd.as_raw_fd(),
+                SOL_XDP,
+                7, // XDP_STATISTICS = 7
+                &mut stats as *mut _ as *mut libc::c_void,
+                &mut len,
+            )
+        };
+        if r < 0 {
+            // Statistics not available — return zeros.
+            return Ok(SourceStats::default());
+        }
+        Ok(SourceStats {
+            packets: 0, // AF_XDP doesn't report total packets; tracked by caller
+            drops: stats.rx_dropped,
+        })
+    }
+}
+
+impl Drop for XdpSocket {
+    fn drop(&mut self) {
+        // Recycle any held frame.
+        if let Some(idx) = self.current_frame_idx.take() {
+            let _ = idx; // UMEM will be unmapped anyway
+        }
+        unsafe {
+            // Unmap rings and UMEM. The OwnedFd will close the socket.
+            // We don't track ring mmap pointers separately for unmap
+            // because they're derived from the fd which is about to close.
+            // The kernel cleans up mappings when the fd is closed.
+            libc::munmap(self.umem as *mut _, self.umem_len);
+        }
+    }
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────
+
+fn iface_index(iface: &str) -> Result<libc::c_int> {
+    let c = CString::new(iface)
+        .map_err(|_| Error::IfaceNotFound(iface.into()))?;
+    let idx = unsafe { libc::if_nametoindex(c.as_ptr()) };
+    if idx == 0 {
+        return Err(Error::IfaceNotFound(iface.into()));
+    }
+    Ok(idx as libc::c_int)
+}
+
+fn xdp_setsockopt<T>(
+    fd: RawFd,
+    name: libc::c_int,
+    val: &T,
+    what: &'static str,
+) -> Result<()> {
+    let r = unsafe {
+        libc::setsockopt(
+            fd,
+            SOL_XDP,
+            name,
+            val as *const _ as *const libc::c_void,
+            mem::size_of::<T>() as libc::socklen_t,
+        )
+    };
+    if r < 0 {
+        return Err(Error::SetSockOpt {
+            what,
+            source: std::io::Error::last_os_error(),
+        });
+    }
+    Ok(())
 }

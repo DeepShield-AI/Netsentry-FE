@@ -20,7 +20,7 @@ from threading import Lock
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
 
-from generators import l2, l3
+from generators import l2, l3, l7, app as appgen, agent_verify
 
 app = Flask(__name__)
 CORS(app)
@@ -83,6 +83,20 @@ def api_info():
             "GRE-Tunnel", "IP-in-IP", "IPsec-ESP", "IPsec-AH",
             "OSPF-Hello", "VRRP",
         ],
+        "l7_protocols": [
+            "TLS-ClientHello", "TLS-MaliciousJA3",
+            "HTTP2-Preface", "QUIC-Initial",
+            "DNS-Query", "HTTP-GET", "HTTP-POST",
+        ],
+        "app_protocols": [
+            "SMTP", "POP3", "IMAP",
+            "FTP", "SSH", "Telnet", "RDP", "VNC",
+            "MySQL", "PostgreSQL", "Redis", "MongoDB",
+            "MQTT", "AMQP", "SIP",
+            "NTP", "SNMP", "RTSP",
+            "HTTP-Video", "HTTP-Video-Response",
+            "Kerberos", "LDAP",
+        ],
     })
 
 
@@ -110,7 +124,10 @@ def api_generate():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
-    entry = add_history(result, "L2" if proto in L2_PROTOS else "L3")
+    layer = ("L2" if proto in L2_PROTOS else
+             "L7" if proto in L7_PROTOS else
+             "APP" if proto in APP_PROTOS else "L3")
+    entry = add_history(result, layer)
     return jsonify({"ok": True, "result": entry})
 
 
@@ -127,7 +144,10 @@ def api_batch():
         count = min(t.get("count", 10), 500)
         try:
             result = dispatch_generate(proto, iface, count, t)
-            entry = add_history(result, "L2" if proto in L2_PROTOS else "L3")
+            layer = ("L2" if proto in L2_PROTOS else
+                     "L7" if proto in L7_PROTOS else
+                     "APP" if proto in APP_PROTOS else "L3")
+            entry = add_history(result, layer)
             results.append(entry)
         except Exception as e:
             results.append({"protocol": proto, "error": str(e)})
@@ -235,6 +255,176 @@ def api_suite_l3():
     return jsonify({"ok": True, "suite": "L3", "results": results})
 
 
+@app.route("/api/suite/l7", methods=["POST"])
+def api_suite_l7():
+    """Run complete L7 test suite (TLS, HTTP/2, QUIC, DNS, HTTP)."""
+    data = request.get_json(force=True) if request.data else {}
+    iface = data.get("iface", DEFAULT_IFACE)
+    count = min(data.get("count", 5), 100)
+    results = []
+
+    suite = [
+        ("DNS-Query", {"qname": "test-l7.example.com"}),
+        ("HTTP-GET", {"host": "test-l7.example.com", "path": "/health"}),
+        ("HTTP-POST", {"host": "test-l7.example.com", "path": "/api/test",
+                       "body": '{"suite":"l7"}'}),
+        ("TLS-ClientHello", {"sni": "test-l7.example.com"}),
+        ("TLS-MaliciousJA3", {}),
+        ("HTTP2-Preface", {}),
+        ("QUIC-Initial", {}),
+    ]
+
+    for proto, params in suite:
+        try:
+            p = {**params, "count": params.get("count", count)}
+            result = dispatch_generate(proto, iface, p["count"], p)
+            entry = add_history(result, "L7")
+            results.append(entry)
+        except Exception as e:
+            results.append({"protocol": proto, "error": str(e)})
+        time.sleep(0.05)
+
+    return jsonify({"ok": True, "suite": "L7", "results": results})
+
+
+@app.route("/api/suite/app", methods=["POST"])
+def api_suite_app():
+    """Run complete application protocol test suite.
+
+    Generates traffic for email, file transfer, remote access, databases,
+    messaging, VoIP, network management, and video streaming protocols.
+    Tests nDPI classification and port-based heuristic identification.
+    """
+    data = request.get_json(force=True) if request.data else {}
+    iface = data.get("iface", DEFAULT_IFACE)
+    count = min(data.get("count", 3), 50)
+    results = []
+
+    suite = [
+        # Email
+        ("SMTP", {}),
+        ("POP3", {}),
+        ("IMAP", {}),
+        # File transfer
+        ("FTP", {}),
+        # Remote access
+        ("SSH", {}),
+        ("Telnet", {}),
+        ("RDP", {}),
+        ("VNC", {}),
+        # Databases
+        ("MySQL", {}),
+        ("PostgreSQL", {}),
+        ("Redis", {}),
+        ("MongoDB", {}),
+        # Messaging
+        ("MQTT", {}),
+        ("AMQP", {}),
+        # VoIP
+        ("SIP", {}),
+        # Network management
+        ("NTP", {"count": min(count, 5)}),
+        ("SNMP", {"count": min(count, 5)}),
+        # Streaming
+        ("RTSP", {}),
+        ("HTTP-Video", {}),
+        ("HTTP-Video-Response", {}),
+        # Authentication
+        ("Kerberos", {}),
+        ("LDAP", {}),
+    ]
+
+    for proto, params in suite:
+        try:
+            p = {**params, "count": params.get("count", count)}
+            result = dispatch_generate(proto, iface, p["count"], p)
+            entry = add_history(result, "APP")
+            results.append(entry)
+        except Exception as e:
+            results.append({"protocol": proto, "error": str(e)})
+        time.sleep(0.05)
+
+    return jsonify({"ok": True, "suite": "APP", "results": results})
+
+
+@app.route("/api/suite/verify", methods=["POST"])
+def api_suite_verify():
+    """Run agent verification suite — checks all 22 implemented features."""
+    data = request.get_json(force=True) if request.data else {}
+    agent_url = data.get("agent_url", "http://127.0.0.1:7080")
+
+    results = agent_verify.run_all(agent_url)
+    passed = sum(1 for r in results if r.passed)
+    total = len(results)
+
+    items = []
+    for r in results:
+        items.append({
+            "task_id": r.task_id,
+            "task_name": r.task_name,
+            "passed": r.passed,
+            "message": r.message,
+            "duration_ms": round(r.duration_ms, 2),
+            "details": r.details,
+        })
+
+    return jsonify({
+        "ok": True,
+        "suite": "verify",
+        "passed": passed,
+        "total": total,
+        "results": items,
+        "report": agent_verify.format_report(results),
+    })
+
+
+@app.route("/api/suite/full", methods=["POST"])
+def api_suite_full():
+    """Run ALL suites: L2 + L3 + L7 + APP traffic generation then agent verification."""
+    data = request.get_json(force=True) if request.data else {}
+    iface = data.get("iface", DEFAULT_IFACE)
+    count = min(data.get("count", 3), 50)
+    agent_url = data.get("agent_url", "http://127.0.0.1:7080")
+    all_results = {}
+
+    # Phase 1: Generate traffic
+    for suite_name, suite_fn in [("l2", api_suite_l2), ("l3", api_suite_l3),
+                                  ("l7", api_suite_l7), ("app", api_suite_app)]:
+        with app.test_request_context(
+            "/api/suite/" + suite_name,
+            method="POST",
+            json={"iface": iface, "count": count},
+        ):
+            resp = suite_fn()
+            all_results[suite_name] = json.loads(resp.get_data(as_text=True))
+
+    # Phase 2: Wait for agent to process
+    time.sleep(2)
+
+    # Phase 3: Verify agent state
+    verify_results = agent_verify.run_all(agent_url)
+    passed = sum(1 for r in verify_results if r.passed)
+    total = len(verify_results)
+
+    all_results["verify"] = {
+        "passed": passed,
+        "total": total,
+        "results": [
+            {
+                "task_id": r.task_id,
+                "task_name": r.task_name,
+                "passed": r.passed,
+                "message": r.message,
+                "duration_ms": round(r.duration_ms, 2),
+            }
+            for r in verify_results
+        ],
+        "report": agent_verify.format_report(verify_results),
+    }
+
+    return jsonify({"ok": True, "suite": "full", **all_results})
+
+
 # ─── Dispatcher ────────────────────────────────────────────────────────────
 
 L2_PROTOS = {
@@ -243,9 +433,94 @@ L2_PROTOS = {
     "Broadcast-Storm", "MAC-Flood",
 }
 
+L7_PROTOS = {
+    "TLS-ClientHello", "TLS-MaliciousJA3",
+    "HTTP2-Preface", "QUIC-Initial",
+    "DNS-Query", "HTTP-GET", "HTTP-POST",
+}
+
+APP_PROTOS = {
+    "SMTP", "POP3", "IMAP",
+    "FTP", "SSH", "Telnet", "RDP", "VNC",
+    "MySQL", "PostgreSQL", "Redis", "MongoDB",
+    "MQTT", "AMQP", "SIP",
+    "NTP", "SNMP", "RTSP",
+    "HTTP-Video", "HTTP-Video-Response",
+    "Kerberos", "LDAP",
+}
+
 
 def dispatch_generate(proto: str, iface: str, count: int, params: dict):
     """Route protocol name to the appropriate generator function."""
+    # L7
+    if proto == "TLS-ClientHello":
+        return l7.gen_tls_client_hello(iface, params.get("target"), count,
+                                       params.get("sni", "example.com"),
+                                       params.get("dst_port", 443))
+    elif proto == "TLS-MaliciousJA3":
+        return l7.gen_tls_malicious_ja3(iface, params.get("target"), count)
+    elif proto == "HTTP2-Preface":
+        return l7.gen_http2_preface(iface, params.get("target"), count,
+                                    params.get("dst_port", 80))
+    elif proto == "QUIC-Initial":
+        return l7.gen_quic_initial(iface, params.get("target"), count)
+    elif proto == "DNS-Query":
+        return l7.gen_dns_query(iface, params.get("target"), count,
+                                params.get("qname", "example.com"))
+    elif proto == "HTTP-GET":
+        return l7.gen_http_get(iface, params.get("target"), count,
+                               params.get("host", "example.com"),
+                               params.get("path", "/index.html"))
+    elif proto == "HTTP-POST":
+        return l7.gen_http_post(iface, params.get("target"), count,
+                                params.get("host", "example.com"),
+                                params.get("path", "/api/data"),
+                                params.get("body", '{"key":"value"}'))
+    # Application protocols
+    elif proto == "SMTP":
+        return appgen.gen_smtp(iface, params.get("target"), count)
+    elif proto == "POP3":
+        return appgen.gen_pop3(iface, params.get("target"), count)
+    elif proto == "IMAP":
+        return appgen.gen_imap(iface, params.get("target"), count)
+    elif proto == "FTP":
+        return appgen.gen_ftp(iface, params.get("target"), count)
+    elif proto == "SSH":
+        return appgen.gen_ssh(iface, params.get("target"), count)
+    elif proto == "Telnet":
+        return appgen.gen_telnet(iface, params.get("target"), count)
+    elif proto == "RDP":
+        return appgen.gen_rdp(iface, params.get("target"), count)
+    elif proto == "VNC":
+        return appgen.gen_vnc(iface, params.get("target"), count)
+    elif proto == "MySQL":
+        return appgen.gen_mysql(iface, params.get("target"), count)
+    elif proto == "PostgreSQL":
+        return appgen.gen_postgresql(iface, params.get("target"), count)
+    elif proto == "Redis":
+        return appgen.gen_redis(iface, params.get("target"), count)
+    elif proto == "MongoDB":
+        return appgen.gen_mongodb(iface, params.get("target"), count)
+    elif proto == "MQTT":
+        return appgen.gen_mqtt(iface, params.get("target"), count)
+    elif proto == "AMQP":
+        return appgen.gen_amqp(iface, params.get("target"), count)
+    elif proto == "SIP":
+        return appgen.gen_sip(iface, params.get("target"), count)
+    elif proto == "NTP":
+        return appgen.gen_ntp(iface, params.get("target"), count)
+    elif proto == "SNMP":
+        return appgen.gen_snmp(iface, params.get("target"), count)
+    elif proto == "RTSP":
+        return appgen.gen_rtsp(iface, params.get("target"), count)
+    elif proto == "HTTP-Video":
+        return appgen.gen_http_video(iface, params.get("target"), count)
+    elif proto == "HTTP-Video-Response":
+        return appgen.gen_http_video_response(iface, params.get("target"), count)
+    elif proto == "Kerberos":
+        return appgen.gen_kerberos(iface, params.get("target"), count)
+    elif proto == "LDAP":
+        return appgen.gen_ldap(iface, params.get("target"), count)
     # L2
     if proto == "ARP-Request":
         return l2.gen_arp_request(iface, params.get("target_ip"), count)
@@ -364,8 +639,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     DEFAULT_IFACE = args.iface
-    print(f"🚀 Traffic Tester starting on http://{args.host}:{args.port}")
+    print(f"Traffic Tester starting on http://{args.host}:{args.port}")
     print(f"   Default interface: {DEFAULT_IFACE}")
     print(f"   L2 protocols: {len(L2_PROTOS)}")
     print(f"   L3 protocols: 30")
+    print(f"   L7 protocols: {len(L7_PROTOS)}")
+    print(f"   APP protocols: {len(APP_PROTOS)}")
     app.run(host=args.host, port=args.port, debug=False)

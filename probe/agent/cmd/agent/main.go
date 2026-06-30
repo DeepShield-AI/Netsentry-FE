@@ -21,11 +21,15 @@ import (
 
 	"siteguard/probe/agent/internal/alert"
 	"siteguard/probe/agent/internal/cache"
+	"siteguard/probe/agent/internal/causal"
 	"siteguard/probe/agent/internal/intel"
+	"siteguard/probe/agent/internal/intel/ja3"
 	"siteguard/probe/agent/internal/ipc"
 	"siteguard/probe/agent/internal/manifest"
+	"siteguard/probe/agent/internal/ml"
 	"siteguard/probe/agent/internal/pcapfederation"
 	"siteguard/probe/agent/internal/pipeline"
+	"siteguard/probe/agent/internal/procattr"
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
 	"siteguard/probe/agent/internal/uplink"
@@ -169,7 +173,19 @@ func main() {
 	// it auto-connects at startup. The dashboard can also trigger
 	// connect/disconnect via /api/uplink/connect and /api/uplink/disconnect.
 	uplinkStatePath := "/var/lib/siteguard/uplink_state.json"
-	uplinkManager = uplink.NewManager(st, cfg.Agent.ProbeID, uplinkStatePath)
+	uplinkWALDir := "/var/lib/siteguard/wal"
+	uplinkManager = uplink.NewManager(st, cfg.Agent.ProbeID, uplinkStatePath, uplinkWALDir)
+
+	// Create ConfigSync for hot-update from server (wired to heartbeat).
+	if cfg.ZeroTrace.ServerURL != "" {
+		globalConfigSync = uplink.NewConfigSync(uplink.ConfigSyncConfig{
+			ServerURL:   cfg.ZeroTrace.ServerURL,
+			APIKey:      cfg.ZeroTrace.APIKey,
+			PollTimeout: 10 * time.Second,
+		})
+		uplinkManager.SetConfigSync(globalConfigSync)
+	}
+
 	if cfg.ZeroTrace.Enabled && cfg.ZeroTrace.ServerURL != "" {
 		gzip := cfg.ZeroTrace.Gzip
 		if err := uplinkManager.Connect(uplink.ConnectRequest{
@@ -207,6 +223,31 @@ func main() {
 	// the same alerts for long-lived flows.
 	limiter := alert.New(alert.Config{TTL: cfg.alertTTL()})
 
+	// Server-pushed alert rule store (hot-updatable via ConfigSync).
+	ruleStore := alert.NewRuleStore()
+
+	// Wire ConfigSync callbacks for hot-update.
+	if globalConfigSync != nil {
+		globalConfigSync.OnAlertRules = func(specs []uplink.AlertRuleSpec) error {
+			rules := make([]alert.ServerRule, len(specs))
+			for i, s := range specs {
+				rules[i] = alert.ServerRule{
+					ID:             s.ID,
+					Name:           s.Name,
+					RuleType:       s.RuleType,
+					ConditionField: s.ConditionField,
+					ConditionOp:    s.ConditionOp,
+					ConditionValue: s.ConditionValue,
+					AlertLevel:     s.AlertLevel,
+					Enabled:        s.Enabled,
+				}
+			}
+			ruleStore.Update(rules)
+			slog.Info("config sync: alert rules updated", "count", len(rules))
+			return nil
+		}
+	}
+
 	dispatcher := pipeline.New(caches, stats, reasm, st, limiter)
 	// Enumerate every IPv4/IPv6 address bound on this host so the
 	// dispatcher can label sessions as outbound / inbound / internal /
@@ -232,6 +273,19 @@ func main() {
 	// Flow filter: drop incomplete TCP flows (SYN scans) before persisting.
 	dispatcher.SetFlowFilter(cfg.FlowFilter.Enabled, cfg.FlowFilter.TCPMinPackets, cfg.FlowFilter.TCPMinBytes)
 	dispatcher.SetFlowFilterIgnorePorts(cfg.FlowFilter.IgnorePorts)
+
+	// Process attribution via /proc baseline (RT-P1b).
+	// Polls /proc/net/{tcp,udp,tcp6,udp6} every 5s to map local ports → PID.
+	procAttr := procattr.New(5 * time.Second)
+	go procAttr.Run()
+	dispatcher.SetProcAttributor(procAttr)
+	slog.Info("process attribution: /proc baseline enabled")
+
+	// JA3 threat intel (RT-P2): match TLS fingerprints against known-bad list.
+	ja3Store := ja3.NewStore()
+	ja3Store.Update(ja3.DefaultKnownBad)
+	dispatcher.SetJA3Store(ja3Store)
+	slog.Info("JA3 threat intel enabled", "known_bad", ja3Store.Count())
 	slog.Info("flow filter", "enabled", cfg.FlowFilter.Enabled, "tcp_min_packets", cfg.FlowFilter.TCPMinPackets, "tcp_min_bytes", cfg.FlowFilter.TCPMinBytes, "ignore_ports", cfg.FlowFilter.IgnorePorts)
 
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
@@ -244,31 +298,53 @@ func main() {
 
 	// ─── PCAP Segment Manifest ──────────────────────────────────────────
 	// Track sealed PCAP segments with time ranges for efficient pruning.
+	// Prefer SQLite backend (manifest.db) for persistent, queryable storage;
+	// fall back to JSON (manifest.json) if SQLite unavailable.
 	var pcapManifest *manifest.Manifest
+	var pcapSQLiteManifest *manifest.SQLiteManifest
 	if cfg.PCAP.Dir != "" {
-		var err error
-		pcapManifest, err = manifest.New(cfg.PCAP.Dir)
+		// Try SQLite first.
+		sqliteM, err := manifest.NewSQLite(cfg.PCAP.Dir)
 		if err != nil {
-			slog.Warn("manifest: init failed; PCAP time-range pruning disabled", "err", err)
-		} else {
-			// Callback: push newly registered segments to ClickHouse.
-			var onRegister func(seg *manifest.Segment)
-			if chQuery != nil {
-				onRegister = func(seg *manifest.Segment) {
-					st.PushSegment(&model.PcapSegment{
-						SegmentID: seg.ID,
-						Name:      seg.Name,
-						StoreNode: "local",
-						Path:      seg.Path,
-						WorkerID:  uint8(seg.WorkerID),
-						TsStart:   seg.StartTime(),
-						TsEnd:     seg.EndTime(),
-						Bytes:     uint64(seg.Bytes),
-						Packets:   seg.Packets,
-						SealedAt:  time.Unix(seg.SealedAt, 0),
-					})
-				}
+			slog.Warn("manifest: SQLite init failed, falling back to JSON", "err", err)
+			pcapManifest, err = manifest.New(cfg.PCAP.Dir)
+			if err != nil {
+				slog.Warn("manifest: JSON init failed; PCAP time-range pruning disabled", "err", err)
 			}
+		} else {
+			pcapSQLiteManifest = sqliteM
+			slog.Info("manifest: SQLite backend initialized", "dir", cfg.PCAP.Dir)
+		}
+
+		// Callback: push newly registered segments to ClickHouse.
+		var onRegister func(seg *manifest.Segment)
+		if chQuery != nil {
+			onRegister = func(seg *manifest.Segment) {
+				st.PushSegment(&model.PcapSegment{
+					SegmentID: seg.ID,
+					Name:      seg.Name,
+					StoreNode: "local",
+					Path:      seg.Path,
+					WorkerID:  uint8(seg.WorkerID),
+					TsStart:   seg.StartTime(),
+					TsEnd:     seg.EndTime(),
+					Bytes:     uint64(seg.Bytes),
+					Packets:   seg.Packets,
+					SealedAt:  time.Unix(seg.SealedAt, 0),
+				})
+			}
+		}
+
+		if pcapSQLiteManifest != nil {
+			scanner := manifest.NewSQLiteScanner(pcapSQLiteManifest, manifest.ScannerConfig{
+				PcapDir:    cfg.PCAP.Dir,
+				Interval:   10 * time.Second,
+				Logger:     logger.With("component", "manifest"),
+				OnRegister: onRegister,
+			})
+			go scanner.Run(context.Background())
+			slog.Info("manifest: SQLite scanner started", "dir", cfg.PCAP.Dir)
+		} else if pcapManifest != nil {
 			scanner := manifest.NewScanner(pcapManifest, manifest.ScannerConfig{
 				PcapDir:    cfg.PCAP.Dir,
 				Interval:   10 * time.Second,
@@ -276,8 +352,25 @@ func main() {
 				OnRegister: onRegister,
 			})
 			go scanner.Run(context.Background())
-			slog.Info("manifest: scanner started", "dir", cfg.PCAP.Dir)
+			slog.Info("manifest: JSON scanner started", "dir", cfg.PCAP.Dir)
 		}
+	}
+
+	// ─── Causal Linker ─────────────────────────────────────────────────
+	// Infer causal relationships between transactions (R1: DNS→Connect,
+	// R8: Same-Session Sequence) and write edges to causal_edges table.
+	if chQuery != nil && cfg.Agent.TenantID != "" {
+		linker := causal.New(chQuery.Conn(), causal.LinkerConfig{
+			TenantID:       cfg.Agent.TenantID,
+			ProbeID:        cfg.Agent.ProbeID,
+			PollInterval:   30 * time.Second,
+			LookbackWindow: 5 * time.Minute,
+		}, logger.With("component", "causal"))
+		go linker.Run(context.Background())
+		slog.Info("causal linker: started",
+			"tenant", cfg.Agent.TenantID,
+			"probe", cfg.Agent.ProbeID,
+		)
 	}
 
 	// ─── HTTP 服务 ──────────────────────────────────────────────────────
@@ -320,10 +413,32 @@ func main() {
 	mux.HandleFunc("/pcap/stats", pcapStatsHandler(cfg.PCAP.Dir))
 	mux.HandleFunc("/pcap/files", pcapFilesHandler(cfg.PCAP.Dir))
 	mux.HandleFunc("/pcap/extract", pcapExtractHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB))
-	mux.HandleFunc("/pcap/session", pcapSessionHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, pcapManifest))
-	mux.HandleFunc("/pcap/sessions", pcapSessionsHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, pcapManifest))
-	mux.HandleFunc("/pcap/manifest", pcapManifestHandler(pcapManifest))
-	mux.HandleFunc("/pcap/session-index", pcapSessionIndexHandler(chQuery, pcapManifest))
+	// Determine which manifest backend to use for handlers.
+	var manifestStore manifest.ManifestStore
+	if pcapSQLiteManifest != nil {
+		manifestStore = pcapSQLiteManifest
+	} else {
+		manifestStore = pcapManifest // may be nil — handlers handle nil gracefully
+	}
+
+	// Wire segment lookup for PCAP-P2: populate segment_ids on each flow
+	// at write time so PCAP extraction can skip irrelevant segments.
+	if manifestStore != nil {
+		dispatcher.SetSegmentLookup(func(firstNs, lastNs int64) []uint32 {
+			segs := manifestStore.SegmentsInRange(firstNs, lastNs)
+			ids := make([]uint32, 0, len(segs))
+			for _, s := range segs {
+				ids = append(ids, s.ID)
+			}
+			return ids
+		})
+		slog.Info("segment_ids: lookup enabled for session_flows")
+	}
+
+	mux.HandleFunc("/pcap/session", pcapSessionHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, manifestStore))
+	mux.HandleFunc("/pcap/sessions", pcapSessionsHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, manifestStore))
+	mux.HandleFunc("/pcap/manifest", pcapManifestHandler(manifestStore))
+	mux.HandleFunc("/pcap/session-index", pcapSessionIndexHandler(chQuery, manifestStore))
 	// Multi-machine PCAP federation: peer-callable segment extraction +
 	// coordinating handler that fans out to remote probes.
 	var fed *pcapfederation.Federation
@@ -342,13 +457,18 @@ func main() {
 		})
 		slog.Info("pcap federation: enabled", "peers", len(peers))
 	}
-	mux.HandleFunc("/pcap/segment-extract", pcapSegmentExtractHandler(cfg.PCAP.Dir, pcapManifest))
+	mux.HandleFunc("/pcap/segment-extract", pcapSegmentExtractHandler(cfg.PCAP.Dir, manifestStore))
+	mux.HandleFunc("/pcap/session-by-id", pcapSessionByIDHandler(cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, manifestStore, chQuery))
 	mux.HandleFunc("/pcap/session-federated", pcapSessionFederatedHandler(
-		cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, pcapManifest, fed, chQuery, cfg.Agent.TenantID,
+		cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, manifestStore, fed, chQuery, cfg.Agent.TenantID,
 	))
 	mux.HandleFunc("/ndpi", ndpiHandler(stats))
 	mux.HandleFunc("/ndpi/named", ndpiNamedHandler(stats))
 	mux.HandleFunc("/alert/limiter", alertLimiterHandler(limiter))
+	mux.HandleFunc("/alert/rules", alertRulesHandler(ruleStore))
+	mux.HandleFunc("/causal/chain", causalChainHandler(chQuery.Conn(), cfg.Agent.TenantID, cfg.Agent.ProbeID))
+	mux.HandleFunc("/causal/patterns", causalPatternsHandler())
+	mux.HandleFunc("/causal/match", causalMatchHandler(chQuery.Conn(), cfg.Agent.TenantID, cfg.Agent.ProbeID))
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
@@ -375,6 +495,13 @@ func main() {
 	mux.HandleFunc("/api/uplink/status", handleUplinkStatus)
 	mux.HandleFunc("/api/uplink/connect", handleUplinkConnect)
 	mux.HandleFunc("/api/uplink/disconnect", handleUplinkDisconnect)
+
+	// ─── Config hot-update endpoints ──────────────────────────────────────
+	if globalConfigSync != nil {
+		mux.HandleFunc("/api/config/sync/status", configSyncStatusHandler(globalConfigSync))
+		mux.HandleFunc("/api/config/sync/trigger", configSyncTriggerHandler(globalConfigSync))
+		slog.Info("config sync: enabled", "server", cfg.ZeroTrace.ServerURL)
+	}
 
 	// ─── Pull query endpoint (server queries agent's local data) ─────────
 	if cfg.ZeroTrace.Pull.Enabled && chQuery != nil {
@@ -465,10 +592,36 @@ func main() {
 			tenantID: cfg.Agent.TenantID,
 			probeID:  cfg.Agent.ProbeID,
 			log:      logger.With("component", "flowfeat"),
+			manifest: manifestStore,
 		}
 		go runFlowfeatWorker(ctx, fw)
 	} else if cfg.Flowfeat.Enabled {
 		slog.Warn("flowfeat: enabled but inactive (needs ClickHouse + flowfeat.bin_path)")
+	}
+
+	// ── ML inference client (M2) ──────────────────────────────────────
+	// Connects to the siteguard-ml service for flow classification.
+	// Nil-safe: when disabled, all calls are no-ops.
+	var mlClient *ml.Client
+	if cfg.ML.Enabled && cfg.ML.Endpoint != "" {
+		mlClient = ml.NewClient(ml.Config{
+			Endpoint:  cfg.ML.Endpoint,
+			BatchSize: cfg.ML.BatchSize,
+			Timeout:   time.Duration(cfg.ML.TimeoutS) * time.Second,
+			Logger:    logger.With("component", "ml"),
+		})
+		flushInterval := time.Duration(cfg.ML.FlushIntervalS) * time.Second
+		go mlClient.RunFlusher(ctx, flushInterval, func(result ml.InferenceResult) {
+			logger.Debug("ml inference result",
+				"flow_hash", result.FlowHash,
+				"label", result.Label,
+				"confidence", result.Confidence,
+			)
+		})
+		slog.Info("ml inference client enabled",
+			"endpoint", cfg.ML.Endpoint,
+			"batch_size", cfg.ML.BatchSize,
+			"flush_interval_s", cfg.ML.FlushIntervalS)
 	}
 
 	// 启动 IPC reader
@@ -616,6 +769,18 @@ func alertLimiterHandler(l *alert.RateLimiter) http.HandlerFunc {
 			"suppressed": suppressed,
 			"swept":      swept,
 			"live":       live,
+		})
+	}
+}
+
+// alertRulesHandler exposes the server-pushed alert rules currently loaded
+// in the RuleStore. Useful for verifying ConfigSync delivered rules.
+func alertRulesHandler(rs *alert.RuleStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"total":   rs.Count(),
+			"enabled": rs.EnabledCount(),
+			"rules":   rs.All(),
 		})
 	}
 }

@@ -50,6 +50,12 @@ type Manager struct {
 
 	// Config persistence
 	statePath string
+
+	// WAL directory for durable retry on flush failure
+	walDir string
+
+	// Config sync for hot-update from server
+	configSync *ConfigSync
 }
 
 // UplinkStatus is the JSON response for GET /api/uplink/status.
@@ -75,6 +81,11 @@ type UplinkStatus struct {
 	AggregatorWindowS  int               `json:"aggregator_window_s,omitempty"`
 	TotalBytesSent     uint64            `json:"total_bytes_sent,omitempty"`
 	TableStats         []TableStat       `json:"table_stats,omitempty"`
+
+	// WAL (Write-Ahead Log) stats for durable retry
+	WALEntries   int    `json:"wal_entries,omitempty"`
+	WALSizeBytes int64  `json:"wal_size_bytes,omitempty"`
+	RowsDropped  uint64 `json:"rows_dropped,omitempty"`
 }
 
 // ConnectRequest is the JSON body for POST /api/uplink/connect.
@@ -92,11 +103,12 @@ type ConnectRequest struct {
 
 // NewManager creates a new uplink manager. The localStore is the
 // unwrapped store that will be used when uplink is disconnected.
-func NewManager(localStore store.Store, probeID, statePath string) *Manager {
+func NewManager(localStore store.Store, probeID, statePath, walDir string) *Manager {
 	m := &Manager{
 		localStore: localStore,
 		probeID:    probeID,
 		statePath:  statePath,
+		walDir:     walDir,
 	}
 	var s store.Store = localStore
 	m.current.Store(&s)
@@ -111,6 +123,14 @@ func (m *Manager) Store() store.Store {
 		return m.localStore
 	}
 	return *ptr
+}
+
+// SetConfigSync attaches a ConfigSync that will be wired to the heartbeat
+// on the next Connect call, enabling hot config updates from the server.
+func (m *Manager) SetConfigSync(cs *ConfigSync) {
+	m.mu.Lock()
+	m.configSync = cs
+	m.mu.Unlock()
 }
 
 // ── Manager implements store.Store via indirection through the atomic pointer.
@@ -175,8 +195,12 @@ func (m *Manager) Connect(req ConnectRequest) error {
 		Gzip:          gzip,
 	})
 
+	walDir := m.walDir
+	if walDir == "" {
+		walDir = "/var/lib/siteguard/wal"
+	}
 	batcher := NewBatcher(client, req.BatchRows,
-		time.Duration(req.FlushIntervalS)*time.Second)
+		time.Duration(req.FlushIntervalS)*time.Second, walDir)
 
 	heartbeat := NewHeartbeat(HeartbeatConfig{
 		ServerURL: req.ServerURL,
@@ -184,6 +208,12 @@ func (m *Manager) Connect(req ConnectRequest) error {
 		ProbeID:   m.probeID,
 		Interval:  time.Duration(req.HeartbeatIntervalS) * time.Second,
 	}, client)
+
+	// Wire config sync if available (set externally via SetConfigSync).
+	// Note: Connect already holds m.mu, so no additional lock needed.
+	if m.configSync != nil {
+		heartbeat.SetConfigSync(m.configSync)
+	}
 
 	// Build upload policy
 	policy := DefaultPolicy()
@@ -339,6 +369,11 @@ func (m *Manager) Status() UplinkStatus {
 	// Per-table stats
 	if m.batcher != nil {
 		st.TableStats = m.batcher.TableStats()
+		st.RowsDropped = m.batcher.rowsDropped.Load()
+		if m.batcher.wal != nil {
+			st.WALEntries = m.batcher.wal.Count()
+			st.WALSizeBytes = m.batcher.wal.Size()
+		}
 	}
 
 	return st

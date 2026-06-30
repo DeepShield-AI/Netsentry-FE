@@ -13,7 +13,9 @@ import (
 // "local" store (typically the ClickHouse store) and an uplink Batcher.
 //
 // The local store is the source of truth — if the uplink fails, no data is
-// lost locally. The uplink is best-effort: drops on failure, never blocks.
+// lost locally. The uplink uses a disk-backed WAL for durable retry: failed
+// batches are persisted and retried with exponential backoff. Backpressure
+// drops new rows when limits are exceeded to prevent OOM.
 //
 // Upload policy controls what gets forwarded:
 //   - full: all rows sent

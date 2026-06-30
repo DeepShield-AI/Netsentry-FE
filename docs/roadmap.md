@@ -33,7 +33,7 @@
 - [x] 抓包：改由 Rust capture（AF_PACKET v3 + fanout）经 SHM IPC 喂入，非 gopacket
 - [x] 告警引擎：内存索引 + 限流器
 - [x] ClickHouse 批量写入（含历史查询 / janitor）
-- [ ] 进程归属：`/proc` baseline
+- [x] 进程归属：`/proc` baseline
 - [ ] gRPC API 给 Manager
 
 ### Manager (Go)
@@ -69,9 +69,9 @@
 
 ### Probe Agent (Go)
 - [x] 切换到 Rust capture IPC 作为输入 ✅ 提前到 M1
-- [ ] L7 解析增强（HTTP/2、QUIC 元数据、增加 TLS extensions）
+- [x] L7 解析增强（HTTP/2、QUIC 元数据、增加 TLS extensions）
 - [ ] 进程归属切 eBPF
-- [ ] 集成 ML 推理 client（gRPC）
+- [x] 集成 ML 推理 client（gRPC）
 - [x] 移植 MAZU 异常检测（`internal/anomaly/`）✅ 提前到 M1
 
 ### Probe ML (Python)

@@ -121,6 +121,11 @@ type Flow struct {
 	ProcessName string `json:"process_name,omitempty"`
 	ProcessExe  string `json:"process_exe,omitempty"`
 
+	// SegmentIDs lists the PCAP segment IDs this flow spans, populated at
+	// write time by looking up the manifest for overlapping time ranges.
+	// Enables O(K) PCAP extraction instead of scanning all O(N) segments.
+	SegmentIDs []uint32 `json:"segment_ids,omitempty"`
+
 	// L2 link layer fields (v4). Provide visibility into the link layer
 	// without needing to parse raw frames on the dashboard.
 	// NOTE: do NOT use omitempty for numeric L2 fields — 0 is a valid value

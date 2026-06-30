@@ -70,6 +70,16 @@ type AgentConfig struct {
 		FFTTopN      int `yaml:"fft_top_n"`      // number of top IAT FFT frequency features
 	} `yaml:"flowfeat"`
 
+	// ML controls the inference client that sends flow feature vectors to
+	// the siteguard-ml service (Python FastAPI + ONNX Runtime).
+	ML struct {
+		Enabled        bool   `yaml:"enabled"`
+		Endpoint       string `yaml:"endpoint"`         // e.g. "http://127.0.0.1:8500"
+		BatchSize      int    `yaml:"batch_size"`       // max features per inference request
+		FlushIntervalS int    `yaml:"flush_interval_s"` // periodic flush interval
+		TimeoutS       int    `yaml:"timeout_s"`        // per-request timeout
+	} `yaml:"ml"`
+
 	// Cache holds the in-memory ring capacities (number of entries kept
 	// for the live "since boot" views). Rounded up to a power of two.
 	Cache struct {
@@ -176,6 +186,12 @@ func DefaultAgentConfig() AgentConfig {
 	c.Flowfeat.UDPTimeoutS = 30
 	c.Flowfeat.ConnTimeoutS = 3600
 	c.Flowfeat.FFTTopN = 10
+
+	c.ML.Enabled = false
+	c.ML.Endpoint = ""
+	c.ML.BatchSize = 64
+	c.ML.FlushIntervalS = 30
+	c.ML.TimeoutS = 5
 
 	c.Cache.DNS = 2048
 	c.Cache.HTTP = 2048

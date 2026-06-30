@@ -39,7 +39,7 @@ import (
 //	since_ns     (optional) lower bound timestamp in nanoseconds
 //	until_ns     (optional) upper bound timestamp in nanoseconds
 //	limit_bytes  (optional) max response size, default 100MB
-func pcapSegmentExtractHandler(dir string, mf *manifest.Manifest) http.HandlerFunc {
+func pcapSegmentExtractHandler(dir string, mf manifest.ManifestStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 
@@ -209,7 +209,7 @@ func pcapSegmentExtractHandler(dir string, mf *manifest.Manifest) http.HandlerFu
 func pcapSessionFederatedHandler(
 	dir string,
 	maxExtractMB int,
-	mf *manifest.Manifest,
+	mf manifest.ManifestStore,
 	fed *pcapfederation.Federation,
 	ch *store.ClickHouse,
 	tenantID string,
@@ -366,7 +366,7 @@ func pcapSessionFederatedHandler(
 func localExtractAndStream(
 	w http.ResponseWriter,
 	dir string,
-	mf *manifest.Manifest,
+	mf manifest.ManifestStore,
 	hashes map[uint64]bool,
 	sinceNs, untilNs uint64,
 	limitBytes int64,
@@ -480,7 +480,7 @@ func localExtractAndStream(
 // (for merging with remote results in the federated path).
 func extractLocalPackets(
 	dir string,
-	mf *manifest.Manifest,
+	mf manifest.ManifestStore,
 	hashes map[uint64]bool,
 	sinceNs, untilNs uint64,
 	limitBytes int64,

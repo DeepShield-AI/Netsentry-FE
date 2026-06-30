@@ -147,33 +147,35 @@ func opsStorageHealthHandler(pcapDir string) http.HandlerFunc {
 			resp.DiskUsedPct = float64(total-free) / float64(total) * 100
 		}
 
-		// Scan segments
+		// Scan segments (recursive for sharded YYYY/MM/DD/HH/ dirs)
 		var totalSize uint64
 		var count int
 		var oldest, newest string
 
-		entries, err := os.ReadDir(pcapDir)
+		err := filepath.WalkDir(pcapDir, func(_ string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			name := d.Name()
+			if filepath.Ext(name) != ".pcap" {
+				return nil
+			}
+			count++
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			totalSize += uint64(info.Size())
+			if oldest == "" || name < oldest {
+				oldest = name
+			}
+			if name > newest {
+				newest = name
+			}
+			return nil
+		})
 		if err != nil {
 			reasons = append(reasons, fmt.Sprintf("目录读取失败: %v", err))
-		} else {
-			for _, e := range entries {
-				if e.IsDir() || filepath.Ext(e.Name()) != ".pcap" {
-					continue
-				}
-				count++
-				info, err := e.Info()
-				if err != nil {
-					continue
-				}
-				totalSize += uint64(info.Size())
-				name := e.Name()
-				if oldest == "" || name < oldest {
-					oldest = name
-				}
-				if name > newest {
-					newest = name
-				}
-			}
 		}
 
 		resp.SegmentCount = count

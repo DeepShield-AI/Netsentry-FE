@@ -47,34 +47,30 @@ type pcapSegment struct {
 	fullPath string
 }
 
-// listSegments scans dir and returns every PCAP segment (sealed + active),
-// sorted oldest-first by modification time. A missing dir yields an empty
-// list (not an error) so the dashboard degrades gracefully.
+// listSegments scans dir (including YYYY/MM/DD/HH/ subdirectories for PCAP-P3)
+// and returns every PCAP segment (sealed + active), sorted oldest-first by
+// modification time. A missing dir yields an empty list (not an error).
 func listSegments(dir string) ([]pcapSegment, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
 	var segs []pcapSegment
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil // skip unreadable entries
 		}
-		name := e.Name()
-		sealed := strings.HasSuffix(name, ".pcap")
+		if d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		sealed := strings.HasSuffix(name, ".pcap") || strings.HasSuffix(name, ".pcap.zst")
 		active := strings.HasSuffix(name, ".pcap.active")
 		if !sealed && !active {
-			continue
+			return nil
 		}
-		info, err := e.Info()
+		info, err := d.Info()
 		if err != nil {
-			continue
+			return nil
 		}
 		segs = append(segs, pcapSegment{
 			Name:     name,
@@ -82,8 +78,15 @@ func listSegments(dir string) ([]pcapSegment, error) {
 			ModTime:  info.ModTime().UTC().Format(time.RFC3339),
 			modUnix:  info.ModTime().Unix(),
 			Sealed:   sealed,
-			fullPath: filepath.Join(dir, name),
+			fullPath: path,
 		})
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].modUnix < segs[j].modUnix })
 	return segs, nil
@@ -319,7 +322,7 @@ type idxMatch struct {
 //	bidir            (optional) "0" to match only src→dst; default both directions
 //	since, until     (optional) RFC3339 or unix-seconds time bounds
 //	limit_mb         (optional) cap on produced file; defaults to maxExtractMB
-func pcapSessionHandler(dir string, maxExtractMB int, mf *manifest.Manifest) http.HandlerFunc {
+func pcapSessionHandler(dir string, maxExtractMB int, mf manifest.ManifestStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		srcIP16, ok1 := ipTo16(q.Get("src_ip"))
@@ -504,7 +507,7 @@ func pcapSessionHandler(dir string, maxExtractMB int, mf *manifest.Manifest) htt
 // single set; the index is scanned once and matching packets are merged in
 // chronological order. A per-packet collision guard verifies the frame's IP
 // pair belongs to one of the requested sessions.
-func pcapSessionsHandler(dir string, maxExtractMB int, mf *manifest.Manifest) http.HandlerFunc {
+func pcapSessionsHandler(dir string, maxExtractMB int, mf manifest.ManifestStore) http.HandlerFunc {
 	const maxSessions = 500
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -737,7 +740,7 @@ func packetMatchesIPPair(data []byte, a, b net.IP) bool {
 // This avoids reading .idx files for segments entirely outside the window.
 // Falls back to listSegments(dir) when the manifest is nil or no time
 // bounds are specified.
-func manifestAwareSegments(dir string, mf *manifest.Manifest, sinceNs, untilNs int64) ([]pcapSegment, error) {
+func manifestAwareSegments(dir string, mf manifest.ManifestStore, sinceNs, untilNs int64) ([]pcapSegment, error) {
 	// Fallback: manifest unavailable or no time constraints → scan all.
 	if mf == nil || (sinceNs == 0 && untilNs == 0) {
 		return listSegments(dir)

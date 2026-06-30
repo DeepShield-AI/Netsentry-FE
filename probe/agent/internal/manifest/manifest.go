@@ -26,15 +26,20 @@ const idxRecordLen = 32
 
 // Segment holds metadata for one sealed PCAP segment file.
 type Segment struct {
-	ID       uint32 `json:"id"`        // monotonically increasing within this probe
-	Name     string `json:"name"`      // filename (no directory)
-	Path     string `json:"path"`      // full path
-	WorkerID int    `json:"worker_id"` // capture worker that wrote it
-	TsStart  int64  `json:"ts_start"`  // first packet timestamp (unix nanoseconds)
-	TsEnd    int64  `json:"ts_end"`    // last packet timestamp (unix nanoseconds)
-	Bytes    int64  `json:"bytes"`     // file size in bytes
-	Packets  uint64 `json:"packets"`   // packet count (from .idx record count)
-	SealedAt int64  `json:"sealed_at"` // mod time of the sealed file (unix seconds)
+	ID           uint32 `json:"id"`            // monotonically increasing within this probe
+	Name         string `json:"name"`          // filename (no directory)
+	Path         string `json:"path"`          // full path
+	WorkerID     int    `json:"worker_id"`     // capture worker that wrote it
+	TsStart      int64  `json:"ts_start"`      // first packet timestamp (unix nanoseconds)
+	TsEnd        int64  `json:"ts_end"`        // last packet timestamp (unix nanoseconds)
+	Bytes        int64  `json:"bytes"`         // file size in bytes
+	Packets      uint64 `json:"packets"`       // packet count (from .idx record count)
+	SealedAt     int64  `json:"sealed_at"`     // mod time of the sealed file (unix seconds)
+	Compressed   int    `json:"compressed"`    // 0=raw, 1=zstd
+	IdxBytes     int    `json:"idx_bytes"`     // .idx file size
+	UniqueFlows  int    `json:"unique_flows"`  // unique flow hashes in segment
+	FlowfeatDone int    `json:"flowfeat_done"` // 1=flowfeat processing complete
+	ZeekDone     int    `json:"zeek_done"`     // 1=zeek processing complete
 }
 
 // StartTime returns TsStart as time.Time.
@@ -263,7 +268,7 @@ func deriveTimeFromName(name string) (tsStart, tsEnd int64) {
 			}
 		}
 		if ms > 0 {
-			tsStart = ms * 1_000_000 // ms → ns
+			tsStart = ms * 1_000_000          // ms → ns
 			tsEnd = tsStart + 300_000_000_000 // +300s default
 			return
 		}

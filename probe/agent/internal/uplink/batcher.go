@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,8 @@ type tableBatcher struct {
 	rowsPushed   atomic.Uint64
 	rowsSent     atomic.Uint64
 	rowsFailed   atomic.Uint64
+	rowsRetried  atomic.Uint64
+	rowsDropped  atomic.Uint64
 	flushSuccess atomic.Uint64
 	flushFailed  atomic.Uint64
 	bytesSent    atomic.Uint64
@@ -38,6 +41,16 @@ type Batcher struct {
 	maxRows  int
 	interval time.Duration
 
+	// WAL for durable retry on flush failure
+	wal *WAL
+
+	// Backpressure limits
+	maxPendingRows int // total in-memory rows across all tables before dropping
+	maxWALEntries  int // max WAL files before dropping new rows
+
+	// Global stats
+	rowsDropped atomic.Uint64
+
 	mu     sync.Mutex
 	tables map[string]*tableBatcher
 	done   chan struct{}
@@ -45,20 +58,32 @@ type Batcher struct {
 }
 
 // NewBatcher creates a Batcher that flushes to the given Client.
-func NewBatcher(client *Client, maxRows int, interval time.Duration) *Batcher {
+func NewBatcher(client *Client, maxRows int, interval time.Duration, walDir string) *Batcher {
 	if maxRows <= 0 {
 		maxRows = 500
 	}
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
-	return &Batcher{
-		client:   client,
-		maxRows:  maxRows,
-		interval: interval,
-		tables:   make(map[string]*tableBatcher),
-		done:     make(chan struct{}),
+	b := &Batcher{
+		client:         client,
+		maxRows:        maxRows,
+		interval:       interval,
+		maxPendingRows: 50000,
+		maxWALEntries:  1000,
+		tables:         make(map[string]*tableBatcher),
+		done:           make(chan struct{}),
 	}
+	if walDir != "" {
+		wal, err := NewWAL(walDir)
+		if err != nil {
+			slog.Warn("uplink: WAL init failed, retry will be in-memory only", "dir", walDir, "err", err)
+		} else {
+			b.wal = wal
+			slog.Info("uplink: WAL enabled", "dir", walDir)
+		}
+	}
+	return b
 }
 
 // Push adds a row to the named table's batch. The row is a map of column→value
@@ -67,6 +92,31 @@ func (b *Batcher) Push(tableName string, row map[string]any) {
 	if b == nil || b.closed {
 		return
 	}
+
+	// Backpressure: total pending rows across all tables
+	if b.totalPending() >= b.maxPendingRows {
+		b.rowsDropped.Add(1)
+		b.mu.Lock()
+		tb, ok := b.tables[tableName]
+		b.mu.Unlock()
+		if ok {
+			tb.rowsDropped.Add(1)
+		}
+		return
+	}
+
+	// Backpressure: WAL entries limit
+	if b.wal != nil && b.wal.Count() >= b.maxWALEntries {
+		b.rowsDropped.Add(1)
+		b.mu.Lock()
+		tb, ok := b.tables[tableName]
+		b.mu.Unlock()
+		if ok {
+			tb.rowsDropped.Add(1)
+		}
+		return
+	}
+
 	b.mu.Lock()
 	tb, ok := b.tables[tableName]
 	if !ok {
@@ -93,6 +143,9 @@ func (b *Batcher) Push(tableName string, row map[string]any) {
 
 // Run starts a periodic flush loop. Call once; stops when ctx is cancelled.
 func (b *Batcher) Run(ctx context.Context) {
+	// Replay WAL entries from a previous session on startup.
+	b.replayWAL()
+
 	ticker := time.NewTicker(b.interval)
 	defer ticker.Stop()
 
@@ -100,10 +153,12 @@ func (b *Batcher) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			b.FlushAll()
+			b.flushWAL()
 			close(b.done)
 			return
 		case <-ticker.C:
 			b.FlushAll()
+			b.flushWAL()
 		}
 	}
 }
@@ -128,6 +183,7 @@ func (b *Batcher) Close(ctx context.Context) error {
 	b.closed = true
 	b.mu.Unlock()
 	b.FlushAll()
+	b.flushWAL()
 	return nil
 }
 
@@ -141,9 +197,14 @@ func (tb *tableBatcher) flush(b *Batcher) {
 	tb.rows = nil
 	tb.mu.Unlock()
 
-	// Build the payload for this single table.
+	b.sendRows(tb.tableName, rows, tb, 0)
+}
+
+// sendRows uploads a batch of rows. On failure, it writes to WAL (if enabled)
+// for later retry. retryCount is the number of previous failures for this batch.
+func (b *Batcher) sendRows(table string, rows []map[string]any, tb *tableBatcher, retryCount int) {
 	tables := map[string][]map[string]any{
-		tb.tableName: rows,
+		table: rows,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), b.client.cfg.Timeout)
@@ -151,22 +212,142 @@ func (tb *tableBatcher) flush(b *Batcher) {
 
 	now := time.Now()
 	if err := b.client.SendProbeData(ctx, tables); err != nil {
-		tb.flushFailed.Add(1)
-		tb.rowsFailed.Add(uint64(len(rows)))
-		errMsg := err.Error()
-		tb.lastError.Store(&errMsg)
-		tb.lastFlushAt.Store(&now)
-		slog.Warn("uplink: flush failed",
-			"table", tb.tableName, "rows", len(rows), "err", err)
+		if tb != nil {
+			tb.flushFailed.Add(1)
+			tb.rowsFailed.Add(uint64(len(rows)))
+			errMsg := err.Error()
+			tb.lastError.Store(&errMsg)
+			tb.lastFlushAt.Store(&now)
+		}
+
+		if b.wal != nil {
+			entry, walErr := b.wal.Write(table, rows)
+			if walErr != nil {
+				slog.Error("uplink: WAL write failed, data lost",
+					"table", table, "rows", len(rows), "err", walErr)
+			} else {
+				backoff := retryBackoff(retryCount)
+				entry.RetryCount = retryCount
+				_ = b.wal.UpdateRetry(entry, backoff)
+				slog.Warn("uplink: flush failed, batch persisted to WAL",
+					"table", table, "rows", len(rows),
+					"retry_count", retryCount, "next_retry_in", backoff, "err", err)
+			}
+		} else {
+			slog.Warn("uplink: flush failed, no WAL, data lost",
+				"table", table, "rows", len(rows), "err", err)
+		}
 	} else {
-		tb.flushSuccess.Add(1)
-		tb.rowsSent.Add(uint64(len(rows)))
-		tb.bytesSent.Add(b.client.LastSentBytes())
-		tb.lastError.Store(nil)
-		tb.lastFlushAt.Store(&now)
+		if tb != nil {
+			tb.flushSuccess.Add(1)
+			tb.rowsSent.Add(uint64(len(rows)))
+			tb.bytesSent.Add(b.client.LastSentBytes())
+			tb.lastError.Store(nil)
+			tb.lastFlushAt.Store(&now)
+		}
 		slog.Debug("uplink: flush ok",
-			"table", tb.tableName, "rows", len(rows))
+			"table", table, "rows", len(rows))
 	}
+}
+
+// retryBackoff computes exponential backoff: 2s, 4s, 8s, 16s, 30s, 30s, ...
+func retryBackoff(retryCount int) time.Duration {
+	if retryCount <= 0 {
+		return 2 * time.Second
+	}
+	backoff := time.Duration(math.Pow(2, float64(retryCount+1))) * time.Second
+	if backoff > 30*time.Second {
+		return 30 * time.Second
+	}
+	return backoff
+}
+
+// flushWAL retries all WAL entries that are ready (NextRetry <= now).
+func (b *Batcher) flushWAL() {
+	if b.wal == nil {
+		return
+	}
+	entries, err := b.wal.ListReady()
+	if err != nil {
+		slog.Warn("uplink: WAL list failed", "err", err)
+		return
+	}
+	for _, entry := range entries {
+		b.retryWALEntry(entry)
+	}
+}
+
+// replayWAL loads all WAL entries from disk and retries them immediately.
+func (b *Batcher) replayWAL() {
+	if b.wal == nil {
+		return
+	}
+	entries, err := b.wal.ListAll()
+	if err != nil {
+		slog.Warn("uplink: WAL replay list failed", "err", err)
+		return
+	}
+	if len(entries) > 0 {
+		slog.Info("uplink: replaying WAL entries", "count", len(entries))
+	}
+	for _, entry := range entries {
+		b.retryWALEntry(entry)
+	}
+}
+
+// retryWALEntry attempts to resend a single WAL entry. On success, the WAL
+// file is deleted. On failure, the retry count is incremented and the
+// next retry time is updated with exponential backoff.
+func (b *Batcher) retryWALEntry(entry *WALEntry) {
+	b.mu.Lock()
+	tb := b.tables[entry.Table]
+	b.mu.Unlock()
+
+	if tb != nil {
+		tb.rowsRetried.Add(uint64(len(entry.Rows)))
+	}
+
+	tables := map[string][]map[string]any{
+		entry.Table: entry.Rows,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), b.client.cfg.Timeout)
+	defer cancel()
+
+	if err := b.client.SendProbeData(ctx, tables); err != nil {
+		backoff := retryBackoff(entry.RetryCount)
+		_ = b.wal.UpdateRetry(entry, backoff)
+		if tb != nil {
+			errMsg := err.Error()
+			tb.lastError.Store(&errMsg)
+		}
+		slog.Warn("uplink: WAL retry failed",
+			"table", entry.Table, "rows", len(entry.Rows),
+			"retry_count", entry.RetryCount, "next_retry_in", backoff, "err", err)
+	} else {
+		_ = b.wal.Delete(entry.ID)
+		if tb != nil {
+			tb.flushSuccess.Add(1)
+			tb.rowsSent.Add(uint64(len(entry.Rows)))
+			tb.bytesSent.Add(b.client.LastSentBytes())
+			tb.lastError.Store(nil)
+		}
+		slog.Info("uplink: WAL retry succeeded",
+			"table", entry.Table, "rows", len(entry.Rows),
+			"retry_count", entry.RetryCount)
+	}
+}
+
+// totalPending returns the total number of in-memory rows across all tables.
+func (b *Batcher) totalPending() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	total := 0
+	for _, tb := range b.tables {
+		tb.mu.Lock()
+		total += len(tb.rows)
+		tb.mu.Unlock()
+	}
+	return total
 }
 
 // TableStat is the per-table upload statistics.
@@ -175,6 +356,8 @@ type TableStat struct {
 	RowsPushed   uint64 `json:"rows_pushed"`
 	RowsSent     uint64 `json:"rows_sent"`
 	RowsFailed   uint64 `json:"rows_failed"`
+	RowsRetried  uint64 `json:"rows_retried"`
+	RowsDropped  uint64 `json:"rows_dropped"`
 	FlushSuccess uint64 `json:"flush_success"`
 	FlushFailed  uint64 `json:"flush_failed"`
 	BytesSent    uint64 `json:"bytes_sent"`
@@ -203,6 +386,8 @@ func (b *Batcher) TableStats() []TableStat {
 			RowsPushed:   tb.rowsPushed.Load(),
 			RowsSent:     tb.rowsSent.Load(),
 			RowsFailed:   tb.rowsFailed.Load(),
+			RowsRetried:  tb.rowsRetried.Load(),
+			RowsDropped:  tb.rowsDropped.Load(),
 			FlushSuccess: tb.flushSuccess.Load(),
 			FlushFailed:  tb.flushFailed.Load(),
 			BytesSent:    tb.bytesSent.Load(),

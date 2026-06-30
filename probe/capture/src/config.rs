@@ -38,6 +38,15 @@ pub struct CaptureCfg {
     pub snaplen: usize,
     /// worker CPU 列表，"auto" = 全核 / 或显式 [0, 1, 2, 3]
     pub workers: WorkersCfg,
+    /// 抓包模式："af_packet" (default) 或 "af_xdp" (zero-copy, M2)
+    #[serde(default = "default_capture_mode")]
+    pub mode: String,
+    /// AF_XDP: 是否请求零拷贝模式（需要网卡驱动支持）
+    #[serde(default = "default_xdp_zero_copy")]
+    pub xdp_zero_copy: bool,
+    /// AF_XDP: 每个 worker 绑定的 RX 队列 ID（None = worker_id % num_queues）
+    #[serde(default)]
+    pub xdp_queue_ids: Option<Vec<u32>>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -104,13 +113,23 @@ pub struct StorageCfg {
     /// 写入 PCAP 全局头的 snaplen（实际落盘字节仍受 capture.frame_size 限制）。
     #[serde(default = "default_storage_snaplen")]
     pub snaplen: u32,
+    /// 封口后是否 zstd 压缩归档 (PCAP-P5)。
+    #[serde(default)]
+    pub compress_sealed: bool,
+    /// zstd 压缩级别 (1-19, 默认 3)。
+    #[serde(default = "default_compress_level")]
+    pub compress_level: i32,
 }
+
+fn default_compress_level() -> i32 { 3 }
 
 fn default_storage_dir() -> PathBuf { PathBuf::from("/var/lib/siteguard/pcap") }
 fn default_max_disk_mb() -> u64 { 4096 }
 fn default_segment_mb() -> u64 { 256 }
 fn default_segment_seconds() -> u64 { 300 }
 fn default_storage_snaplen() -> u32 { 65535 }
+fn default_capture_mode() -> String { "af_packet".to_string() }
+fn default_xdp_zero_copy() -> bool { true }
 
 impl Default for StorageCfg {
     fn default() -> Self {
@@ -122,6 +141,8 @@ impl Default for StorageCfg {
             segment_mb: default_segment_mb(),
             segment_seconds: default_segment_seconds(),
             snaplen: default_storage_snaplen(),
+            compress_sealed: false,
+            compress_level: default_compress_level(),
         }
     }
 }
@@ -184,6 +205,9 @@ impl Config {
         }
         if !matches!(self.sample.strategy.as_str(), "all" | "first_n_per_flow") {
             return Err(Error::Config(format!("sample.strategy {:?} unknown", self.sample.strategy)));
+        }
+        if !matches!(self.capture.mode.as_str(), "af_packet" | "af_xdp") {
+            return Err(Error::Config(format!("capture.mode {:?} unknown (expected \"af_packet\" or \"af_xdp\")", self.capture.mode)));
         }
         if self.storage.enabled {
             if self.storage.max_disk_mb == 0 {

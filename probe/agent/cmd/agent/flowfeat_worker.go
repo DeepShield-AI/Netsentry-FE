@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"siteguard/probe/agent/internal/manifest"
 	"siteguard/probe/agent/internal/store"
 	"siteguard/probe/agent/pkg/model"
 )
@@ -35,7 +36,8 @@ type flowfeatWorker struct {
 	probeID  string
 	log      *slog.Logger
 
-	processed map[string]bool // segment basename -> done
+	manifest  manifest.ManifestStore // optional: enables manifest-based scheduling (PCAP-P4)
+	processed map[string]bool        // segment basename -> done
 }
 
 // flowfeatConfig is the subset of AgentConfig.Flowfeat the worker needs.
@@ -107,41 +109,58 @@ func (w *flowfeatWorker) runBatch(ctx context.Context) {
 	w.log.Info("flowfeat: batch done", "segments", len(segs), "connections", totalConns)
 }
 
-// newSealedSegments returns sealed (*.pcap, not *.pcap.active) segments under
-// pcapDir that have not been processed yet, oldest-first.
+// newSealedSegments returns sealed (*.pcap, not *.pcap.active) segments
+// that have not been processed yet, oldest-first. When a manifest store is
+// available (PCAP-P4), it uses the manifest's segment registry instead of
+// walking the filesystem.
 func (w *flowfeatWorker) newSealedSegments() ([]string, error) {
 	if strings.TrimSpace(w.pcapDir) == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(w.pcapDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
+
 	type seg struct {
 		path  string
 		mtime time.Time
 	}
 	var out []seg
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+
+	if w.manifest != nil {
+		// Manifest-based scheduling (PCAP-P4): query the manifest for all
+		// sealed segments, filter out already-processed ones.
+		for _, s := range w.manifest.All() {
+			if w.processed[s.Name] {
+				continue
+			}
+			out = append(out, seg{path: s.Path, mtime: time.Unix(0, s.TsStart)})
 		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".pcap") { // skips ".pcap.active" and ".idx"
-			continue
-		}
-		if w.processed[name] {
-			continue
-		}
-		info, err := e.Info()
+	} else {
+		// Fallback: walk filesystem for sealed .pcap files.
+		err := filepath.WalkDir(w.pcapDir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, ".pcap") && !strings.HasSuffix(name, ".pcap.zst") {
+				return nil
+			}
+			if w.processed[name] {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			out = append(out, seg{path: path, mtime: info.ModTime()})
+			return nil
+		})
 		if err != nil {
-			continue
+			if os.IsNotExist(err) {
+				return nil, nil
+			}
+			return nil, err
 		}
-		out = append(out, seg{path: filepath.Join(w.pcapDir, name), mtime: info.ModTime()})
 	}
+
 	sort.Slice(out, func(i, j int) bool { return out[i].mtime.Before(out[j].mtime) })
 	paths := make([]string, len(out))
 	for i, s := range out {
@@ -319,11 +338,13 @@ func (w *flowfeatWorker) loadState() map[string]bool {
 // disk so the file doesn't grow unbounded as the pcap janitor deletes old ones.
 func (w *flowfeatWorker) saveState() {
 	present := map[string]bool{}
-	if entries, err := os.ReadDir(w.pcapDir); err == nil {
-		for _, e := range entries {
-			present[e.Name()] = true
+	_ = filepath.WalkDir(w.pcapDir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
 		}
-	}
+		present[d.Name()] = true
+		return nil
+	})
 	var names []string
 	for n := range w.processed {
 		if present[n] {

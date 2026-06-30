@@ -54,6 +54,8 @@ ALTER TABLE siteguard.session_flows
     ADD COLUMN IF NOT EXISTS direction LowCardinality(String) DEFAULT '' AFTER process_name;
 ALTER TABLE siteguard.session_flows
     ADD COLUMN IF NOT EXISTS host_server_name String DEFAULT '' AFTER ndpi_final;
+ALTER TABLE siteguard.session_flows
+    ADD COLUMN IF NOT EXISTS segment_ids Array(UInt32) DEFAULT [] AFTER host_server_name;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -665,3 +667,34 @@ ENGINE = ReplacingMergeTree(sealed_at)
 PARTITION BY (tenant_id, toYYYYMM(sealed_at))
 ORDER BY (tenant_id, probe_id, segment_id)
 SETTINGS index_granularity = 256;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Causal Edges: 因果关系图边表。
+--   - 由 agent 的 Causal Linker 从 transaction 时序+内容推断
+--   - R1: DNS→Connect (dns_answer → tcp_syn within 5s)
+--   - R8: Same-Session Sequence (tx_n → tx_n+1 within same session)
+--   - 支持从任意 transaction BFS 展开完整攻击链
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS siteguard.causal_edges
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    cause_tx_id    UInt64,                          -- 因 transaction ID
+    effect_tx_id   UInt64,                          -- 果 transaction ID
+    rule_id        LowCardinality(String),          -- R1/R2/.../R8
+    confidence     Float32,                         -- 置信度 (0-1)
+    ts             DateTime64(3) CODEC(Delta, ZSTD(3)), -- 边创建时间
+    -- 便于查询的冗余字段
+    cause_type     LowCardinality(String),          -- dns_query/http_request/tls_handshake/...
+    effect_type    LowCardinality(String),          -- dns_query/http_request/tls_handshake/...
+    cause_ts       DateTime64(3),                   -- cause transaction 时间戳
+    effect_ts      DateTime64(3),                   -- effect transaction 时间戳
+    -- 因果元数据
+    cause_session_id  UInt64,                       -- cause 所属 session
+    effect_session_id UInt64                        -- effect 所属 session
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(ts))
+ORDER BY (tenant_id, probe_id, cause_tx_id, effect_tx_id)
+TTL toDateTime(ts) + INTERVAL 90 DAY;

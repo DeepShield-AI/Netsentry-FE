@@ -218,6 +218,14 @@ const router = createRouter({
       meta: { title: '威胁告警' },
     },
 
+    // ── 6b. 因果链分析 ──────────────────────────────────────────────
+    {
+      path: '/causal',
+      name: 'causal-chain',
+      component: () => import('@/views/CausalChainView.vue'),
+      meta: { title: '因果链分析' },
+    },
+
     // ── 7. 系统状态 ──────────────────────────────────────────────────
     {
       path: '/status',

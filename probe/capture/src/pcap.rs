@@ -25,6 +25,10 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use chrono::{Datelike, Timelike};
+
+use crate::index::SegmentIndex;
+
 /// libpcap 全局头 magic（微秒精度，小端写入按本机字节序）。
 const PCAP_MAGIC_MICROS: u32 = 0xa1b2_c3d4;
 const PCAP_VERSION_MAJOR: u16 = 2;
@@ -39,6 +43,8 @@ pub struct PcapWriter {
     segment_bytes: u64,
     segment_dur: Duration,
     flush_every: Duration,
+    compress_sealed: bool,
+    compress_level: i32,
 
     inner: Option<BufWriter<File>>,
     active_path: PathBuf,
@@ -50,6 +56,9 @@ pub struct PcapWriter {
     // （不带 .active 后缀），写入期间即用该名字。
     idx_inner: Option<BufWriter<File>>,
     idx_path: PathBuf,
+
+    // 多级索引：Level 1 (bloom filter) + Level 2 (IP trie)
+    seg_index: SegmentIndex,
 }
 
 /// idx 记录定长字节数（小端打包）。
@@ -64,6 +73,8 @@ impl PcapWriter {
         snaplen: u32,
         segment_mb: u64,
         segment_seconds: u64,
+        compress_sealed: bool,
+        compress_level: i32,
     ) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let mut w = PcapWriter {
@@ -73,6 +84,8 @@ impl PcapWriter {
             segment_bytes: segment_mb.saturating_mul(1024 * 1024),
             segment_dur: Duration::from_secs(segment_seconds.max(1)),
             flush_every: Duration::from_millis(500),
+            compress_sealed,
+            compress_level,
             inner: None,
             active_path: PathBuf::new(),
             seg_bytes: 0,
@@ -80,18 +93,27 @@ impl PcapWriter {
             last_flush: Instant::now(),
             idx_inner: None,
             idx_path: PathBuf::new(),
+            seg_index: SegmentIndex::new(),
         };
         w.open_segment()?;
         Ok(w)
     }
 
     fn open_segment(&mut self) -> std::io::Result<()> {
-        let ms = SystemTime::now()
+        let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
+            .unwrap_or_default();
+        let ms = now.as_millis();
+
+        // Sharded directory: YYYY/MM/DD/HH/ to keep readdir fast (PCAP-P3).
+        let secs = now.as_secs();
+        let dt = chrono::DateTime::from_timestamp(secs as i64, 0).unwrap_or_default();
+        let shard = format!("{}/{:02}/{:02}/{:02}", dt.format("%Y"), dt.month(), dt.day(), dt.hour());
+        let seg_dir = self.dir.join(&shard);
+        std::fs::create_dir_all(&seg_dir)?;
+
         let name = format!("cap-w{}-{}.pcap.active", self.worker_id, ms);
-        let path = self.dir.join(name);
+        let path = seg_dir.join(name);
         let file = OpenOptions::new()
             .write(true)
             .create(true)
@@ -122,6 +144,10 @@ impl PcapWriter {
                 self.idx_path = PathBuf::new();
             }
         }
+
+        // 初始化多级索引（bloom filter + IP trie）的输出路径。
+        self.seg_index = SegmentIndex::new();
+        self.seg_index.set_paths(&path);
         Ok(())
     }
 
@@ -134,12 +160,34 @@ impl PcapWriter {
             let _ = idx.flush();
         }
         self.idx_path = PathBuf::new();
+        // Seal multi-level indexes (bloom filter + IP trie) to disk.
+        self.seg_index.seal();
         if self.active_path.as_os_str().is_empty() {
             return;
         }
         if let Some(s) = self.active_path.to_str() {
             if let Some(final_path) = s.strip_suffix(".active") {
                 let _ = std::fs::rename(&self.active_path, final_path);
+                // zstd compression after seal (PCAP-P5).
+                if self.compress_sealed {
+                    let zst_path = format!("{final_path}.zst");
+                    match std::fs::File::open(final_path) {
+                        Ok(input) => {
+                            match std::fs::File::create(&zst_path) {
+                                Ok(output) => {
+                                    let encoder = zstd::stream::Encoder::new(output, self.compress_level).unwrap();
+                                    let mut encoder = encoder;
+                                    let _ = std::io::copy(&mut std::io::BufReader::new(input), &mut encoder);
+                                    let _ = encoder.finish();
+                                    // Remove the uncompressed file after successful compression.
+                                    let _ = std::fs::remove_file(final_path);
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
             }
         }
         self.active_path = PathBuf::new();
@@ -196,8 +244,24 @@ impl PcapWriter {
     /// 为刚写入的包追加一条索引记录。`loc` 来自上一次 [`write_frame`](Self::write_frame)
     /// 的返回值；`flow_hash` 为该包五元组哈希（解析失败/非 IP 帧可传 0）。
     /// 写失败仅静默忽略（不影响主存储与抓包热路径）。
+    ///
+    /// `src_ip`/`dst_ip` 为该包的源/目的 IP 地址字节（IPv4 为 4 字节，IPv6 为 16 字节）。
+    /// `is_v4` 标识是否为 IPv4 地址。传入空切片则跳过 IP 索引。
     #[inline]
     pub fn write_index(&mut self, flow_hash: u64, loc: FrameLocation) {
+        self.write_index_with_ip(flow_hash, loc, &[], &[], false);
+    }
+
+    /// 为刚写入的包追加索引记录，同时记录 IP 地址到多级索引。
+    #[inline]
+    pub fn write_index_with_ip(
+        &mut self,
+        flow_hash: u64,
+        loc: FrameLocation,
+        src_ip: &[u8],
+        dst_ip: &[u8],
+        is_v4: bool,
+    ) {
         if let Some(idx) = self.idx_inner.as_mut() {
             let mut rec = [0u8; IDX_RECORD_LEN];
             rec[0..8].copy_from_slice(&flow_hash.to_le_bytes());
@@ -206,6 +270,13 @@ impl PcapWriter {
             rec[24..28].copy_from_slice(&loc.caplen.to_le_bytes());
             // rec[28..32] 保留为 0
             let _ = idx.write_all(&rec);
+        }
+        // Record into bloom filter + IP trie (Level 1/2 indexes).
+        if !src_ip.is_empty() || !dst_ip.is_empty() {
+            self.seg_index.record_packet(flow_hash, src_ip, dst_ip, is_v4);
+        } else {
+            // Still insert flow_hash into bloom filter for non-IP frames.
+            self.seg_index.record_packet(flow_hash, &[], &[], false);
         }
     }
 }

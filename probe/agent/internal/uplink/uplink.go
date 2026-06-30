@@ -8,9 +8,11 @@
 //   - Heartbeat: periodic registration + heartbeat + config sync
 //
 // The uplink is designed to be failure-tolerant: if the server is unreachable,
-// data is dropped (not buffered) so the agent never blocks or OOMs. The local
-// ClickHouse store remains the source of truth; the uplink is a best-effort
-// mirror for central visibility.
+// failed batches are persisted to a disk-backed WAL (Write-Ahead Log) and
+// retried with exponential backoff. Backpressure is applied when in-memory
+// pending rows or WAL entries exceed configured limits, dropping new rows to
+// prevent OOM. The local ClickHouse store remains the source of truth; the
+// uplink is a best-effort mirror for central visibility.
 package uplink
 
 import (

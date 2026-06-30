@@ -11,9 +11,9 @@ import (
 
 // mkFlushFlowFeature creates a flush function for flow_features.
 // Column order MUST match the CREATE TABLE in schema/clickhouse.sql.
-func (c *ClickHouse) mkFlushFlowFeature(conn driver.Conn) flushFn[*model.FlowFeature] {
+func (c *ClickHouse) mkFlushFlowFeature(conn driver.Conn, pb prepareBatchFn) flushFn[*model.FlowFeature] {
 	return func(ctx context.Context, rows []*model.FlowFeature) error {
-		batch, err := conn.PrepareBatch(ctx, "INSERT INTO siteguard.flow_features")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.flow_features")
 		if err != nil {
 			return fmt.Errorf("flow_features prepare: %w", err)
 		}

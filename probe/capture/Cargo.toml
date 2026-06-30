@@ -33,6 +33,8 @@ thiserror = "1"
 libc = "0.2"
 core_affinity = "0.8"
 hashbrown = "0.14"
+chrono = "0.4"
+zstd = "0.13"
 
 # ─── Compat pins for cargo 1.75 (no edition2024 support) ────────────
 # Remove these once moving to rustup stable >= 1.85.

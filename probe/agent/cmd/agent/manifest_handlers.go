@@ -23,7 +23,7 @@ import (
 // pcapManifestHandler returns the segment manifest: all tracked segments with
 // their time ranges, sizes, and packet counts. Supports time filtering via
 // ?since= and ?until= (RFC3339 or unix seconds).
-func pcapManifestHandler(m *manifest.Manifest) http.HandlerFunc {
+func pcapManifestHandler(m manifest.ManifestStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if m == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
@@ -55,26 +55,36 @@ func pcapManifestHandler(m *manifest.Manifest) http.HandlerFunc {
 		}
 
 		type segJSON struct {
-			ID       uint32 `json:"id"`
-			Name     string `json:"name"`
-			WorkerID int    `json:"worker_id"`
-			TsStart  string `json:"ts_start"`
-			TsEnd    string `json:"ts_end"`
-			Bytes    int64  `json:"bytes"`
-			Packets  uint64 `json:"packets"`
-			SealedAt string `json:"sealed_at"`
+			ID           uint32 `json:"id"`
+			Name         string `json:"name"`
+			WorkerID     int    `json:"worker_id"`
+			TsStart      string `json:"ts_start"`
+			TsEnd        string `json:"ts_end"`
+			Bytes        int64  `json:"bytes"`
+			Packets      uint64 `json:"packets"`
+			SealedAt     string `json:"sealed_at"`
+			Compressed   int    `json:"compressed"`
+			IdxBytes     int    `json:"idx_bytes"`
+			UniqueFlows  int    `json:"unique_flows"`
+			FlowfeatDone int    `json:"flowfeat_done"`
+			ZeekDone     int    `json:"zeek_done"`
 		}
 		items := make([]segJSON, 0, len(segs))
 		for _, s := range segs {
 			items = append(items, segJSON{
-				ID:       s.ID,
-				Name:     s.Name,
-				WorkerID: s.WorkerID,
-				TsStart:  s.StartTime().UTC().Format(time.RFC3339Nano),
-				TsEnd:    s.EndTime().UTC().Format(time.RFC3339Nano),
-				Bytes:    s.Bytes,
-				Packets:  s.Packets,
-				SealedAt: time.Unix(s.SealedAt, 0).UTC().Format(time.RFC3339),
+				ID:           s.ID,
+				Name:         s.Name,
+				WorkerID:     s.WorkerID,
+				TsStart:      s.StartTime().UTC().Format(time.RFC3339Nano),
+				TsEnd:        s.EndTime().UTC().Format(time.RFC3339Nano),
+				Bytes:        s.Bytes,
+				Packets:      s.Packets,
+				SealedAt:     time.Unix(s.SealedAt, 0).UTC().Format(time.RFC3339),
+				Compressed:   s.Compressed,
+				IdxBytes:     s.IdxBytes,
+				UniqueFlows:  s.UniqueFlows,
+				FlowfeatDone: s.FlowfeatDone,
+				ZeekDone:     s.ZeekDone,
 			})
 		}
 
@@ -112,7 +122,7 @@ func pcapManifestHandler(m *manifest.Manifest) http.HandlerFunc {
 //	since     (optional) RFC3339 or unix-seconds lower bound
 //	until     (optional) RFC3339 or unix-seconds upper bound
 //	limit     (optional) max results, default 100
-func pcapSessionIndexHandler(ch *store.ClickHouse, m *manifest.Manifest) http.HandlerFunc {
+func pcapSessionIndexHandler(ch *store.ClickHouse, m manifest.ManifestStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if ch == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{

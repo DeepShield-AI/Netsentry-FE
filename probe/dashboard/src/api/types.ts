@@ -515,3 +515,27 @@ export interface UplinkConnectRequest {
   heartbeat_interval_s?: number
   gzip?: boolean
 }
+
+// Causal chain — GET /causal/chain?tx_id=...&depth=...
+export interface CausalChainNode {
+  tx_id: number
+  tx_type: string
+  ts: string
+  session_id: number
+  depth: number
+  rule_id?: string
+  confidence?: number
+}
+
+export interface CausalChainEdge {
+  cause_tx_id: number
+  effect_tx_id: number
+  rule_id: string
+  confidence: number
+}
+
+export interface CausalChain {
+  root_tx_id: number
+  nodes: CausalChainNode[]
+  edges: CausalChainEdge[]
+}

@@ -11,6 +11,7 @@ import type {
   AgentStats,
   Alert,
   AlertLimiterStats,
+  CausalChain,
   DNSTransaction,
   Envelope,
   Flow,
@@ -335,6 +336,10 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     }),
+
+  // ── Causal Chain API ────────────────────────────────────────────
+  causalChain: (txId: number, depth = 10) =>
+    getJSON<CausalChain>(`/causal/chain?tx_id=${txId}&depth=${depth}`),
 }
 
 export type Api = typeof api

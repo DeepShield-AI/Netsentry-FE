@@ -17,6 +17,7 @@ package pipeline
 
 import (
 	"fmt"
+	"hash/fnv"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -26,8 +27,10 @@ import (
 	"siteguard/probe/agent/internal/cache"
 	"siteguard/probe/agent/internal/correlate"
 	"siteguard/probe/agent/internal/intel"
+	"siteguard/probe/agent/internal/intel/ja3"
 	"siteguard/probe/agent/internal/ipc"
 	"siteguard/probe/agent/internal/parser"
+	"siteguard/probe/agent/internal/procattr"
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
 	"siteguard/probe/agent/pkg/model"
@@ -217,11 +220,41 @@ type Dispatcher struct {
 	flowFilterTCPMinPkts  uint64
 	flowFilterTCPMinBytes uint64
 	flowFilterIgnorePorts map[uint16]struct{}
+
+	// segmentLookup resolves a time range to segment IDs, used to populate
+	// Flow.SegmentIDs at write time for O(K) PCAP extraction. May be nil.
+	segmentLookup func(firstNs, lastNs int64) []uint32
+
+	// procAttributor provides /proc-based process attribution for local
+	// flows. May be nil — process fields stay zero.
+	procAttributor *procattr.Attributor
+
+	// ja3Store provides JA3 fingerprint threat intel matching. May be nil.
+	ja3Store *ja3.Store
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
 // l2_frames table. Call after New and before the IPC reader starts.
 func (d *Dispatcher) SetStoreL2Frames(on bool) { d.storeL2Frames = on }
+
+// SetSegmentLookup sets the callback that resolves a time range to segment IDs.
+// When set, every Flow written to session_flows will have its SegmentIDs
+// populated, enabling O(K) PCAP extraction.
+func (d *Dispatcher) SetSegmentLookup(fn func(firstNs, lastNs int64) []uint32) {
+	d.segmentLookup = fn
+}
+
+// SetProcAttributor sets the /proc-based process attributor. When set,
+// outbound flows will have ProcessPID/ProcessName/ProcessExe populated.
+func (d *Dispatcher) SetProcAttributor(a *procattr.Attributor) {
+	d.procAttributor = a
+}
+
+// SetJA3Store sets the JA3 threat intel store. When set, TLS sessions
+// with matching JA3 hashes will trigger alerts.
+func (d *Dispatcher) SetJA3Store(s *ja3.Store) {
+	d.ja3Store = s
+}
 
 // SetMedia sets the capture interface's link medium, stamped onto every
 // Flow. Call after New and before the IPC reader starts. Empty/"" → unknown.
@@ -270,6 +303,34 @@ func (d *Dispatcher) SetFlowFilterIgnorePorts(ports []int) {
 		}
 	}
 	d.flowFilterIgnorePorts = m
+}
+
+// attributFlow populates ProcessPID/ProcessName/ProcessExe on the flow
+// by looking up the local source port in the /proc attributor.
+func (d *Dispatcher) attributFlow(flow *model.Flow) {
+	// For outbound flows, the local port is the source port.
+	// For inbound flows, the local port is the destination port.
+	// We try source port first (most common for outbound client flows).
+	if entry, ok := d.procAttributor.Lookup(flow.FiveTuple.SrcPort); ok {
+		flow.ProcessPID = entry.PID
+		flow.ProcessName = entry.Name
+		flow.ProcessExe = entry.Exe
+		return
+	}
+	if entry, ok := d.procAttributor.Lookup(flow.FiveTuple.DstPort); ok {
+		flow.ProcessPID = entry.PID
+		flow.ProcessName = entry.Name
+		flow.ProcessExe = entry.Exe
+	}
+}
+
+// fiveTupleHash computes a FNV-1a hash of the five-tuple string for use
+// as a limiter key. This doesn't need to match the capture-side hash —
+// it just needs to be a stable identifier for the same flow.
+func fiveTupleHash(ft model.FiveTuple) uint64 {
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%s:%s:%d:%d:%s", ft.SrcIP, ft.DstIP, ft.SrcPort, ft.DstPort, ft.Protocol)
+	return h.Sum64()
 }
 
 // dirFor returns the direction label for a (src,dst) pair relative to
@@ -426,15 +487,25 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				d.stats.ParseErrors.Add(1)
 			}
 		}
+		// QUIC (L7 enhancement): parse Initial packets for SNI/version.
+		if sess, err := parser.ParseQUIC(pkt); err == nil {
+			sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
+			d.caches.TLS.Push(sess)
+			d.store.PushTLS(sess)
+			d.stats.TLSParsed.Add(1)
+		}
 
 	case 6: // TCP
 		// HTTP/1.x（非 HTTPS）：短请求单包就能解析，先尝试直接解。
+		// 如果 HTTP/1.x 解析失败，再尝试 HTTP/2 preface 检测。
+		httpParsed := false
 		if isHTTPPort(p.SrcPort) || isHTTPPort(p.DstPort) {
 			if sess, err := parser.ParseHTTP(pkt); err == nil {
 				sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
 				d.caches.HTTP.Push(sess)
 				d.store.PushHTTP(sess)
 				d.stats.HTTPParsed.Add(1)
+				httpParsed = true
 				// Feed the correlator: requests get queued, responses
 				// get FIFO-paired with the matching pending request.
 				if d.httpCorr != nil {
@@ -442,6 +513,16 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				}
 			} else if !isExpectedParseSkip(err) {
 				d.stats.ParseErrors.Add(1)
+			}
+		}
+		// HTTP/2 (L7 enhancement): detect h2 connection preface and frames.
+		// Only attempt if HTTP/1.x did not match (avoid double-counting).
+		if !httpParsed {
+			if sess, err := parser.ParseHTTP2(pkt); err == nil {
+				sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
+				d.caches.HTTP.Push(sess)
+				d.store.PushHTTP(sess)
+				d.stats.HTTPParsed.Add(1)
 			}
 		}
 		// TLS（端口 443 或常见替代）走 reassembly + 流式解析。
@@ -543,6 +624,16 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		}
 	}
 	if flowStored {
+		// Populate segment_ids for O(K) PCAP extraction.
+		if d.segmentLookup != nil && len(flow.SegmentIDs) == 0 {
+			firstNs := flow.Timestamp.UnixNano()
+			lastNs := firstNs + int64(flow.DurationMs)*1e6
+			flow.SegmentIDs = d.segmentLookup(firstNs, lastNs)
+		}
+		// Populate process attribution from /proc baseline.
+		if d.procAttributor != nil && flow.ProcessPID == 0 {
+			d.attributFlow(flow)
+		}
 		d.store.PushFlow(flow)
 	}
 	// Mirror all flows to the in-memory ring so the dashboard can display
@@ -781,6 +872,32 @@ func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
 		return
 	}
 	for _, s := range sessions {
+		// JA3 threat intel check (RT-P2).
+		if d.ja3Store != nil && s.JA3 != "" {
+			if threat, ok := d.ja3Store.Lookup(s.JA3); ok {
+				ja3RuleID := uint64(9000) // dedicated rule ID range for JA3 threat matches
+				fh := fiveTupleHash(s.FiveTuple)
+				if d.limiter != nil && !d.limiter.TryAdmit(fh, ja3RuleID) {
+					d.stats.AlertsSuppressed.Add(1)
+				} else {
+					a := &model.Alert{
+						Timestamp:  s.Timestamp,
+						RuleID:     ja3RuleID,
+						RuleName:   "JA3 Threat Match: " + threat.Name,
+						RuleType:   "ja3_threat",
+						AlertLevel: threat.Category,
+						FiveTuple:  s.FiveTuple,
+						FlowHash:   fh,
+						Details:    fmt.Sprintf("JA3 %s matched known %s: %s", s.JA3, threat.Category, threat.Name),
+					}
+					d.store.PushAlert(a)
+					if d.caches != nil && d.caches.Alerts != nil {
+						d.caches.Alerts.Push(a)
+					}
+					d.stats.AlertsEmitted.Add(1)
+				}
+			}
+		}
 		d.caches.TLS.Push(s)
 		d.store.PushTLS(s)
 		d.stats.TLSParsed.Add(1)
