@@ -32,11 +32,11 @@ sudo apt install -y protobuf-compiler libpcap-dev
 ## 仓库目录速记
 
 ```
-probe/capture   Rust 抓包 sidecar      ✅ 可运行（AF_PACKET v3 + nDPI；AF_XDP/eBPF 占位）
-probe/agent     Go 主进程            ✅ 可运行（L7 解析 / 告警 / 异常 / 情报 / CH 入库 / PCAP）
+probe/capture   Rust 抓包 sidecar      ✅ 可运行（AF_PACKET v3 + nDPI + AF_XDP + source 抽象层）
+probe/agent     Go 主进程            ✅ 可运行（L7 解析 / 告警 / 异常 / 情报 / 因果链 / ML / 进程归因 / Uplink / CH 入库 / PCAP）
 probe/watchdog  Go 独立守护进程       ✅ 可运行（进程监控 / 自动重启 / 资源采集 / 告警）
-probe/dashboard Vue 3 探针本地仪表盘   ✅ 可运行（agent 内置 /ui/ 托管）
-probe/ml        Python 推理服务       🚧 骨架
+probe/dashboard Vue 3 探针本地仪表盘   ✅ 可运行（agent 内置 /ui/ 托管，含因果链视图）
+probe/ml        Python 推理服务       🚧 骨架（Go 侧 ML client/worker 已实现）
 manager         Go 控制面            🚧 仅 healthcheck 骨架
 console         Vue 3 多租户前端     🚧 骨架（实际 UI 在 probe/dashboard）
 ml-train        Python 训练流水线     🚧 骨架 (M2+)
@@ -95,6 +95,8 @@ cd console && pnpm dev                                            # :5173（骨�
 curl http://localhost:7080/health   # probe agent（可运行）
 curl http://localhost:7080/stats    # 实时统计
 curl http://localhost:7080/ops/health  # 探针健康快照
+curl http://localhost:7080/api/causal/chains  # 因果链分析
+curl http://localhost:7080/api/alert/rules   # 告警规则
 curl http://localhost:7090/status   # watchdog 状态（可运行）
 curl http://localhost:7090/health   # manager（骨架，注意：manager 端口规划后续调整）
 curl http://localhost:7100/health   # ml server（骨架，需手动起）
@@ -163,7 +165,12 @@ scope 用模块路径（`probe/agent` / `manager` / `console` / `docs` 等）。
 
 ## 资源
 
-- 架构：`docs/ARCHITECTURE.md`
-- 路线图：`docs/ROADMAP.md`
+- 架构：`docs/architecture/overview.md`
+- Agent：`docs/architecture/agent.md`
+- 路线图：`docs/roadmap.md`
+- 智能层设计：`docs/design/intelligence-layer.md`
+- Server 集成：`docs/design/server-integration.md`
+- 因果链设计：`docs/design/transaction-causal-chain.md`
+- 流量测试工具：`docs/development/traffic-tester.md`
+- ClickHouse Schema：`docs/reference/schema.md`
 - 部署：`deploy/README.md`
-- 迁移：`/root/SiteGuard-planning/asset-migration.md`

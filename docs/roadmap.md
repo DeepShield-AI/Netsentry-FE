@@ -2,10 +2,10 @@
 
 **目标**：10 Gbps 国产化商业 NDR 产品，18 个月内 GA。
 
-> **进度标注（2026-06-11）**：勾选项 = 已实现可运行。注意实际落地顺序与原计划有偏差：
+> **进度标注（2026-06-30）**：勾选项 = 已实现可运行。注意实际落地顺序与原计划有偏差：
 > 单探针纵切（capture + agent + 本地仪表盘）已超额完成，其中**部分原定 M2 的 capture 能力
-> （L2-L4 解析、per-core 流表、SHM IPC）已提前在 M1 落地**；而 M1/M2 的集中管控线
-> （Manager / Console 多租户 / gRPC / ml）尚未启动。详见 `../STATUS.md`。
+> （L2-L4 解析、per-core 流表、SHM IPC）已提前在 M1 落地**；M1/M2 的集中管控线
+> （Manager / Console 多租户 / gRPC）尚未启动。详见 `../STATUS.md`。
 
 ---
 
@@ -33,7 +33,12 @@
 - [x] 抓包：改由 Rust capture（AF_PACKET v3 + fanout）经 SHM IPC 喂入，非 gopacket
 - [x] 告警引擎：内存索引 + 限流器
 - [x] ClickHouse 批量写入（含历史查询 / janitor）
-- [x] 进程归属：`/proc` baseline
+- [x] 进程归属：`/proc` baseline ✅ 已实现（procattr 模块）
+- [x] 因果链分析引擎（causal 模块，攻击链路关联）
+- [x] HTTP/2 + QUIC 协议解析器
+- [x] JA3/JA4 TLS 指纹提取
+- [x] Uplink 数据上传（WAL 断线重传 + 配置同步）
+- [x] 告警规则持久化（rule_store + SQLite）
 - [ ] gRPC API 给 Manager
 
 ### Manager (Go)
@@ -60,21 +65,27 @@
 **目标**：单机 5 Gbps，多探针纳管，灯塔客户 PoC 上线。
 
 ### Probe Capture (Rust)
-- [ ] AF_XDP socket（aya 配合）— `src/xdp/` 占位
+- [x] AF_XDP socket（aya 配合）— `src/xdp/` 已实现，AF_PACKET fallback
+- [x] AF_PACKET source 抽象层（afpacket_source.rs）
 - [x] 多核 fanout + 流哈希一致性绑核（PACKET_FANOUT_CPU + per-core worker）✅ 提前到 M1
 - [x] L2-L4 解析（零拷贝手写 ETH/VLAN/v4/v6/TCP/UDP/ICMP）✅ 提前到 M1
 - [x] 流表 per-core（hashbrown，惰性淘汰 + drain 快照）✅ 提前到 M1
-- [ ] eBPF socket trace 做进程归属 — `src/ebpf/` 占位
+- [ ] eBPF socket trace 做进程归属 — `src/ebpf/` 占位（当前用 /proc）
 - [x] shared memory ring IPC（mmap SHM SPSC ring）✅ 提前到 M1
 
 ### Probe Agent (Go)
 - [x] 切换到 Rust capture IPC 作为输入 ✅ 提前到 M1
-- [x] L7 解析增强（HTTP/2、QUIC 元数据、增加 TLS extensions）
+- [x] L7 解析增强（HTTP/2、QUIC 元数据、增加 TLS extensions）✅
+- [x] 进程归属：/proc baseline 已实现（procattr 模块）
 - [ ] 进程归属切 eBPF
-- [x] 集成 ML 推理 client（gRPC）
+- [x] 集成 ML 推理 client（gRPC）✅
 - [x] 移植 MAZU 异常检测（`internal/anomaly/`）✅ 提前到 M1
+- [x] 因果链分析（causal 模块：linker + pattern + query）
+- [x] Uplink 上传层（WAL + tee store + config sync）
+- [x] PCAP 段索引 SQLite manifest store
 
 ### Probe ML (Python)
+- [x] ML 推理 worker + gRPC client（Go 侧已实现）
 - [ ] FastAPI + ONNX Runtime
 - [ ] 应用分类模型上线
 - [ ] 模型热更新协议

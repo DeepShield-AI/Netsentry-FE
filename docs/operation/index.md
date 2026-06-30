@@ -23,6 +23,42 @@ SiteGuard 包含独立 watchdog 守护进程（`probe/watchdog/`），已实现�
 - **探针健康** `/ops/health`：CPU / 内存 / 磁盘 / 网卡 / 进程状态 / uptime
 - **数据库健康** `/ops/database`：ClickHouse 连通性 / 版本 / 运行时间 / 表大小
 - **全流量存储** `/ops/storage`：PCAP 磁盘用量 / 段文件数 / 容量规划
+- **因果链分析** `/api/causal/chains`：攻击链路关联结果
+- **告警规则管理** `/api/alert/rules`：规则 CRUD
+- **PCAP 会话提取** `/api/pcap/session/:id`：按 ID 提取全流量会话
+
+## 已实现的高级功能
+
+### 因果链分析
+
+Agent 内置因果链分析引擎（`internal/causal/`），自动关联网络会话中的攻击链路：
+
+- **链路关联**：基于五元组、时间窗口、进程归因关联跨会话行为
+- **模式匹配**：识别横向移动、端口扫描、数据外传等攻击模式
+- **API**：`GET /api/causal/chains` 查询关联结果
+
+### ML 推理
+
+Agent 集成 ML 推理 client（`internal/ml/`），支持流特征异常检测：
+
+- 流特征向量提取 → gRPC 推理 → 异常评分
+- 与 ClickHouse `flow_features` 表联动
+
+### Uplink 数据上传
+
+Agent 内置 Uplink 模块（`internal/uplink/`），负责探针 → Server 数据上传：
+
+- **WAL 断线重传**：网络中断时写入 WAL，恢复后重传
+- **Tee Store**：上传同时本地保留副本
+- **配置同步**：从 Server 拉取配置更新
+- **心跳**：定期上报探针健康状态
+
+### 进程归因
+
+Agent 通过 `/proc` baseline 实现流量 → 进程映射（`internal/procattr/`）：
+
+- 扫描 `/proc/net/tcp` + `/proc/<pid>/fd` 关联 socket → PID
+- 流量记录附带 `process_pid` / `process_name` / `process_exe` 字段
 
 ## 计划文档（M3 GA 起填充）
 

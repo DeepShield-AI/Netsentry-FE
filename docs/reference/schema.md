@@ -48,15 +48,8 @@ clickhouse-client --multiquery < schema/clickhouse.sql
 |------|------|-----|--------|
 | `dns_sessions` | DNS 查询/响应基础会话 | 30 天 | Agent DNS parser |
 | `http_sessions` | HTTP 请求基础会话 | 30 天 | Agent HTTP parser |
-| `tls_sessions` | TLS 握手 + JA3 指纹 | 无 | Agent TLS parser |
+| `tls_sessions` | TLS 握手 + JA3/JA4 指纹 | 无 | Agent TLS parser |
 | `icmp_sessions` | ICMP echo/redirect 等 | 30 天 | Agent ICMP parser |
-
-### 事务配对
-
-| 表名 | 用途 | TTL | 写入方 |
-|------|------|-----|--------|
-| `dns_transactions` | DNS 请求+响应配对（含 latency） | 30 天 | Agent DNSCorrelator |
-| `http_transactions` | HTTP 请求+响应配对（含 latency） | 30 天 | Agent HTTPCorrelator |
 
 ### 安全告警
 
@@ -65,6 +58,15 @@ clickhouse-client --multiquery < schema/clickhouse.sql
 | `alert_logs` | 规则命中告警事件 | 180 天 | Agent alert engine |
 | `maltrail_events` | Maltrail 外部 sensor 上报 | 无 | 外部 collector |
 
+### 因果链与智能分析
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `causal_chains` | 攻击链路关联结果 | 90 天 | Agent causal engine |
+| `entity_profiles` | 实体画像（主机+域名） | 无 | Agent profile aggregator |
+| `baselines` | 统计基线分析 | 无 | Agent baseline engine |
+| `ioc_knowledge` | IOC 知识库 | 无 | Agent IOC matcher |
+
 ### 系统运维
 
 | 表名 | 用途 | TTL | 写入方 |
@@ -72,6 +74,7 @@ clickhouse-client --multiquery < schema/clickhouse.sql
 | `process_stats` | 进程级流量统计（SummingMergeTree） | 无 | Agent dispatcher |
 | `probe_metrics` | 探针性能时序（pps/bps/cpu/mem） | 30 天 | Agent metrics reporter |
 | `probe_health` | 探针健康快照（运维监控面板） | 90 天 | Agent HealthCollector |
+| `query_history` | 查询历史记录 | 30 天 | Agent query proxy |
 
 ---
 
@@ -276,6 +279,9 @@ SELECT version(), uptime() AS uptime_seconds;
 | `/ops/storage` | GET | 全流量 PCAP 存储目录健康 |
 | `/store/stats` | GET | Agent 写入队列计数器 |
 | `/pcap/stats` | GET | PCAP 目录基础统计 |
+| `/api/causal/chains` | GET | 因果链分析结果 |
+| `/api/alert/rules` | GET | 告警规则列表 |
+| `/api/pcap/session/:id` | GET | 按 ID 提取 PCAP 会话 |
 
 ---
 

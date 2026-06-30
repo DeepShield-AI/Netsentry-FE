@@ -1,13 +1,13 @@
 # SiteGuard Architecture
 
-**Status**: 单探针纵切可运行 + 独立 Watchdog；M2 集中管控为目标态设计
-**Last updated**: 2026-06-15
+**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink；M2 集中管控为目标态设计
+**Last updated**: 2026-06-30
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
 > 当前真实进度见 `../STATUS.md`，要点：
-> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / ClickHouse 入库 / 全流量 PCAP) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
-> - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager/ml 的 gRPC、Kafka 告警总线、Redis 规则缓存、probe/ml ONNX 推理。这些组件下文图中标注为「(M2+ 目标)」。
-> - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP/eBPF 为占位，待 M2）。
+> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / 进程归因 / ClickHouse 入库 / 全流量 PCAP / Uplink 上传) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
+> - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager 的 gRPC、Kafka 告警总线、Redis 规则缓存。这些组件下文图中标注为「(M2+ 目标)」。
+> - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP 已实现但默认回退到 AF_PACKET；eBPF 进程归属为 M2 目标，当前用 /proc baseline）。
 
 ---
 
@@ -39,7 +39,10 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - L7 解析 DNS/HTTP/TLS    │     │   cap-w*.pcap(.idx)       │ │
 │  │   - 告警引擎 (Hyperscan)    │ 读  └────────────┬──────────────┘ │
 │  │   - MAZU 异常 / 威胁情报    │◄─── /pcap/* ─────┘                │
+│  │   - 因果链分析 / ML 推理    │                                   │
+│  │   - 进程归因 (/proc)        │                                   │
 │  │   - 批量写 / 查询 ClickHouse│                                   │
+│  │   - Uplink (WAL → Server)   │                                   │
 │  │   - HTTP API + 内置 /ui 托管 dashboard                       │ │
 │  └───────┬─────────────────────────────┬────────────────────────┘ │
 │                                                                    │
@@ -101,8 +104,10 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │                        │ shared memory ring                  │
 │  ┌─────────────────────┴──────────────────────────────────┐  │
 │  │ siteguard-agent (Go)                                   │  │
-│  │   - L7 解析 (DNS/HTTP/TLS 元数据) + 告警引擎           │  │
+│  │   - L7 解析 (DNS/HTTP/TLS/HTTP2/QUIC) + 告警引擎      │  │
+│  │   - 因果链分析 + ML 推理 + 进程归因 (/proc)           │  │
 │  │   - 批量写 ClickHouse / /pcap/* 取证 / 内置 dashboard  │  │
+│  │   - Uplink: WAL 断线重传 + 配置同步 (→ Server)        │  │
 │  │   - 特征聚合 → ml (M2+)；与 Manager 心跳/配置 (M2+)    │  │
 │  └─────────────────────┬──────────────────────────────────┘  │
 │                        │ gRPC (M2+)                           │
@@ -119,8 +124,8 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 | 组件 | 语言 | 职责 | 部署形态 |
 |---|---|---|---|
-| **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 分类、全流量 PCAP+`.idx` 落盘（eBPF/AF_XDP 为 M2 目标） | 探针节点单进程，绑核 |
-| **probe/agent** | Go | L7 解析、告警引擎、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、（M2）与 Manager 通信 | 探针节点单进程 |
+| **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 分类、全流量 PCAP+`.idx` 落盘（AF_XDP 已实现，eBPF 进程归属为 M2 目标） | 探针节点单进程，绑核 |
+| **probe/agent** | Go | L7 解析、告警引擎、因果链分析、ML 推理、进程归因、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、（M2）与 Manager 通信 | 探针节点单进程 |
 | **probe/watchdog** | Go | 进程存活监控、自动重启、系统资源采集、告警通知、健康持久化 | 探针节点单进程 (:7090) |
 | **probe/ml** | Python | 应用分类、异常检测推理 | 探针节点旁置 gRPC 服务 |
 | **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |
@@ -196,12 +201,16 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 ```
 NIC RX queue (RSS)
   → Rust capture per-core worker
-  → 流哈希 + L4 解析
+  → 流哈希 + L4 解析 + nDPI 分类
   → shared memory ring
   → Go agent consumer pool
-  → L7 解析 (DNS/HTTP/TLS 元数据)
+  → L7 解析 (DNS/HTTP/TLS/HTTP2/QUIC 元数据)
   → 告警引擎 (内存索引 + Hyperscan)
+  → 因果链分析 (攻击链路关联)
+  → ML 推理 (流特征异常检测)
+  → 进程归因 (/proc → PID/名称)
   → ClickHouse 批量 INSERT (每 100ms / 10k 行)
+  → Uplink WAL (断线重传 → Server)
 ```
 
 并行地，当 `[storage].enabled` 时，capture worker 在热路径上**多写一份全流量**
@@ -284,6 +293,8 @@ agent 全流量端点：`/pcap/stats`（容量/段数）、`/pcap/files`（段�
 - `docs/ROADMAP.md` — 详细路线图
 - `docs/STORAGE.md` — nDPI 元数据存储 + 全流量 PCAP 存储/取证检索（§7）
 - `docs/M2-DESIGN.md` — 全流量存储实现方案（自研 PCAP + .idx；路径 A Arkime 已放弃，见顶部「背景」）
+- `docs/intelligence-layer.md` — 智能层设计（实体画像/基线/IOC/LLM/RAG）
+- `docs/server-integration.md` — Server 集成设计（Uplink/配置同步）
+- `docs/transaction-causal-chain.md` — 事务因果链设计
 - `docs/DEVELOPMENT.md` — 开发者指南
 - `docs/DEPLOYMENT.md` — 部署手册
-- `/root/SiteGuard-planning/asset-migration.md` — NetVisor 资产迁移清单
