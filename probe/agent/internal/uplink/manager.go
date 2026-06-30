@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"siteguard/probe/agent/internal/feature"
 	"siteguard/probe/agent/internal/store"
 	"siteguard/probe/agent/pkg/model"
 )
@@ -31,6 +32,7 @@ type Manager struct {
 	heartbeat  *Heartbeat
 	client     *Client
 	aggregator *Aggregator
+	profiler   *feature.ProfileAggregator
 
 	// Cancel function for the uplink goroutines
 	cancel context.CancelFunc
@@ -199,8 +201,13 @@ func (m *Manager) Connect(req ConnectRequest) error {
 	}
 	aggregator := NewAggregator(summaryWindow, batcher)
 
+	// Profile aggregator: emits host_profiles and domain_profiles
+	profiler := feature.NewProfileAggregator(summaryWindow, func(table string, row map[string]any) {
+		batcher.Push(table, row)
+	})
+
 	// Wrap store with TeeStore
-	tee := NewTeeStore(m.localStore, batcher, m.probeID, policy, aggregator)
+	tee := NewTeeStore(m.localStore, batcher, m.probeID, policy, aggregator, profiler)
 	var s store.Store = tee
 	m.current.Store(&s)
 
@@ -209,12 +216,14 @@ func (m *Manager) Connect(req ConnectRequest) error {
 	go batcher.Run(ctx)
 	go heartbeat.Run(ctx)
 	go aggregator.Run(ctx)
+	go profiler.Run(ctx)
 	go m.heartbeatWatcher(ctx, heartbeat)
 
 	m.client = client
 	m.batcher = batcher
 	m.heartbeat = heartbeat
 	m.aggregator = aggregator
+	m.profiler = profiler
 	m.cancel = cancel
 	m.connected = true
 
@@ -256,6 +265,7 @@ func (m *Manager) Disconnect() error {
 	m.batcher = nil
 	m.heartbeat = nil
 	m.aggregator = nil
+	m.profiler = nil
 	m.cancel = nil
 	m.connected = false
 

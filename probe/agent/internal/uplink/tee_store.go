@@ -28,11 +28,12 @@ type TeeStore struct {
 	probeID    string
 	policy     PolicyConfig
 	aggregator *Aggregator
+	profiler   *feature.ProfileAggregator
 }
 
 // NewTeeStore wraps a local store with an uplink batcher. The batcher must
 // be started separately via Batcher.Run(ctx).
-func NewTeeStore(local store.Store, batch *Batcher, probeID string, policy PolicyConfig, aggregator *Aggregator) *TeeStore {
+func NewTeeStore(local store.Store, batch *Batcher, probeID string, policy PolicyConfig, aggregator *Aggregator, profiler *feature.ProfileAggregator) *TeeStore {
 	if policy == nil {
 		policy = DefaultPolicy()
 	}
@@ -42,6 +43,7 @@ func NewTeeStore(local store.Store, batch *Batcher, probeID string, policy Polic
 		probeID:    probeID,
 		policy:     policy,
 		aggregator: aggregator,
+		profiler:   profiler,
 	}
 }
 
@@ -70,10 +72,12 @@ func (t *TeeStore) push(table string, row map[string]any) {
 func (t *TeeStore) PushDNS(s *model.Session) {
 	t.local.PushDNS(s)
 	t.push("dns_sessions", MarshalRow(s))
-	// Feature extraction — always push to dns_features regardless of raw policy
 	if t.batch != nil {
 		if f := feature.ExtractDNS(s); f != nil {
 			t.batch.Push("dns_features", MarshalRow(f))
+			if t.profiler != nil {
+				t.profiler.AddDNS(f)
+			}
 		}
 	}
 }
@@ -84,6 +88,9 @@ func (t *TeeStore) PushHTTP(s *model.Session) {
 	if t.batch != nil {
 		if f := feature.ExtractHTTP(s); f != nil {
 			t.batch.Push("http_features", MarshalRow(f))
+			if t.profiler != nil {
+				t.profiler.AddHTTP(f)
+			}
 		}
 	}
 }
@@ -94,6 +101,9 @@ func (t *TeeStore) PushTLS(s *model.Session) {
 	if t.batch != nil {
 		if f := feature.ExtractTLS(s); f != nil {
 			t.batch.Push("tls_features", MarshalRow(f))
+			if t.profiler != nil {
+				t.profiler.AddTLS(f)
+			}
 		}
 	}
 }
@@ -116,6 +126,9 @@ func (t *TeeStore) PushL2Frame(f *model.Flow) {
 func (t *TeeStore) PushAlert(a *model.Alert) {
 	t.local.PushAlert(a)
 	t.push("alert_logs", MarshalRow(a))
+	if t.profiler != nil && a != nil {
+		t.profiler.AddAlert(a.FiveTuple.SrcIP)
+	}
 }
 
 func (t *TeeStore) PushDNSTx(tx *model.DNSTransaction) {
