@@ -649,9 +649,9 @@ func (c *ClickHouse) mkFlushDNSTx(conn driver.Conn, pb prepareBatchFn) flushFn[*
 			return fmt.Errorf("dns_tx prepare: %w", err)
 		}
 		for _, t := range rows {
-			// Convert []string answer IPs to []net.IP for the Array(IPv6)
+			// Convert answer IPs to normalised strings for the Array(String)
 			// column. nil-safe: empty slice is fine.
-			ips := make([]net.IP, 0, len(t.ResponseIPs))
+			ips := make([]string, 0, len(t.ResponseIPs))
 			for _, s := range t.ResponseIPs {
 				ips = append(ips, toIP(s))
 			}
@@ -750,17 +750,17 @@ func (c *ClickHouse) mkFlushSegment(conn driver.Conn, pb prepareBatchFn) flushFn
 
 // ───── Helpers ────────────────────────────────────────────────────────────
 
-// toIP parses a string IP (v4 or v6) into a net.IP. ClickHouse-go's IPv6
-// column accepts net.IP directly. Empty/invalid strings → ::.
-func toIP(s string) net.IP {
+// toIP normalises an IP string for ClickHouse String columns.
+// Empty/invalid → "::".
+func toIP(s string) string {
 	if s == "" {
-		return net.IPv6zero
+		return "::"
 	}
 	ip := net.ParseIP(s)
 	if ip == nil {
-		return net.IPv6zero
+		return "::"
 	}
-	return ip
+	return ip.String()
 }
 
 // padFixed pads/truncates s to exactly n bytes. Used for FixedString

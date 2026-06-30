@@ -17,8 +17,8 @@ CREATE TABLE IF NOT EXISTS siteguard.session_flows
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
     timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip         IPv6,
-    dst_ip         IPv6,
+    src_ip         String,
+    dst_ip         String,
     src_port       UInt16,
     dst_port       UInt16,
     protocol       LowCardinality(String),
@@ -74,8 +74,8 @@ CREATE TABLE IF NOT EXISTS siteguard.flow_features
     timestamp        DateTime64(6) CODEC(Delta, ZSTD(3)),  -- 连接起始 ts（微秒）
     flow_hash        UInt64,                               -- 与 session_flows 对齐
     uid              String,                               -- lzprobe 连接 UID
-    src_ip           IPv6,                                 -- upstream（发起方）
-    dst_ip           IPv6,                                 -- downstream（响应方）
+    src_ip           String,                               -- upstream（发起方）
+    dst_ip           String,                               -- downstream（响应方）
     src_port         UInt16,
     dst_port         UInt16,
     protocol         LowCardinality(String),               -- TCP/UDP/ICMP
@@ -134,8 +134,8 @@ CREATE TABLE IF NOT EXISTS siteguard.l2_frames
     icmpv6_type      UInt8,
     ipv6_ext_mask    UInt8,
     ip_version       UInt8,                   -- 4 / 6 / 0(无 L3)
-    src_ip           IPv6,
-    dst_ip           IPv6,
+    src_ip           String,
+    dst_ip           String,
     src_port         UInt16,
     dst_port         UInt16,
     protocol         LowCardinality(String),
@@ -162,13 +162,13 @@ CREATE TABLE IF NOT EXISTS siteguard.dns_sessions
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
     timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip       IPv6,
-    dst_ip       IPv6,
+    src_ip       String,
+    dst_ip       String,
     src_port     UInt16,
     dst_port     UInt16,
     domain       String,
     query_type   LowCardinality(String),
-    response_ip  IPv6,
+    response_ip  String,
     process_pid  Int32,
     process_name LowCardinality(String),
     direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
@@ -187,8 +187,8 @@ CREATE TABLE IF NOT EXISTS siteguard.http_sessions
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
     timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip       IPv6,
-    dst_ip       IPv6,
+    src_ip       String,
+    dst_ip       String,
     src_port     UInt16,
     dst_port     UInt16,
     method       LowCardinality(String),
@@ -219,15 +219,15 @@ CREATE TABLE IF NOT EXISTS siteguard.dns_transactions
     query_ts       DateTime64(3) CODEC(Delta, ZSTD(3)),
     response_ts    DateTime64(3) CODEC(Delta, ZSTD(3)),   -- zero when Timeout=1
     latency_ms     Float32,                                -- 0 when Timeout=1
-    client_ip      IPv6,
-    server_ip      IPv6,
+    client_ip      String,
+    server_ip      String,
     server_port    UInt16,
     txid           UInt16,
     domain         String,
     query_type     LowCardinality(String),
     rcode          UInt8,
     rcode_text     LowCardinality(String),
-    response_ips   Array(IPv6),
+    response_ips   Array(String),
     timeout        UInt8,                                  -- 0 = paired, 1 = no response within TTL
     process_pid    Int32,
     process_name   LowCardinality(String),
@@ -251,8 +251,8 @@ CREATE TABLE IF NOT EXISTS siteguard.http_transactions
     request_ts             DateTime64(3) CODEC(Delta, ZSTD(3)),
     response_ts            DateTime64(3) CODEC(Delta, ZSTD(3)),
     latency_ms             Float32,
-    client_ip              IPv6,
-    server_ip              IPv6,
+    client_ip              String,
+    server_ip              String,
     server_port            UInt16,
     method                 LowCardinality(String),
     host                   String,
@@ -281,8 +281,8 @@ CREATE TABLE IF NOT EXISTS siteguard.tls_sessions
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
     timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip       IPv6,
-    dst_ip       IPv6,
+    src_ip       String,
+    dst_ip       String,
     src_port     UInt16,
     dst_port     UInt16,
     sni          String,
@@ -305,8 +305,8 @@ CREATE TABLE IF NOT EXISTS siteguard.icmp_sessions
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
     timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip       IPv6,
-    dst_ip       IPv6,
+    src_ip       String,
+    dst_ip       String,
     icmp_type    UInt8,
     icmp_code    UInt8,
     icmp_seq     UInt16,
@@ -333,8 +333,8 @@ CREATE TABLE IF NOT EXISTS siteguard.alert_logs
     rule_name     String,
     rule_type     LowCardinality(String),
     alert_level   LowCardinality(String),  -- info / warning / error / critical
-    src_ip        IPv6,
-    dst_ip        IPv6,
+    src_ip        String,
+    dst_ip        String,
     protocol      LowCardinality(String),
     domain        String,
     url           String,
@@ -356,9 +356,9 @@ CREATE TABLE IF NOT EXISTS siteguard.maltrail_events
     probe_id     LowCardinality(String),
     timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
     sensor_name  LowCardinality(String),
-    src_ip       IPv6,
+    src_ip       String,
     src_port     UInt16,
-    dst_ip       IPv6,
+    dst_ip       String,
     dst_port     UInt16,
     protocol     LowCardinality(String),
     trail_type   LowCardinality(String),
@@ -476,9 +476,9 @@ CREATE TABLE IF NOT EXISTS siteguard.zeek_conn
     probe_id       LowCardinality(String),
     timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
     uid            String,
-    src_ip         IPv6,
+    src_ip         String,
     src_port       UInt16,
-    dst_ip         IPv6,
+    dst_ip         String,
     dst_port       UInt16,
     proto          LowCardinality(String),    -- tcp / udp / icmp
     service        LowCardinality(String),    -- http / dns / ssl / ...
@@ -506,9 +506,9 @@ CREATE TABLE IF NOT EXISTS siteguard.zeek_dns
     probe_id       LowCardinality(String),
     timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
     uid            String,
-    src_ip         IPv6,
+    src_ip         String,
     src_port       UInt16,
-    dst_ip         IPv6,
+    dst_ip         String,
     dst_port       UInt16,
     proto          LowCardinality(String),
     trans_id       UInt16,
@@ -542,9 +542,9 @@ CREATE TABLE IF NOT EXISTS siteguard.zeek_http
     probe_id          LowCardinality(String),
     timestamp         DateTime64(3) CODEC(Delta, ZSTD(3)),
     uid               String,
-    src_ip            IPv6,
+    src_ip            String,
     src_port          UInt16,
-    dst_ip            IPv6,
+    dst_ip            String,
     dst_port          UInt16,
     trans_depth       UInt16,
     method            LowCardinality(String),
@@ -578,9 +578,9 @@ CREATE TABLE IF NOT EXISTS siteguard.zeek_ssl
     probe_id           LowCardinality(String),
     timestamp          DateTime64(3) CODEC(Delta, ZSTD(3)),
     uid                String,
-    src_ip             IPv6,
+    src_ip             String,
     src_port           UInt16,
-    dst_ip             IPv6,
+    dst_ip             String,
     dst_port           UInt16,
     version            LowCardinality(String),   -- TLSv12 / TLSv13
     cipher             String,
@@ -612,8 +612,8 @@ CREATE TABLE IF NOT EXISTS siteguard.zeek_files
     timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
     fuid           String,
     uid            String,
-    src_ip         IPv6,
-    dst_ip         IPv6,
+    src_ip         String,
+    dst_ip         String,
     conn_uids      String,                    -- JSON array
     source         LowCardinality(String),    -- HTTP / SSL / SMTP / ...
     depth          UInt16,
@@ -698,3 +698,48 @@ ENGINE = MergeTree
 PARTITION BY (tenant_id, toYYYYMM(ts))
 ORDER BY (tenant_id, probe_id, cause_tx_id, effect_tx_id)
 TTL toDateTime(ts) + INTERVAL 90 DAY;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- ZeroTrace Server 兼容列：server 对所有 siteguard.* 表执行
+--   CREATE TABLE IF NOT EXISTS ... (received_at DateTime, agent_id UInt32, org_id UInt16, ...)
+--   ENGINE = MergeTree PARTITION BY toYYYYMMDD(received_at) ORDER BY (agent_id, received_at)
+-- 如果 server 先建表，SiteGuard 的 CREATE IF NOT EXISTS 不会覆盖；
+-- 如果 SiteGuard 先建表，server 的 CREATE IF NOT EXISTS 也不会覆盖。
+-- 以下 ALTER 确保无论谁先建表，三个 server 必需列都存在。
+-- ─────────────────────────────────────────────────────────────────────────────
+ALTER TABLE siteguard.session_flows     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.session_flows     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.session_flows     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.flow_features     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.flow_features     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.flow_features     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.l2_frames         ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.l2_frames         ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.l2_frames         ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.dns_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.dns_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.dns_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.http_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.http_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.http_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.dns_transactions  ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.dns_transactions  ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.dns_transactions  ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.http_transactions ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.http_transactions ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.http_transactions ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.tls_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.tls_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.tls_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.icmp_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.icmp_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.icmp_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.alert_logs        ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.alert_logs        ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.alert_logs        ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.pcap_segments     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.pcap_segments     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.pcap_segments     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE siteguard.causal_edges      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE siteguard.causal_edges      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE siteguard.causal_edges      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;

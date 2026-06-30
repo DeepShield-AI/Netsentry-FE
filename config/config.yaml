@@ -135,6 +135,9 @@ agent:
     http_tx: 2048
   # 告警限流：同一 (flow_hash, rule_id) 在窗口内只发一次
   alert_ttl_seconds: 60
+  # 告警最低持久化级别：低于此级别的告警不写入 ClickHouse（仍推入内存 ring 供 dashboard 展示）
+  # 可选值：info / warning / error / critical（默认 warning）
+  alert_min_severity: warning
   # 流写入过滤：丢弃无效短连接（SYN扫描等），减少 session_flows 写入量
   flow_filter:
     # 是否启用过滤（true = 丢弃不满足条件的TCP流）

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -404,25 +406,86 @@ func (b *Batcher) TableStats() []TableStat {
 	return result
 }
 
+// uplinkStripFields lists SiteGuard-specific numeric fields whose column
+// types (UInt8, UInt16, UInt64, Float32) are incompatible with the
+// zerotrace-server's JSON decoder output (float64). The server only handles
+// type conversion for well-known fields (src_port, dst_port, process_pid,
+// etc.); unknown numeric fields are inserted as raw float64, which the
+// ClickHouse-go driver rejects for narrow types.
+//
+// Stripping these from the uplink row means they use DEFAULT values on the
+// server side. The local ClickHouse retains full data.
+var uplinkStripFields = map[string]bool{
+	"flow_hash":     true,
+	"icmp_type":     true,
+	"icmp_code":     true,
+	"icmp_seq":      true,
+	"status_code":   true,
+	"latency_ms":    true,
+	"payload_size":  true,
+	"request_size":  true,
+	"response_size": true,
+	"response_ips":  true,
+	"server_port":   true,
+	"client_port":   true,
+	"rcode":         true,
+	"txid":          true,
+	"ndpi_risk":     true,
+	"ndpi_final":    true,
+	"rule_id":       true,
+	"packet_count":  true,
+	"bytes_count":   true,
+	"duration_ms":   true,
+}
+
 // MarshalRow converts a Go struct to a map[string]any using JSON tags.
 // This allows the TeeStore to serialize any model type uniformly.
-// Complex values (maps, slices) are flattened to JSON strings so the
-// server can store them in String columns without type errors.
+//
+// Key conversions for zerotrace-server ClickHouse compatibility:
+//   - json.Number → int64 (preferred) or float64 (preserves uint64 precision)
+//   - RFC3339 timestamps → "2006-01-02 15:04:05.999" (ClickHouse DateTime format)
+//   - Complex values (maps, slices) → JSON strings
+//   - Array of strings (response_ips) → []string for Array(String) columns
+//   - SiteGuard-specific numeric fields → stripped (server uses DEFAULT)
 func MarshalRow(v any) map[string]any {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return nil
 	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.UseNumber() // preserve integer precision (no float64 lossy conversion)
 	var m map[string]any
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := dec.Decode(&m); err != nil {
 		return nil
 	}
-	// Flatten complex values to JSON strings.
 	for k, val := range m {
-		switch val.(type) {
-		case map[string]any, []any:
+		// Strip fields the server can't handle
+		if uplinkStripFields[k] {
+			delete(m, k)
+			continue
+		}
+		switch v := val.(type) {
+		case map[string]any:
 			b, _ := json.Marshal(val)
 			m[k] = string(b)
+		case []any:
+			b, _ := json.Marshal(val)
+			m[k] = string(b)
+		case json.Number:
+			// Prefer int64; for large unsigned values (flow_hash etc.) use
+			// uint64; fall back to float64 only for true decimals.
+			if i, err := v.Int64(); err == nil {
+				m[k] = i
+			} else if u, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+				m[k] = u
+			} else if f, err := v.Float64(); err == nil {
+				m[k] = f
+			}
+		case string:
+			// Convert RFC3339 timestamps to ClickHouse DateTime format.
+			if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+				m[k] = t.UTC().Format("2006-01-02 15:04:05.999")
+			}
 		}
 	}
 	return m

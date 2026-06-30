@@ -231,6 +231,12 @@ type Dispatcher struct {
 
 	// ja3Store provides JA3 fingerprint threat intel matching. May be nil.
 	ja3Store *ja3.Store
+
+	// alertMinSeverity controls which alert levels are persisted to
+	// ClickHouse. Alerts below this level are still pushed to the
+	// in-memory ring (dashboard-visible) but not written to alert_logs.
+	// Empty/"info" = store everything.
+	alertMinSeverity string
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -254,6 +260,14 @@ func (d *Dispatcher) SetProcAttributor(a *procattr.Attributor) {
 // with matching JA3 hashes will trigger alerts.
 func (d *Dispatcher) SetJA3Store(s *ja3.Store) {
 	d.ja3Store = s
+}
+
+// SetAlertMinSeverity sets the minimum alert severity for ClickHouse
+// persistence. Alerts below this level are still pushed to the in-memory
+// ring (dashboard-visible) but skipped for store.PushAlert.
+// Valid values: "info", "warning", "error", "critical". Empty = "info".
+func (d *Dispatcher) SetAlertMinSeverity(s string) {
+	d.alertMinSeverity = s
 }
 
 // SetMedia sets the capture interface's link medium, stamped onto every
@@ -669,7 +683,9 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 				FlowHash:   f.FlowHash,
 				Details:    "auto-detected by nDPI: " + master + "/" + app,
 			}
-			d.store.PushAlert(alert)
+			if severityMeetsThreshold(r.Severity, d.alertMinSeverity) {
+				d.store.PushAlert(alert)
+			}
 			// Mirror to in-memory ring so the dashboard can show it without
 			// a round-trip through ClickHouse.
 			if d.caches != nil && d.caches.Alerts != nil {
@@ -890,7 +906,9 @@ func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
 						FlowHash:   fh,
 						Details:    fmt.Sprintf("JA3 %s matched known %s: %s", s.JA3, threat.Category, threat.Name),
 					}
-					d.store.PushAlert(a)
+					if severityMeetsThreshold(threat.Category, d.alertMinSeverity) {
+						d.store.PushAlert(a)
+					}
 					if d.caches != nil && d.caches.Alerts != nil {
 						d.caches.Alerts.Push(a)
 					}
@@ -953,4 +971,22 @@ func l2SessionType(l2proto uint8) string {
 	default:
 		return "L2"
 	}
+}
+
+// severityMeetsThreshold returns true if the alert severity is at or above
+// the configured minimum. Empty threshold = store everything (info+).
+func severityMeetsThreshold(severity, threshold string) bool {
+	if threshold == "" || threshold == "info" {
+		return true
+	}
+	rank := map[string]int{"info": 0, "warning": 1, "error": 2, "critical": 3}
+	r, ok := rank[severity]
+	if !ok {
+		return true // unknown severity → err on side of storing
+	}
+	t, ok := rank[threshold]
+	if !ok {
+		return true // unknown threshold → store everything
+	}
+	return r >= t
 }

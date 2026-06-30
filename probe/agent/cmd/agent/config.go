@@ -95,7 +95,8 @@ type AgentConfig struct {
 	} `yaml:"cache"`
 
 	Alert struct {
-		TTLSeconds int `yaml:"ttl_seconds"`
+		TTLSeconds  int    `yaml:"ttl_seconds"`
+		MinSeverity string `yaml:"min_severity"` // info|warning|critical — alerts below this level are not persisted to ClickHouse (still pushed to in-memory ring for dashboard)
 	} `yaml:"alert"`
 
 	FlowFilter struct {
@@ -204,6 +205,7 @@ func DefaultAgentConfig() AgentConfig {
 	c.Cache.HTTPTx = 2048
 
 	c.Alert.TTLSeconds = 60
+	c.Alert.MinSeverity = "warning"
 
 	c.FlowFilter.Enabled = true
 	c.FlowFilter.TCPMinPackets = 3
@@ -368,6 +370,9 @@ func mergeAgentConfig(c, f *AgentConfig) {
 	pos(&c.Cache.HTTPTx, f.Cache.HTTPTx)
 
 	pos(&c.Alert.TTLSeconds, f.Alert.TTLSeconds)
+	if f.Alert.MinSeverity != "" {
+		c.Alert.MinSeverity = f.Alert.MinSeverity
+	}
 
 	// store.l2_frames and store.retention.enabled (bools) are handled
 	// separately via a pointer overlay in loadAgentConfig.
@@ -521,8 +526,9 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 				DNSTX    int `yaml:"dns_tx"`
 				HTTPTX   int `yaml:"http_tx"`
 			} `yaml:"cache"`
-			AlertTTLSeconds int `yaml:"alert_ttl_seconds"`
-			FlowFilter      struct {
+			AlertTTLSeconds  int    `yaml:"alert_ttl_seconds"`
+			AlertMinSeverity string `yaml:"alert_min_severity"`
+			FlowFilter       struct {
 				Enabled       bool  `yaml:"enabled"`
 				TCPMinPackets int   `yaml:"tcp_min_packets"`
 				TCPMinBytes   int   `yaml:"tcp_min_bytes"`
@@ -670,6 +676,9 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.Agent.AlertTTLSeconds > 0 {
 		cfg.Alert.TTLSeconds = u.Agent.AlertTTLSeconds
+	}
+	if u.Agent.AlertMinSeverity != "" {
+		cfg.Alert.MinSeverity = u.Agent.AlertMinSeverity
 	}
 	// FlowFilter
 	cfg.FlowFilter.Enabled = u.Agent.FlowFilter.Enabled

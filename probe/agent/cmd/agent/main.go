@@ -274,6 +274,11 @@ func main() {
 	dispatcher.SetFlowFilter(cfg.FlowFilter.Enabled, cfg.FlowFilter.TCPMinPackets, cfg.FlowFilter.TCPMinBytes)
 	dispatcher.SetFlowFilterIgnorePorts(cfg.FlowFilter.IgnorePorts)
 
+	// Alert severity filter: alerts below min_severity are not persisted to
+	// ClickHouse (still visible in dashboard via in-memory ring).
+	dispatcher.SetAlertMinSeverity(cfg.Alert.MinSeverity)
+	slog.Info("alert severity filter", "min_severity", cfg.Alert.MinSeverity)
+
 	// Process attribution via /proc baseline (RT-P1b).
 	// Polls /proc/net/{tcp,udp,tcp6,udp6} every 5s to map local ports → PID.
 	procAttr := procattr.New(5 * time.Second)
