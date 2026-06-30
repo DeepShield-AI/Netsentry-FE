@@ -27,7 +27,7 @@ SiteGuard/
 │   └── postgres.sql           #   PostgreSQL 表结构 (预留)
 │
 ├── tools/
-│   └── traffic-tester/        # Python — L2/L3 协议发包测试工具 (Flask + Scapy)
+│   └── traffic-tester/        # Python — L2/L3/L7/应用层协议发包测试工具 (Flask + Scapy)
 │
 ├── docs/                      # 项目文档 (MkDocs Material 站点)
 │   ├── index.md               #   文档首页
@@ -163,6 +163,9 @@ log/
 | `GET /ops/storage` | 全流量存储状态 |
 | `GET /api/config` | 当前配置 |
 | `POST /api/config` | 更新配置 (自动重启) |
+| `GET /api/causal/chains` | 因果链分析 |
+| `GET /api/alert/rules` | 告警规则管理 |
+| `GET /api/pcap/session/:id` | 按 ID 提取 PCAP 会话 |
 | `GET /ui/` | Dashboard 页面 |
 
 ### Watchdog (:7090)
@@ -175,7 +178,7 @@ log/
 
 ### Traffic Tester
 
-L2/L3 协议发包工具，用于验证探针协议解析能力。
+多层协议发包工具，用于验证探针协议解析能力。支持 L2 / L3 / L7 / 应用层四个层级的协议模拟。
 
 ```bash
 cd tools/traffic-tester
@@ -183,15 +186,31 @@ pip3 install -r requirements.txt
 sudo python3 app.py --port 8900 --iface eth0
 ```
 
-支持 13 种 L2 协议（ARP/LLDP/STP/VLAN/EAPOL/广播风暴/MAC Flood 等）和 30 种 L3 协议（ICMP/ICMPv6/IGMP/IP 分片/DHCP 等）。
+支持 **13 种 L2 协议**（ARP/LLDP/STP/VLAN/EAPOL/广播风暴/MAC Flood 等）、**30 种 L3 协议**（ICMP/ICMPv6/IGMP/IP 分片/DHCP 等）、**L7 协议**（DNS/HTTP/TLS/QUIC 等）和 **22 种应用层协议**：
+
+| 分类 | 协议 | 端口 |
+|------|------|------|
+| 邮件 | SMTP, POP3, IMAP | 25, 110, 143 |
+| 远程访问 | SSH, Telnet, RDP, VNC | 22, 23, 3389, 5900 |
+| 文件传输 | FTP | 21 |
+| 数据库 | MySQL, PostgreSQL, Redis, MongoDB | 3306, 5432, 6379, 27017 |
+| 消息队列 | MQTT, AMQP | 1883, 5672 |
+| VoIP | SIP | 5060 |
+| 网络管理 | NTP, SNMP | 123, 161 |
+| 流媒体 | RTSP, HTTP-Video (HLS/DASH) | 554, 80 |
+| 认证目录 | Kerberos, LDAP | 88, 389 |
+
+TCP 流采用 SYN → PSH/ACK(data) → FIN/ACK 三包模式，确保通过 agent 流过滤（`TCPMinPackets=3`）并被 nDPI 正确分类。
 
 提供 Web UI 和 REST API：
 
 ```bash
 curl -X POST http://localhost:8900/api/generate -H "Content-Type: application/json" \
-  -d '{"protocol": "ARP-Request", "count": 10}'
+  -d '{"protocol": "SMTP", "count": 10}'
 curl -X POST http://localhost:8900/api/suite/l2    # L2 全套测试
 curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
+curl -X POST http://localhost:8900/api/suite/l7    # L7 全套测试
+curl -X POST http://localhost:8900/api/suite/app   # 应用层全套测试
 ```
 
 ## 技术栈
@@ -205,8 +224,12 @@ curl -X POST http://localhost:8900/api/suite/l3    # L3 全套测试
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
 | **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
+| **因果链分析** | Go | 攻击链路自动关联（横向移动检测） |
+| **ML 推理** | Go + gRPC | 流特征异常检测，在线推理 |
+| **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
 | **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
+| **Uplink** | Go + WAL | 探针 → Server 数据上传，断线重传，配置同步 |
 
 ## 文档
 
