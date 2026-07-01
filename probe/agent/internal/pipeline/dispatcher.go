@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"siteguard/probe/agent/internal/alert"
+	"siteguard/probe/agent/internal/anomaly"
 	"siteguard/probe/agent/internal/cache"
 	"siteguard/probe/agent/internal/correlate"
 	"siteguard/probe/agent/internal/intel"
@@ -237,6 +238,23 @@ type Dispatcher struct {
 	// in-memory ring (dashboard-visible) but not written to alert_logs.
 	// Empty/"info" = store everything.
 	alertMinSeverity string
+
+	// ipMacWatcher tracks ARP-observed IP↔MAC bindings and flags conflicts
+	// (spoofing / gateway impersonation / duplicate-IP). May be nil (disabled).
+	ipMacWatcher *alert.IPMACWatcher
+
+	// tcpConn tracks TCP SYN→SYN-ACK timing to compute connection setup
+	// latency, consumed by the first HTTP/TLS evidence on that connection.
+	tcpConn *correlate.TCPConnTracker
+
+	// tlsHandshake tracks Client Hello → first server-side TLS handshake
+	// record timing (approximates TLS negotiation latency).
+	tlsHandshake *correlate.TLSHandshakeTracker
+
+	// portScan / volumeBaseline detect scanning and traffic-spike anomalies.
+	// Both nil-safe; nil disables the corresponding check.
+	portScan       *anomaly.PortScanDetector
+	volumeBaseline *anomaly.VolumeBaseline
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -260,6 +278,47 @@ func (d *Dispatcher) SetProcAttributor(a *procattr.Attributor) {
 // with matching JA3 hashes will trigger alerts.
 func (d *Dispatcher) SetJA3Store(s *ja3.Store) {
 	d.ja3Store = s
+}
+
+// SetIPMACWatcher enables ARP-based IP↔MAC binding conflict detection
+// (spoofing / gateway impersonation / duplicate-IP). Pass nil to disable.
+func (d *Dispatcher) SetIPMACWatcher(w *alert.IPMACWatcher) {
+	d.ipMacWatcher = w
+}
+
+// SetConnLatencyTrackers enables TCP connect-time and TLS handshake-time
+// tracking (the connection-setup latency waterfall). Pass nil to either
+// to disable that specific metric.
+func (d *Dispatcher) SetConnLatencyTrackers(tcp *correlate.TCPConnTracker, tls *correlate.TLSHandshakeTracker) {
+	d.tcpConn = tcp
+	d.tlsHandshake = tls
+}
+
+// SetAnomalyDetectors enables port-scan and traffic-volume-spike
+// detection. Pass nil to either to disable that specific check.
+func (d *Dispatcher) SetAnomalyDetectors(ps *anomaly.PortScanDetector, vb *anomaly.VolumeBaseline) {
+	d.portScan = ps
+	d.volumeBaseline = vb
+}
+
+// SweepDetectors is meant to be called periodically (e.g. once a second,
+// alongside SweepCorrelators) to age out stale tracker state and flush
+// volume-baseline ticks. Cheap when detectors are nil/empty.
+func (d *Dispatcher) SweepDetectors(now time.Time) {
+	if d.tcpConn != nil {
+		d.tcpConn.Sweep(now)
+	}
+	if d.tlsHandshake != nil {
+		d.tlsHandshake.Sweep(now)
+	}
+	if d.portScan != nil {
+		d.portScan.Sweep(now)
+	}
+	if d.volumeBaseline != nil {
+		for _, spike := range d.volumeBaseline.Tick(now) {
+			d.emitVolumeSpikeAlert(spike)
+		}
+	}
 }
 
 // SetAlertMinSeverity sets the minimum alert severity for ClickHouse
@@ -454,11 +513,20 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				L3Proto:     p.L3Proto,
 				Icmpv6Type:  p.Icmpv6Type,
 				Ipv6ExtMask: p.Ipv6ExtMask,
+				ArpOp:       p.ArpOp,
+				ArpSenderIP: ip4String(p.ArpSenderIP),
+				ArpTargetIP: ip4String(p.ArpTargetIP),
 			}
 			d.caches.L2Events.Push(flow)
 			// Persist link-layer frame analysis (Noop store / disabled = no-op).
 			if d.storeL2Frames {
 				d.store.PushL2Frame(flow)
+			}
+			// ARP sender IP↔MAC binding check (asset visibility + spoofing
+			// detection). Only meaningful for ARP/RARP request/reply with a
+			// non-zero sender IP (skip ARP probes where sender_ip=0.0.0.0).
+			if (p.L2Proto == 1 || p.L2Proto == 2) && flow.ArpSenderIP != "" && flow.ArpSenderIP != "0.0.0.0" {
+				d.checkArpBinding(flow.ArpSenderIP, flow.SrcMAC, now)
 			}
 		}
 		return
@@ -482,6 +550,8 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	}
 
 	pkt := parser.FromIPC(&p)
+	now := time.Unix(0, int64(p.TsNs))
+	ft := fiveTupleFromIPC(p.SrcIP, p.DstIP, p.SrcPort, p.DstPort, p.Protocol, p.IsV6)
 
 	switch p.Protocol {
 	case 17: // UDP
@@ -510,12 +580,32 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		}
 
 	case 6: // TCP
+		// TCP handshake tracking: feed SYN / SYN-ACK to the connection
+		// latency tracker so the first L7 evidence can claim connect time.
+		if d.tcpConn != nil {
+			if flags, ok := tcpFlagsFromFrame(p.Bytes); ok {
+				syn := flags&tcpFlagSYN != 0
+				ack := flags&tcpFlagACK != 0
+				if syn && !ack {
+					d.tcpConn.OnSYN(ft, now)
+				} else if syn && ack {
+					d.tcpConn.OnSYNACK(ft, now)
+				}
+			}
+		}
+
 		// HTTP/1.x（非 HTTPS）：短请求单包就能解析，先尝试直接解。
 		// 如果 HTTP/1.x 解析失败，再尝试 HTTP/2 preface 检测。
 		httpParsed := false
 		if isHTTPPort(p.SrcPort) || isHTTPPort(p.DstPort) {
 			if sess, err := parser.ParseHTTP(pkt); err == nil {
 				sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
+				// Claim TCP connect latency for this connection (one-shot).
+				if d.tcpConn != nil {
+					if ms, ok := d.tcpConn.ConsumeConnectMs(sess.FiveTuple, now); ok {
+						sess.TCPConnectMs = ms
+					}
+				}
 				d.caches.HTTP.Push(sess)
 				d.store.PushHTTP(sess)
 				d.stats.HTTPParsed.Add(1)
@@ -534,6 +624,11 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		if !httpParsed {
 			if sess, err := parser.ParseHTTP2(pkt); err == nil {
 				sess.Direction = d.dirFor(sess.FiveTuple.SrcIP, sess.FiveTuple.DstIP)
+				if d.tcpConn != nil {
+					if ms, ok := d.tcpConn.ConsumeConnectMs(sess.FiveTuple, now); ok {
+						sess.TCPConnectMs = ms
+					}
+				}
 				d.caches.HTTP.Push(sess)
 				d.store.PushHTTP(sess)
 				d.stats.HTTPParsed.Add(1)
@@ -663,17 +758,32 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		d.store.PushL2Frame(flow)
 	}
 
+	// Anomaly detection: feed port-scan detector and volume baseline.
+	if d.portScan != nil {
+		if triggered, count := d.portScan.Observe(ft.SrcIP, ft.DstIP, ft.DstPort, now); triggered {
+			d.emitAlert(&model.Alert{
+				Timestamp:  now,
+				RuleID:     9300, // port scan anomaly rule range
+				RuleName:   "Port Scan Detected",
+				RuleType:   "port_scan",
+				AlertLevel: "warning",
+				FiveTuple:  ft,
+				FlowHash:   f.FlowHash,
+				Details:    fmt.Sprintf("src=%s contacted %d distinct targets in window", ft.SrcIP, count),
+			})
+		}
+	}
+	if d.volumeBaseline != nil {
+		d.volumeBaseline.AddBytes(ft.SrcIP, f.Bytes)
+	}
+
 	// Fan out one alert per set risk bit, suppressing duplicates within
 	// the limiter TTL window (default 60s per (flow, rule)). Without this
 	// every FlowSnapshot tick re-emits the same alerts for long-lived
 	// flows and drowns alert_logs in duplicates.
 	if f.NdpiRisk != 0 {
 		intel.IterNdpiRisks(f.NdpiRisk, func(r intel.NdpiRisk) bool {
-			if d.limiter != nil && !d.limiter.TryAdmit(f.FlowHash, r.RuleID) {
-				d.stats.AlertsSuppressed.Add(1)
-				return true
-			}
-			alert := &model.Alert{
+			d.emitAlert(&model.Alert{
 				Timestamp:  now,
 				RuleID:     r.RuleID,
 				RuleName:   r.RuleName,
@@ -682,16 +792,7 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 				FiveTuple:  ft,
 				FlowHash:   f.FlowHash,
 				Details:    "auto-detected by nDPI: " + master + "/" + app,
-			}
-			if severityMeetsThreshold(r.Severity, d.alertMinSeverity) {
-				d.store.PushAlert(alert)
-			}
-			// Mirror to in-memory ring so the dashboard can show it without
-			// a round-trip through ClickHouse.
-			if d.caches != nil && d.caches.Alerts != nil {
-				d.caches.Alerts.Push(alert)
-			}
-			d.stats.AlertsEmitted.Add(1)
+			})
 			return true
 		})
 	}
@@ -717,6 +818,15 @@ func ipFromBytes(b [16]byte, isV6 bool) string {
 		return net.IP(b[:]).String()
 	}
 	return net.IPv4(b[0], b[1], b[2], b[3]).String()
+}
+
+// ip4String converts a 4-byte IPv4 address to its dotted-quad string.
+// Returns "" for all-zero (empty) addresses.
+func ip4String(ip [4]byte) string {
+	if ip == [4]byte{} {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3])
 }
 
 func protoName(p uint8) string {
@@ -888,32 +998,36 @@ func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
 		return
 	}
 	for _, s := range sessions {
+		// TLS handshake + TCP connect latency waterfall.
+		if d.tlsHandshake != nil {
+			if s.JA3 != "" {
+				// Client Hello → record timestamp for handshake timing.
+				d.tlsHandshake.OnClientHello(s.FiveTuple, s.Timestamp)
+			} else if s.CertSHA1 != "" {
+				// Server-side evidence (Certificate) → compute handshake latency.
+				if ms, ok := d.tlsHandshake.OnServerEvidence(s.FiveTuple, s.Timestamp); ok {
+					s.TLSHandshakeMs = ms
+				}
+			}
+		}
+		if d.tcpConn != nil && s.TCPConnectMs == 0 {
+			if ms, ok := d.tcpConn.ConsumeConnectMs(s.FiveTuple, s.Timestamp); ok {
+				s.TCPConnectMs = ms
+			}
+		}
 		// JA3 threat intel check (RT-P2).
 		if d.ja3Store != nil && s.JA3 != "" {
 			if threat, ok := d.ja3Store.Lookup(s.JA3); ok {
-				ja3RuleID := uint64(9000) // dedicated rule ID range for JA3 threat matches
-				fh := fiveTupleHash(s.FiveTuple)
-				if d.limiter != nil && !d.limiter.TryAdmit(fh, ja3RuleID) {
-					d.stats.AlertsSuppressed.Add(1)
-				} else {
-					a := &model.Alert{
-						Timestamp:  s.Timestamp,
-						RuleID:     ja3RuleID,
-						RuleName:   "JA3 Threat Match: " + threat.Name,
-						RuleType:   "ja3_threat",
-						AlertLevel: threat.Category,
-						FiveTuple:  s.FiveTuple,
-						FlowHash:   fh,
-						Details:    fmt.Sprintf("JA3 %s matched known %s: %s", s.JA3, threat.Category, threat.Name),
-					}
-					if severityMeetsThreshold(threat.Category, d.alertMinSeverity) {
-						d.store.PushAlert(a)
-					}
-					if d.caches != nil && d.caches.Alerts != nil {
-						d.caches.Alerts.Push(a)
-					}
-					d.stats.AlertsEmitted.Add(1)
-				}
+				d.emitAlert(&model.Alert{
+					Timestamp:  s.Timestamp,
+					RuleID:     9000, // dedicated rule ID range for JA3 threat matches
+					RuleName:   "JA3 Threat Match: " + threat.Name,
+					RuleType:   "ja3_threat",
+					AlertLevel: threat.Category,
+					FiveTuple:  s.FiveTuple,
+					FlowHash:   fiveTupleHash(s.FiveTuple),
+					Details:    fmt.Sprintf("JA3 %s matched known %s: %s", s.JA3, threat.Category, threat.Name),
+				})
 			}
 		}
 		d.caches.TLS.Push(s)
@@ -971,6 +1085,124 @@ func l2SessionType(l2proto uint8) string {
 	default:
 		return "L2"
 	}
+}
+
+// checkArpBinding records an ARP-observed IP↔MAC pair and emits an alert
+// if the IP's MAC changed (ARP spoofing / gateway impersonation / duplicate-IP).
+// Nil-safe: no-op when ipMacWatcher is unset.
+func (d *Dispatcher) checkArpBinding(ip, mac string, ts time.Time) {
+	if d.ipMacWatcher == nil {
+		return
+	}
+	conflict, oldMAC := d.ipMacWatcher.Check(ip, mac)
+	if !conflict {
+		return
+	}
+	ft := model.FiveTuple{SrcIP: ip, Protocol: "ARP"}
+	d.emitAlert(&model.Alert{
+		Timestamp:  ts,
+		RuleID:     9100, // ARP spoofing / IP-MAC conflict rule range
+		RuleName:   "ARP IP-MAC Conflict",
+		RuleType:   "arp_spoof",
+		AlertLevel: "warning",
+		FiveTuple:  ft,
+		FlowHash:   fiveTupleHash(ft),
+		Details:    fmt.Sprintf("IP %s changed MAC %s → %s (possible ARP spoofing)", ip, oldMAC, mac),
+	})
+}
+
+// emitVolumeSpikeAlert emits an alert for a traffic volume anomaly detected
+// by VolumeBaseline.
+func (d *Dispatcher) emitVolumeSpikeAlert(spike anomaly.SpikeEvent) {
+	ft := model.FiveTuple{SrcIP: spike.SrcIP, Protocol: "TRAFFIC"}
+	var multiplier float64
+	if spike.BaselineBps > 0 {
+		multiplier = spike.RateBps / spike.BaselineBps
+	}
+	d.emitAlert(&model.Alert{
+		Timestamp:  spike.Ts,
+		RuleID:     9200, // volume spike anomaly rule range
+		RuleName:   "Traffic Volume Spike",
+		RuleType:   "volume_spike",
+		AlertLevel: "warning",
+		FiveTuple:  ft,
+		FlowHash:   fiveTupleHash(ft),
+		Details: fmt.Sprintf("src=%s rate=%.0f B/s baseline=%.0f B/s (%.1fx)",
+			spike.SrcIP, spike.RateBps, spike.BaselineBps, multiplier),
+	})
+}
+
+// tcpFlagsFromFrame extracts the TCP flags byte from a raw ethernet frame.
+// Returns (flags, true) if the frame is Ethernet→IPv4/IPv6→TCP; (0, false) otherwise.
+// Lightweight: only parses enough to reach the flags byte (offset 13 in TCP header).
+func tcpFlagsFromFrame(b []byte) (flags uint8, ok bool) {
+	if len(b) < 14 {
+		return 0, false
+	}
+	off := 14
+	etherType := uint16(b[12])<<8 | uint16(b[13])
+
+	// Skip single VLAN tag (0x8100).
+	for etherType == 0x8100 {
+		off += 4
+		if len(b) < off+2 {
+			return 0, false
+		}
+		etherType = uint16(b[off-2])<<8 | uint16(b[off-1])
+	}
+
+	switch etherType {
+	case 0x0800: // IPv4
+		if len(b) < off+20 {
+			return 0, false
+		}
+		ihl := int(b[off]&0x0f) * 4
+		if ihl < 20 || len(b) < off+ihl+20 {
+			return 0, false
+		}
+		if b[off+9] != 6 { // protocol != TCP
+			return 0, false
+		}
+		return b[off+ihl+13], true
+
+	case 0x86dd: // IPv6
+		if len(b) < off+40+20 {
+			return 0, false
+		}
+		if b[off+6] != 6 { // next header != TCP
+			return 0, false
+		}
+		return b[off+40+13], true
+	}
+	return 0, false
+}
+
+// TCP flag bits.
+const (
+	tcpFlagSYN = 0x02
+	tcpFlagACK = 0x10
+)
+
+// emitAlert applies rate limiting (per flow-hash + rule-ID) and severity
+// filtering, then persists the alert to the store and mirrors it into the
+// in-memory ring for immediate dashboard visibility. Centralises the
+// 5-step emit sequence (rate-limit check → severity gate → store → cache →
+// stats) that was previously duplicated across every alert call site
+// (port scan, nDPI risk, JA3 threat, ARP conflict, volume spike).
+// Returns true if the alert was actually emitted (not rate-limited).
+func (d *Dispatcher) emitAlert(a *model.Alert) bool {
+	if d.limiter != nil && !d.limiter.TryAdmit(a.FlowHash, a.RuleID) {
+		d.stats.AlertsSuppressed.Add(1)
+		return false
+	}
+	if severityMeetsThreshold(a.AlertLevel, d.alertMinSeverity) {
+		d.store.PushAlert(a)
+	}
+	if d.caches != nil && d.caches.Alerts != nil {
+		d.caches.Alerts.Push(a)
+	}
+	d.stats.AlertsEmitted.Add(1)
+	return true
 }
 
 // severityMeetsThreshold returns true if the alert severity is at or above

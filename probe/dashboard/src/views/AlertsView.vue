@@ -127,6 +127,11 @@
             <span class="muted small">{{ ellipsis(row.details, 80) }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="操作" width="80" align="center">
+          <template #default="{ row }">
+            <el-button size="small" link type="primary" @click.stop="openCausal(row)">因果链</el-button>
+          </template>
+        </el-table-column>
       </el-table>
 
       <!-- ─ 历史模式下的服务端分页 ─ -->
@@ -152,6 +157,9 @@
         </template>
       </div>
     </el-card>
+
+    <!-- Causal chain drawer -->
+    <CausalChainDrawer v-model="causalOpen" :alert="causalAlert" />
   </div>
 </template>
 
@@ -161,6 +169,7 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import { api } from '@/api/client'
 import type { Alert, HistoryQuery } from '@/api/types'
 import StatCard from '@/components/StatCard.vue'
+import CausalChainDrawer from '@/components/CausalChainDrawer.vue'
 import { useProbeStore } from '@/stores/probe'
 import { ellipsis, formatNumber, formatTime, prettyIP } from '@/utils/format'
 
@@ -314,6 +323,14 @@ onBeforeUnmount(() => {
   if (timer != null) window.clearInterval(timer)
 })
 watch(mode, startTimer)
+
+// ── Causal chain drawer ───────────────────────────────────────────────
+const causalOpen = ref(false)
+const causalAlert = ref<Alert | null>(null)
+function openCausal(row: Alert) {
+  causalAlert.value = row
+  causalOpen.value = true
+}
 </script>
 
 <style scoped>

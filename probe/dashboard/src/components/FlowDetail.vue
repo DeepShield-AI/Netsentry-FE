@@ -72,6 +72,44 @@
         </el-descriptions>
       </section>
 
+      <section v-if="flow.src_mac || flow.dst_mac || flow.arp_op">
+        <div class="sec-title">
+          Link Layer
+          <el-tag v-if="flow.is_broadcast" type="warning" size="small" effect="plain" style="margin-left: 6px">Broadcast</el-tag>
+          <el-tag v-else-if="flow.is_multicast" type="info" size="small" effect="plain" style="margin-left: 6px">Multicast</el-tag>
+          <el-tag v-if="flow.media && flow.media !== 'ethernet'" size="small" effect="plain" style="margin-left: 4px">{{ flow.media }}</el-tag>
+        </div>
+        <el-descriptions :column="1" size="small" border>
+          <el-descriptions-item v-if="flow.src_mac" label="Src MAC">
+            <span class="mono small mac">{{ flow.src_mac }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="flow.dst_mac" label="Dst MAC">
+            <span class="mono small mac">{{ flow.dst_mac }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="flow.ether_type" label="EtherType">
+            <span class="mono small">0x{{ flow.ether_type.toString(16).padStart(4, '0') }}</span>
+            <span class="muted small" style="margin-left: 4px">{{ etherTypeName(flow.ether_type) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="flow.vlan_id" label="VLAN ID">
+            <el-tag size="small" effect="plain">{{ flow.vlan_id }}</el-tag>
+            <span v-if="flow.vlan_depth && flow.vlan_depth > 1" class="muted small" style="margin-left: 4px">({{ flow.vlan_depth }} layers)</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="flow.arp_op" label="ARP Op">
+            <el-tag size="small" :type="arpOpTone(flow.arp_op)">{{ arpOpLabel(flow.arp_op) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="flow.arp_sender_ip" label="ARP Sender">
+            <span class="mono small">{{ prettyIP(flow.arp_sender_ip) }}</span>
+            <span v-if="flow.src_mac" class="muted small" style="margin-left: 4px">@ {{ flow.src_mac }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="flow.arp_target_ip" label="ARP Target">
+            <span class="mono small">{{ prettyIP(flow.arp_target_ip) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="flow.tcp_connect_ms" label="TCP Connect">
+            <span class="mono small" :style="{ color: latencyColor(flow.tcp_connect_ms) }">{{ flow.tcp_connect_ms.toFixed(1) }} ms</span>
+          </el-descriptions-item>
+        </el-descriptions>
+      </section>
+
       <section v-if="flow.process_name || flow.process_pid">
         <div class="sec-title">Process</div>
         <el-descriptions :column="1" size="small" border>
@@ -168,6 +206,47 @@ const riskBits = computed(() => {
 
 const pretty = computed(() => JSON.stringify(props.flow ?? {}, null, 2))
 
+function arpOpLabel(op: number): string {
+  switch (op) {
+    case 1: return 'Request'
+    case 2: return 'Reply'
+    case 3: return 'RARP Request'
+    case 4: return 'RARP Reply'
+    default: return `op=${op}`
+  }
+}
+
+function arpOpTone(op: number): 'success' | 'info' | 'warning' | '' {
+  switch (op) {
+    case 1: return 'info'     // Request — query
+    case 2: return 'success'  // Reply — response
+    case 3: return 'warning'  // RARP
+    case 4: return 'warning'
+    default: return ''
+  }
+}
+
+function etherTypeName(et: number): string {
+  switch (et) {
+    case 0x0800: return 'IPv4'
+    case 0x86dd: return 'IPv6'
+    case 0x0806: return 'ARP'
+    case 0x8100: return 'VLAN'
+    case 0x88cc: return 'LLDP'
+    case 0x8035: return 'RARP'
+    case 0x88a8: return 'QinQ'
+    case 0x8847: return 'MPLS'
+    case 0x88e1: return 'HomePlug'
+    default: return ''
+  }
+}
+
+function latencyColor(ms: number): string {
+  if (ms < 50) return '#67c23a'
+  if (ms < 200) return '#e6a23c'
+  return '#f56c6c'
+}
+
 function formatStamp(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
@@ -207,6 +286,10 @@ function formatStamp(iso: string): string {
 }
 .small {
   font-size: 12px;
+}
+.mac {
+  letter-spacing: 0.5px;
+  color: var(--el-color-primary);
 }
 .codeblock {
   background: var(--el-fill-color-light);

@@ -79,9 +79,19 @@ func ParseTLSStream(pkt *model.Packet, buf []byte) (sessions []*model.Session, c
 			SNI:         r.SNI,
 			JA3:         r.JA3MD5,
 			CertSHA1:    r.CertSHA1,
-			Domain:      r.SNI, // fill Domain too for downstream uniformity
+			Domain:      r.SNI,
 			PayloadSize: len(buf),
 			TTL:         ts.Add(7 * 24 * time.Hour),
+
+			TLSVersion:     r.TLSVersion,
+			CipherSuite:    r.CipherSuite,
+			ALPN:           r.ALPN,
+			JA3S:           r.JA3S,
+			CertSubject:    r.CertSubject,
+			CertIssuer:     r.CertIssuer,
+			CertNotBefore:  r.CertNotBefore,
+			CertNotAfter:   r.CertNotAfter,
+			CertSelfSigned: r.CertSelfSigned,
 		}
 		sessions = append(sessions, s)
 	}

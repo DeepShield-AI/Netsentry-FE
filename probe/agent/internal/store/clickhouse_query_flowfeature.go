@@ -7,7 +7,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"net"
 	"strings"
 
 	"siteguard/probe/agent/pkg/model"
@@ -32,7 +31,7 @@ func (c *ClickHouse) QueryFlowFeatures(ctx context.Context, q HistQuery, flowHas
 		args = append(args, flowHash)
 	}
 	if ip := strings.TrimSpace(q.IP); ip != "" {
-		clauses = append(clauses, "(src_ip = toIPv6(?) OR dst_ip = toIPv6(?))")
+		clauses = append(clauses, "(src_ip = ? OR dst_ip = ?)")
 		args = append(args, ip, ip)
 	}
 	if q.Port > 0 && q.Port <= 65535 {
@@ -45,8 +44,8 @@ func (c *ClickHouse) QueryFlowFeatures(ctx context.Context, q HistQuery, flowHas
 	}
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
-			"(positionCaseInsensitive(IPv6NumToString(src_ip), ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0 "+
+			"(positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0 "+
 				"OR positionCaseInsensitive(service, ?) > 0 "+
 				"OR positionCaseInsensitive(conn_state, ?) > 0 "+
 				"OR positionCaseInsensitive(uid, ?) > 0)")
@@ -74,7 +73,7 @@ func (c *ClickHouse) QueryFlowFeatures(ctx context.Context, q HistQuery, flowHas
 	for rows.Next() {
 		var (
 			f            model.FlowFeature
-			srcIP, dstIP net.IP
+			srcIP, dstIP string
 		)
 		if err := rows.Scan(
 			&f.Timestamp, &f.FlowHash, &f.UID, &srcIP, &dstIP, &f.SrcPort, &f.DstPort,
@@ -84,8 +83,8 @@ func (c *ClickHouse) QueryFlowFeatures(ctx context.Context, q HistQuery, flowHas
 		); err != nil {
 			return nil, 0, fmt.Errorf("flow_features scan: %w", err)
 		}
-		f.SrcIP = ipString(srcIP)
-		f.DstIP = ipString(dstIP)
+		f.SrcIP = srcIP
+		f.DstIP = dstIP
 		out = append(out, &f)
 	}
 	return out, total, rows.Err()

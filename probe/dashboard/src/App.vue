@@ -92,12 +92,6 @@
           <span>安全告警</span>
         </el-menu-item>
 
-        <!-- 6b. 因果链分析 -->
-        <el-menu-item index="/causal">
-          <el-icon><Connection /></el-icon>
-          <span>因果链分析</span>
-        </el-menu-item>
-
         <!-- 7. 全流量分析 -->
         <el-menu-item index="/traffic/forensics">
           <el-icon><Aim /></el-icon>

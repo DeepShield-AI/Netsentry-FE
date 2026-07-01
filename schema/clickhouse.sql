@@ -298,6 +298,30 @@ ENGINE = MergeTree
 PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp, ja3_md5);
 
+-- Self-healing migrations for TLS deep params + latency waterfall.
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS tls_version      LowCardinality(String) DEFAULT '' AFTER direction;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS cipher_suite     LowCardinality(String) DEFAULT '' AFTER tls_version;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS alpn             LowCardinality(String) DEFAULT '' AFTER cipher_suite;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS ja3s             FixedString(32) DEFAULT '' AFTER alpn;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS cert_subject     String DEFAULT '' AFTER ja3s;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS cert_issuer      String DEFAULT '' AFTER cert_subject;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS cert_not_before  DateTime64(3) DEFAULT toDateTime(0) AFTER cert_issuer;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS cert_not_after   DateTime64(3) DEFAULT toDateTime(0) AFTER cert_not_before;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS cert_self_signed UInt8 DEFAULT 0 AFTER cert_not_after;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS tcp_connect_ms   Float64 DEFAULT 0 AFTER cert_self_signed;
+ALTER TABLE siteguard.tls_sessions
+    ADD COLUMN IF NOT EXISTS tls_handshake_ms Float64 DEFAULT 0 AFTER tcp_connect_ms;
+
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- ICMP 会话

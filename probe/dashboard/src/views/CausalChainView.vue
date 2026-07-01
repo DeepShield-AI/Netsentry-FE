@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '@/api/client'
 import type { CausalChain, CausalChainNode } from '@/api/types'
 
+const route = useRoute()
 const txIdInput = ref('')
 const depth = ref(10)
 const chain = ref<CausalChain | null>(null)
@@ -26,6 +28,15 @@ async function fetchChain() {
     loading.value = false
   }
 }
+
+// Auto-load if tx_id query param is present
+onMounted(() => {
+  const qid = route.query.tx_id
+  if (qid) {
+    txIdInput.value = String(qid)
+    void fetchChain()
+  }
+})
 
 // Build a layout: group nodes by depth, left to right.
 const layout = computed(() => {

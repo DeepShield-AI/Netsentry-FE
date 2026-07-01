@@ -96,13 +96,91 @@
           <el-descriptions-item label="SNI">
             <span class="mono">{{ session.sni || '—' }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="JA3 (md5)">
+          <el-descriptions-item label="TLS Version">
+            <el-tag v-if="session.tls_version" size="small" :type="tlsVerTone(session.tls_version)">
+              {{ session.tls_version }}
+            </el-tag>
+            <span v-else class="muted small">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="Cipher Suite">
+            <span class="mono small">{{ session.cipher_suite || '—' }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="ALPN">
+            <el-tag v-if="session.alpn" size="small" effect="plain">{{ session.alpn }}</el-tag>
+            <span v-else class="muted small">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="JA3">
             <span class="mono small break">{{ session.ja3 || '—' }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="Cert SHA1">
-            <span class="mono small break">{{ session.cert_sha1 || '— (no cert seen yet)' }}</span>
+          <el-descriptions-item label="JA3S">
+            <span class="mono small break">{{ session.ja3s || '—' }}</span>
           </el-descriptions-item>
         </el-descriptions>
+
+        <!-- Latency waterfall — visual bar chart -->
+        <div v-if="session.tcp_connect_ms || session.tls_handshake_ms" style="margin-top: 12px">
+          <div class="sec-title">Latency Waterfall</div>
+          <div class="waterfall">
+            <div v-if="session.tcp_connect_ms" class="wf-row">
+              <span class="wf-label">TCP</span>
+              <div class="wf-track">
+                <div class="wf-bar wf-tcp" :style="{ width: wfPct(session.tcp_connect_ms) + '%' }"></div>
+              </div>
+              <span class="wf-val mono" :class="latencyClass(session.tcp_connect_ms)">
+                {{ session.tcp_connect_ms.toFixed(1) }} ms
+              </span>
+            </div>
+            <div v-if="session.tls_handshake_ms" class="wf-row">
+              <span class="wf-label">TLS</span>
+              <div class="wf-track">
+                <div
+                  class="wf-bar wf-tls"
+                  :style="{ width: wfPct(session.tls_handshake_ms) + '%', marginLeft: wfPct(session.tcp_connect_ms || 0) + '%' }"
+                ></div>
+              </div>
+              <span class="wf-val mono" :class="latencyClass(session.tls_handshake_ms)">
+                {{ session.tls_handshake_ms.toFixed(1) }} ms
+              </span>
+            </div>
+            <div v-if="session.tcp_connect_ms && session.tls_handshake_ms" class="wf-row wf-total">
+              <span class="wf-label">Total</span>
+              <div class="wf-track"></div>
+              <span class="wf-val mono" :class="latencyClass(totalMs)">
+                {{ totalMs.toFixed(1) }} ms
+              </span>
+            </div>
+          </div>
+        </div>
+        <div v-else style="margin-top: 12px">
+          <div class="sec-title">Latency Waterfall</div>
+          <span class="muted small">— SYN/Server Hello 未捕获</span>
+        </div>
+
+        <!-- Certificate details -->
+        <div v-if="session.cert_sha1 || session.cert_subject" style="margin-top: 12px">
+          <div class="sec-title">
+            Certificate
+            <el-tag v-if="session.cert_self_signed" type="danger" size="small" style="margin-left: 8px">自签名</el-tag>
+            <el-tag v-if="certExpired" type="danger" size="small" style="margin-left: 4px">已过期</el-tag>
+            <el-tag v-else-if="certExpiringSoon" type="warning" size="small" style="margin-left: 4px">即将过期</el-tag>
+          </div>
+          <el-descriptions :column="1" size="small" border>
+            <el-descriptions-item label="Subject">
+              <span class="mono small">{{ session.cert_subject || '—' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="Issuer">
+              <span class="mono small">{{ session.cert_issuer || '—' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="Valid">
+              <span class="mono small" :class="{ 'cert-expired': certExpired, 'cert-expiring': certExpiringSoon && !certExpired }">
+                {{ session.cert_not_before ? formatDate(session.cert_not_before) : '—' }} — {{ session.cert_not_after ? formatDate(session.cert_not_after) : '—' }}
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="SHA1">
+              <span class="mono small break">{{ session.cert_sha1 || '—' }}</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </div>
       </section>
 
       <!-- ── ICMP-specific ─────────────────────────────────────────── -->
@@ -220,10 +298,56 @@ const dnsIPs = computed<string[]>(() => {
   return []
 })
 
+// ── Latency waterfall helpers ──────────────────────────────────────────
+
+const totalMs = computed(() => (props.session?.tcp_connect_ms ?? 0) + (props.session?.tls_handshake_ms ?? 0))
+
+// Scale bar widths relative to the larger of the two latencies (max bar = 80%)
+function wfPct(ms: number): number {
+  const max = Math.max(props.session?.tcp_connect_ms ?? 0, props.session?.tls_handshake_ms ?? 0, 1)
+  return Math.min((ms / max) * 80, 80)
+}
+
+function latencyClass(ms: number): string {
+  if (ms < 50) return 'lat-good'
+  if (ms < 200) return 'lat-ok'
+  return 'lat-slow'
+}
+
+// ── TLS version color coding ──────────────────────────────────────────
+function tlsVerTone(ver: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (ver.includes('1.3')) return 'success'
+  if (ver.includes('1.2')) return 'info'
+  if (ver.includes('1.1') || ver.includes('1.0') || ver.includes('SSL')) return 'danger'
+  return 'info'
+}
+
+// ── Certificate health ────────────────────────────────────────────────
+const certExpired = computed(() => {
+  const s = props.session
+  if (!s?.cert_not_after) return false
+  return new Date(s.cert_not_after).getTime() < Date.now()
+})
+const certExpiringSoon = computed(() => {
+  const s = props.session
+  if (!s?.cert_not_after) return false
+  const expiry = new Date(s.cert_not_after).getTime()
+  const thirtyDays = 30 * 24 * 60 * 60 * 1000
+  return expiry < Date.now() + thirtyDays
+})
+
+// ── Formatting ────────────────────────────────────────────────────────
+
 function formatStamp(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   return d.toLocaleString()
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
 function statusTone(code: number): 'success' | 'warning' | 'danger' | 'info' {
@@ -295,4 +419,60 @@ section {
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* ── Latency waterfall ────────────────────────────────────────────── */
+.waterfall {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+}
+.wf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+}
+.wf-label {
+  width: 36px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary);
+  text-align: right;
+  flex-shrink: 0;
+}
+.wf-track {
+  flex: 1;
+  height: 14px;
+  background: var(--el-fill-color-lighter);
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+.wf-bar {
+  height: 100%;
+  border-radius: 3px;
+  min-width: 3px;
+  transition: width 0.3s ease;
+}
+.wf-tcp { background: linear-gradient(90deg, #409eff, #66b1ff); }
+.wf-tls { background: linear-gradient(90deg, #67c23a, #95d475); }
+.wf-val {
+  width: 72px;
+  text-align: right;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.wf-total {
+  border-top: 1px dashed var(--el-border-color-lighter);
+  padding-top: 4px;
+  margin-top: 2px;
+}
+.wf-total .wf-label { font-weight: 700; color: var(--el-text-color-primary); }
+/* ── Latency severity colors ──────────────────────────────────────── */
+.lat-good { color: #67c23a; }
+.lat-ok   { color: #e6a23c; }
+.lat-slow { color: #f56c6c; font-weight: 600; }
+/* ── Certificate expiry ───────────────────────────────────────────── */
+.cert-expired  { color: #f56c6c; font-weight: 600; text-decoration: line-through; }
+.cert-expiring { color: #e6a23c; font-weight: 600; }
 </style>

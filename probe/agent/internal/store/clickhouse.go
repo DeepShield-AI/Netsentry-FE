@@ -432,7 +432,7 @@ func (c *ClickHouse) mkFlushHTTP(conn driver.Conn, pb prepareBatchFn) flushFn[*m
 
 func (c *ClickHouse) mkFlushTLS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO siteguard.tls_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, sni, ja3_md5, cert_sha1, process_pid, process_name, direction)")
+		batch, err := pb(conn, ctx, "INSERT INTO siteguard.tls_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, sni, ja3_md5, cert_sha1, process_pid, process_name, direction, tls_version, cipher_suite, alpn, ja3s, cert_subject, cert_issuer, cert_not_before, cert_not_after, cert_self_signed, tcp_connect_ms, tls_handshake_ms)")
 		if err != nil {
 			return fmt.Errorf("tls prepare: %w", err)
 		}
@@ -451,6 +451,17 @@ func (c *ClickHouse) mkFlushTLS(conn driver.Conn, pb prepareBatchFn) flushFn[*mo
 				s.ProcessPID,
 				s.ProcessName,
 				s.Direction,
+				s.TLSVersion,
+				s.CipherSuite,
+				s.ALPN,
+				padFixed(strings.ToLower(s.JA3S), 32),
+				s.CertSubject,
+				s.CertIssuer,
+				s.CertNotBefore,
+				s.CertNotAfter,
+				boolToUInt8(s.CertSelfSigned),
+				s.TCPConnectMs,
+				s.TLSHandshakeMs,
 			); err != nil {
 				return fmt.Errorf("tls append: %w", err)
 			}
@@ -781,4 +792,12 @@ func padFixed(s string, n int) string {
 		b.WriteByte('0')
 	}
 	return b.String()
+}
+
+// boolToUInt8 converts a bool to uint8 (0/1) for ClickHouse UInt8 columns.
+func boolToUInt8(b bool) uint8 {
+	if b {
+		return 1
+	}
+	return 0
 }

@@ -298,6 +298,29 @@
           <span v-else class="muted small">—</span>
         </template>
       </el-table-column>
+      <el-table-column label="TLS版本" width="100">
+        <template #default="{ row }">
+          <el-tag v-if="row.tls_version" size="small" :type="tlsVerTone(row.tls_version)">{{ row.tls_version }}</el-tag>
+          <span v-else class="muted small">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="TCP时延" width="90" align="right" sortable :sort-method="(a: any, b: any) => (a.tcp_connect_ms || 0) - (b.tcp_connect_ms || 0)">
+        <template #default="{ row }">
+          <span v-if="row.tcp_connect_ms" class="mono small" :style="{ color: latencyColor(row.tcp_connect_ms) }">{{ row.tcp_connect_ms.toFixed(1) }}ms</span>
+          <span v-else class="muted small">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="TLS时延" width="90" align="right" sortable :sort-method="(a: any, b: any) => (a.tls_handshake_ms || 0) - (b.tls_handshake_ms || 0)">
+        <template #default="{ row }">
+          <span v-if="row.tls_handshake_ms" class="mono small" :style="{ color: latencyColor(row.tls_handshake_ms) }">{{ row.tls_handshake_ms.toFixed(1) }}ms</span>
+          <span v-else class="muted small">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="自签" width="60" align="center">
+        <template #default="{ row }">
+          <el-tag v-if="row.cert_self_signed" type="danger" size="small" effect="dark">自签</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="包数" width="70" align="right">
         <template #default>1</template>
       </el-table-column>
@@ -560,8 +583,14 @@ function summariseSession(s: Session): string {
       return `${s.query_type ?? '?'}  ${s.domain ?? ''}` + (s.response_ip ? ` → ${s.response_ip}` : '')
     case 'HTTP':
       return `${s.method ?? '?'}  ${s.host ?? ''}${s.path ?? ''}` + (s.status_code ? ` → ${s.status_code}` : '')
-    case 'TLS':
-      return `SNI ${s.sni ?? '—'}`
+    case 'TLS': {
+      let parts = [`SNI ${s.sni ?? '—'}`]
+      if (s.tls_version) parts.push(s.tls_version)
+      if (s.tcp_connect_ms) parts.push(`TCP ${s.tcp_connect_ms.toFixed(0)}ms`)
+      if (s.tls_handshake_ms) parts.push(`TLS ${s.tls_handshake_ms.toFixed(0)}ms`)
+      if (s.cert_self_signed) parts.push('自签')
+      return parts.join(' · ')
+    }
     case 'ICMP':
       return icmpLabel(s.icmp_type, s.icmp_code)
     default:
@@ -929,6 +958,21 @@ function dirTone(d?: string): 'success' | 'warning' | 'info' | '' {
   }
 }
 
+// TLS version color coding (shared with SessionDetail)
+function tlsVerTone(ver: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (ver.includes('1.3')) return 'success'
+  if (ver.includes('1.2')) return 'info'
+  if (ver.includes('1.1') || ver.includes('1.0') || ver.includes('SSL')) return 'danger'
+  return 'info'
+}
+
+// Latency color: green < 50ms, amber < 200ms, red ≥ 200ms
+function latencyColor(ms: number): string {
+  if (ms < 50) return '#67c23a'
+  if (ms < 200) return '#e6a23c'
+  return '#f56c6c'
+}
+
 // Anomaly detection per protocol type
 // DNS: timeout or rcode ≠ 0
 // HTTP: status_code ≥ 400 or timeout
@@ -940,7 +984,7 @@ function isAnomaly(row: any, kind: string): boolean {
   switch (kind) {
     case 'dns': return !!row.timeout || (row.rcode !== undefined && row.rcode !== 0)
     case 'http': return !!row.timeout || (row.status_code !== undefined && row.status_code >= 400)
-    case 'tls': return !row.ja3 && !row.cert_sha1
+    case 'tls': return !row.ja3 && !row.cert_sha1 || !!row.cert_self_signed
     case 'icmp': return row.icmp_type === 3 // Destination Unreachable
     case 'flow': return (row.ndpi_risk ?? 0) > 0
     default: return false

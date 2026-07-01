@@ -9,7 +9,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
@@ -76,8 +75,8 @@ func (c *ClickHouse) QueryDNSTx(ctx context.Context, q TxQuery) ([]*model.DNSTra
 	for rows.Next() {
 		var (
 			tx       model.DNSTransaction
-			cIP, sIP net.IP
-			ipsRaw   []net.IP
+			cIP, sIP string
+			ipsRaw   []string
 			tmo      uint8
 			latency  float32
 			rcode    uint8
@@ -90,16 +89,13 @@ func (c *ClickHouse) QueryDNSTx(ctx context.Context, q TxQuery) ([]*model.DNSTra
 		); err != nil {
 			return nil, 0, fmt.Errorf("dns_tx scan: %w", err)
 		}
-		tx.ClientIP = ipString(cIP)
-		tx.ServerIP = ipString(sIP)
+		tx.ClientIP = cIP
+		tx.ServerIP = sIP
 		tx.LatencyMs = float64(latency)
 		tx.Rcode = int(rcode)
 		tx.Timeout = tmo != 0
 		if len(ipsRaw) > 0 {
-			tx.ResponseIPs = make([]string, len(ipsRaw))
-			for i, ip := range ipsRaw {
-				tx.ResponseIPs[i] = ipString(ip)
-			}
+			tx.ResponseIPs = ipsRaw
 		}
 		out = append(out, &tx)
 	}
@@ -136,7 +132,7 @@ func (c *ClickHouse) QueryHTTPTx(ctx context.Context, q TxQuery) ([]*model.HTTPT
 	for rows.Next() {
 		var (
 			tx       model.HTTPTransaction
-			cIP, sIP net.IP
+			cIP, sIP string
 			tmo      uint8
 			latency  float32
 			status   uint16
@@ -152,8 +148,8 @@ func (c *ClickHouse) QueryHTTPTx(ctx context.Context, q TxQuery) ([]*model.HTTPT
 		); err != nil {
 			return nil, 0, fmt.Errorf("http_tx scan: %w", err)
 		}
-		tx.ClientIP = ipString(cIP)
-		tx.ServerIP = ipString(sIP)
+		tx.ClientIP = cIP
+		tx.ServerIP = sIP
 		tx.LatencyMs = float64(latency)
 		tx.StatusCode = int(status)
 		tx.RequestSize = int(reqSize)
@@ -268,8 +264,8 @@ func l2Where(cfg Config, q L2Query) (string, []any) {
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
 			"(positionCaseInsensitive(src_mac, ?) > 0 OR positionCaseInsensitive(dst_mac, ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(src_ip), ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0)")
+				"OR positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0)")
 		args = append(args, s, s, s, s)
 	}
 	return "WHERE " + strings.Join(clauses, " AND "), args
@@ -307,7 +303,7 @@ func (c *ClickHouse) QueryL2Frames(ctx context.Context, q L2Query) ([]*model.Flo
 	for rows.Next() {
 		var (
 			f                   model.Flow
-			srcIP, dstIP        net.IP
+			srcIP, dstIP        string
 			bcast, mcast, hasL3 uint8
 		)
 		if err := rows.Scan(
@@ -321,8 +317,8 @@ func (c *ClickHouse) QueryL2Frames(ctx context.Context, q L2Query) ([]*model.Flo
 		f.IsBroadcast = bcast != 0
 		f.IsMulticast = mcast != 0
 		f.HasL3 = hasL3 != 0
-		f.FiveTuple.SrcIP = ipString(srcIP)
-		f.FiveTuple.DstIP = ipString(dstIP)
+		f.FiveTuple.SrcIP = srcIP
+		f.FiveTuple.DstIP = dstIP
 		out = append(out, &f)
 	}
 	return out, total, rows.Err()
@@ -756,16 +752,4 @@ func (c *ClickHouse) TxInsights(ctx context.Context, window time.Duration) (*Ins
 		}
 	}
 	return out, nil
-}
-
-// ipString renders a net.IP as the canonical string form, mapping IPv4-in-v6
-// back to dotted-quad. ClickHouse stores all addresses as IPv6.
-func ipString(ip net.IP) string {
-	if ip == nil {
-		return ""
-	}
-	if v4 := ip.To4(); v4 != nil {
-		return v4.String()
-	}
-	return ip.String()
 }

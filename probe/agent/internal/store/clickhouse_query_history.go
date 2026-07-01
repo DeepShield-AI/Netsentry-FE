@@ -12,7 +12,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
@@ -43,7 +42,7 @@ type HistQuery struct {
 }
 
 func (q *HistQuery) applyDefaults() {
-	if q.Limit <= 0 || q.Limit > 1000 {
+	if q.Limit <= 0 || q.Limit > 10000 {
 		q.Limit = 100
 	}
 	if q.Offset < 0 {
@@ -94,8 +93,8 @@ func (c *ClickHouse) QueryFlows(ctx context.Context, q HistQuery) ([]*model.Flow
 	clauses, args := baseWhere(c.cfg, q, "timestamp")
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
-			"(positionCaseInsensitive(IPv6NumToString(src_ip), ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0 "+
+			"(positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0 "+
 				"OR positionCaseInsensitive(app_proto, ?) > 0 "+
 				"OR positionCaseInsensitive(master_proto, ?) > 0 "+
 				"OR positionCaseInsensitive(session_type, ?) > 0)")
@@ -140,7 +139,7 @@ func scanFlowRows(rows interface {
 	for rows.Next() {
 		var (
 			f            model.Flow
-			srcIP, dstIP net.IP
+			srcIP, dstIP string
 			ndpiFinal    uint8
 		)
 		if err := rows.Scan(
@@ -151,8 +150,8 @@ func scanFlowRows(rows interface {
 		); err != nil {
 			return nil, fmt.Errorf("flows scan: %w", err)
 		}
-		f.FiveTuple.SrcIP = ipString(srcIP)
-		f.FiveTuple.DstIP = ipString(dstIP)
+		f.FiveTuple.SrcIP = srcIP
+		f.FiveTuple.DstIP = dstIP
 		f.NdpiFinal = ndpiFinal != 0
 		out = append(out, &f)
 	}
@@ -170,7 +169,7 @@ func (c *ClickHouse) HuntFlows(ctx context.Context, q HistQuery) ([]*model.Flow,
 	clauses, args := baseWhere(c.cfg, q, "timestamp")
 
 	if ip := strings.TrimSpace(q.IP); ip != "" {
-		clauses = append(clauses, "(src_ip = toIPv6(?) OR dst_ip = toIPv6(?))")
+		clauses = append(clauses, "(src_ip = ? OR dst_ip = ?)")
 		args = append(args, ip, ip)
 	}
 	if q.Port > 0 && q.Port <= 65535 {
@@ -201,8 +200,8 @@ func (c *ClickHouse) HuntFlows(ctx context.Context, q HistQuery) ([]*model.Flow,
 	}
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
-			"(positionCaseInsensitive(IPv6NumToString(src_ip), ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0 "+
+			"(positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0 "+
 				"OR positionCaseInsensitive(app_proto, ?) > 0 "+
 				"OR positionCaseInsensitive(master_proto, ?) > 0 "+
 				"OR positionCaseInsensitive(session_type, ?) > 0)")
@@ -240,8 +239,8 @@ func (c *ClickHouse) QueryDNSSessions(ctx context.Context, q HistQuery) ([]*mode
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
 			"(positionCaseInsensitive(domain, ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(src_ip), ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0)")
+				"OR positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0)")
 		args = append(args, s, s, s)
 	}
 	where := finishWhere(clauses)
@@ -269,8 +268,8 @@ func (c *ClickHouse) QueryDNSSessions(ctx context.Context, q HistQuery) ([]*mode
 	for rows.Next() {
 		var (
 			s            model.Session
-			srcIP, dstIP net.IP
-			respIP       net.IP
+			srcIP, dstIP string
+			respIP       string
 		)
 		if err := rows.Scan(
 			&s.Timestamp, &srcIP, &dstIP, &s.FiveTuple.SrcPort, &s.FiveTuple.DstPort,
@@ -280,10 +279,10 @@ func (c *ClickHouse) QueryDNSSessions(ctx context.Context, q HistQuery) ([]*mode
 		}
 		s.Type = "DNS"
 		s.FiveTuple.Protocol = "UDP"
-		s.FiveTuple.SrcIP = ipString(srcIP)
-		s.FiveTuple.DstIP = ipString(dstIP)
-		if rs := ipString(respIP); rs != "" && rs != "::" {
-			s.ResponseIP = rs
+		s.FiveTuple.SrcIP = srcIP
+		s.FiveTuple.DstIP = dstIP
+		if respIP != "" && respIP != "::" {
+			s.ResponseIP = respIP
 		}
 		out = append(out, &s)
 	}
@@ -298,7 +297,7 @@ func (c *ClickHouse) QueryHTTPSessions(ctx context.Context, q HistQuery) ([]*mod
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
 			"(positionCaseInsensitive(host, ?) > 0 OR positionCaseInsensitive(path, ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0)")
+				"OR positionCaseInsensitive(dst_ip, ?) > 0)")
 		args = append(args, s, s, s)
 	}
 	where := finishWhere(clauses)
@@ -326,7 +325,7 @@ func (c *ClickHouse) QueryHTTPSessions(ctx context.Context, q HistQuery) ([]*mod
 	for rows.Next() {
 		var (
 			s            model.Session
-			srcIP, dstIP net.IP
+			srcIP, dstIP string
 			status       uint16
 		)
 		if err := rows.Scan(
@@ -338,8 +337,8 @@ func (c *ClickHouse) QueryHTTPSessions(ctx context.Context, q HistQuery) ([]*mod
 		}
 		s.Type = "HTTP"
 		s.FiveTuple.Protocol = "TCP"
-		s.FiveTuple.SrcIP = ipString(srcIP)
-		s.FiveTuple.DstIP = ipString(dstIP)
+		s.FiveTuple.SrcIP = srcIP
+		s.FiveTuple.DstIP = dstIP
 		s.StatusCode = int(status)
 		out = append(out, &s)
 	}
@@ -354,7 +353,7 @@ func (c *ClickHouse) QueryTLSSessions(ctx context.Context, q HistQuery) ([]*mode
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
 			"(positionCaseInsensitive(sni, ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0)")
+				"OR positionCaseInsensitive(dst_ip, ?) > 0)")
 		args = append(args, s, s)
 	}
 	where := finishWhere(clauses)
@@ -367,7 +366,8 @@ func (c *ClickHouse) QueryTLSSessions(ctx context.Context, q HistQuery) ([]*mode
 	}
 
 	rowsQ := "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, sni, ja3_md5, cert_sha1, " +
-		"process_pid, process_name, direction " +
+		"process_pid, process_name, direction, " +
+		"tls_version, cipher_suite, alpn, ja3s, cert_subject, cert_issuer, cert_not_before, cert_not_after, cert_self_signed, tcp_connect_ms, tls_handshake_ms " +
 		"FROM siteguard.tls_sessions " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
@@ -382,21 +382,27 @@ func (c *ClickHouse) QueryTLSSessions(ctx context.Context, q HistQuery) ([]*mode
 	for rows.Next() {
 		var (
 			s            model.Session
-			srcIP, dstIP net.IP
+			srcIP, dstIP string
 			ja3, cert    string
+			ja3s         string
+			selfSigned   uint8
 		)
 		if err := rows.Scan(
 			&s.Timestamp, &srcIP, &dstIP, &s.FiveTuple.SrcPort, &s.FiveTuple.DstPort,
 			&s.SNI, &ja3, &cert, &s.ProcessPID, &s.ProcessName, &s.Direction,
+			&s.TLSVersion, &s.CipherSuite, &s.ALPN, &ja3s, &s.CertSubject, &s.CertIssuer,
+			&s.CertNotBefore, &s.CertNotAfter, &selfSigned, &s.TCPConnectMs, &s.TLSHandshakeMs,
 		); err != nil {
 			return nil, 0, fmt.Errorf("tls scan: %w", err)
 		}
 		s.Type = "TLS"
 		s.FiveTuple.Protocol = "TCP"
-		s.FiveTuple.SrcIP = ipString(srcIP)
-		s.FiveTuple.DstIP = ipString(dstIP)
+		s.FiveTuple.SrcIP = srcIP
+		s.FiveTuple.DstIP = dstIP
 		s.JA3 = trimFixed(ja3)
 		s.CertSHA1 = trimFixed(cert)
+		s.JA3S = trimFixed(ja3s)
+		s.CertSelfSigned = selfSigned != 0
 		out = append(out, &s)
 	}
 	return out, total, rows.Err()
@@ -409,8 +415,8 @@ func (c *ClickHouse) QueryICMPSessions(ctx context.Context, q HistQuery) ([]*mod
 	clauses, args := baseWhere(c.cfg, q, "timestamp")
 	if s := strings.TrimSpace(q.Search); s != "" {
 		clauses = append(clauses,
-			"(positionCaseInsensitive(IPv6NumToString(src_ip), ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0)")
+			"(positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0)")
 		args = append(args, s, s)
 	}
 	where := finishWhere(clauses)
@@ -438,7 +444,7 @@ func (c *ClickHouse) QueryICMPSessions(ctx context.Context, q HistQuery) ([]*mod
 	for rows.Next() {
 		var (
 			s            model.Session
-			srcIP, dstIP net.IP
+			srcIP, dstIP string
 			payload      uint32
 		)
 		if err := rows.Scan(
@@ -449,8 +455,8 @@ func (c *ClickHouse) QueryICMPSessions(ctx context.Context, q HistQuery) ([]*mod
 		}
 		s.Type = "ICMP"
 		s.FiveTuple.Protocol = "ICMP"
-		s.FiveTuple.SrcIP = ipString(srcIP)
-		s.FiveTuple.DstIP = ipString(dstIP)
+		s.FiveTuple.SrcIP = srcIP
+		s.FiveTuple.DstIP = dstIP
 		s.PayloadSize = int(payload)
 		out = append(out, &s)
 	}
@@ -470,8 +476,8 @@ func (c *ClickHouse) QueryAlerts(ctx context.Context, q HistQuery) ([]*model.Ale
 		clauses = append(clauses,
 			"(positionCaseInsensitive(rule_name, ?) > 0 OR positionCaseInsensitive(details, ?) > 0 "+
 				"OR positionCaseInsensitive(domain, ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(src_ip), ?) > 0 "+
-				"OR positionCaseInsensitive(IPv6NumToString(dst_ip), ?) > 0)")
+				"OR positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0)")
 		args = append(args, s, s, s, s, s)
 	}
 	where := finishWhere(clauses)
@@ -499,7 +505,7 @@ func (c *ClickHouse) QueryAlerts(ctx context.Context, q HistQuery) ([]*model.Ale
 	for rows.Next() {
 		var (
 			a            model.Alert
-			srcIP, dstIP net.IP
+			srcIP, dstIP string
 		)
 		if err := rows.Scan(
 			&a.Timestamp, &a.RuleID, &a.RuleName, &a.RuleType, &a.AlertLevel,
@@ -507,8 +513,8 @@ func (c *ClickHouse) QueryAlerts(ctx context.Context, q HistQuery) ([]*model.Ale
 		); err != nil {
 			return nil, 0, fmt.Errorf("alerts scan: %w", err)
 		}
-		a.FiveTuple.SrcIP = ipString(srcIP)
-		a.FiveTuple.DstIP = ipString(dstIP)
+		a.FiveTuple.SrcIP = srcIP
+		a.FiveTuple.DstIP = dstIP
 		out = append(out, &a)
 	}
 	return out, total, rows.Err()

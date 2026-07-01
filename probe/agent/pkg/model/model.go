@@ -55,24 +55,49 @@ type Session struct {
 	// DNS correlation fields (populated by ParseDNS; not persisted to CH).
 	// Used by the DNS correlator to pair queries with responses on a
 	// (5-tuple, txid) key.
-	DNSTxID     uint16    `json:"-"`
-	DNSIsResp   bool      `json:"-"`
-	DNSRcode    int       `json:"-"`
-	Method      string    `json:"method,omitempty"`       // For HTTP
-	Path        string    `json:"path,omitempty"`         // For HTTP
-	StatusCode  int       `json:"status_code,omitempty"`  // For HTTP
-	Host        string    `json:"host,omitempty"`         // For HTTP
-	UserAgent   string    `json:"user_agent,omitempty"`   // For HTTP
-	ContentType string    `json:"content_type,omitempty"` // For HTTP
-	PostData    string    `json:"post_data,omitempty"`    // For HTTP POST
-	ICMPType    uint8     `json:"icmp_type,omitempty"`    // For ICMP
-	ICMPCode    uint8     `json:"icmp_code,omitempty"`    // For ICMP
-	ICMPSeq     uint16    `json:"icmp_seq,omitempty"`     // For ICMP
-	SNI         string    `json:"sni,omitempty"`          // For TLS Client Hello
-	JA3         string    `json:"ja3,omitempty"`          // For TLS Client Hello (MD5)
-	CertSHA1    string    `json:"cert_sha1,omitempty"`    // For TLS Certificate (server-side)
-	PayloadSize int       `json:"payload_size"`
-	TTL         time.Time `json:"ttl" ts_type:"string"` // Expiration time
+	DNSTxID     uint16 `json:"-"`
+	DNSIsResp   bool   `json:"-"`
+	DNSRcode    int    `json:"-"`
+	Method      string `json:"method,omitempty"`       // For HTTP
+	Path        string `json:"path,omitempty"`         // For HTTP
+	StatusCode  int    `json:"status_code,omitempty"`  // For HTTP
+	Host        string `json:"host,omitempty"`         // For HTTP
+	UserAgent   string `json:"user_agent,omitempty"`   // For HTTP
+	ContentType string `json:"content_type,omitempty"` // For HTTP
+	PostData    string `json:"post_data,omitempty"`    // For HTTP POST
+	ICMPType    uint8  `json:"icmp_type,omitempty"`    // For ICMP
+	ICMPCode    uint8  `json:"icmp_code,omitempty"`    // For ICMP
+	ICMPSeq     uint16 `json:"icmp_seq,omitempty"`     // For ICMP
+	SNI         string `json:"sni,omitempty"`          // For TLS Client Hello
+	JA3         string `json:"ja3,omitempty"`          // For TLS Client Hello (MD5)
+	CertSHA1    string `json:"cert_sha1,omitempty"`    // For TLS Certificate (server-side)
+
+	// TLS deep params (M2). TLSVersion/ALPN come from whichever handshake
+	// message we saw (Client Hello = proposed; Server Hello = negotiated,
+	// only visible pre-TLS1.3-encryption). JA3S is the server-hello
+	// fingerprint (JA3 client-side counterpart). Cert* fields require the
+	// Certificate message's leaf cert DER, parsed via x509.
+	TLSVersion     string    `json:"tls_version,omitempty"`  // e.g. "TLS 1.2", "TLS 1.3"
+	CipherSuite    string    `json:"cipher_suite,omitempty"` // e.g. "TLS_AES_128_GCM_SHA256", server hello only
+	ALPN           string    `json:"alpn,omitempty"`         // comma-joined; client=proposed, server=negotiated
+	JA3S           string    `json:"ja3s,omitempty"`         // server hello fingerprint (MD5)
+	CertSubject    string    `json:"cert_subject,omitempty"` // leaf cert Subject CN
+	CertIssuer     string    `json:"cert_issuer,omitempty"`  // leaf cert Issuer CN
+	CertNotBefore  time.Time `json:"cert_not_before,omitempty" ts_type:"string"`
+	CertNotAfter   time.Time `json:"cert_not_after,omitempty" ts_type:"string"`
+	CertSelfSigned bool      `json:"cert_self_signed,omitempty"`
+
+	// Connection latency waterfall (M2). TCPConnectMs = SYN→SYN-ACK RTT
+	// for the underlying TCP connection (0 if agent didn't see the SYN).
+	// TLSHandshakeMs = Client Hello → first server-side handshake record
+	// (Server Hello or Certificate) — approximates "TLS negotiation
+	// latency", NOT full handshake completion (TLS1.3 Finished is
+	// encrypted, unobservable from passive capture). Neither of these is
+	// browser page-load time; they are network-layer proxies for it.
+	TCPConnectMs   float64   `json:"tcp_connect_ms,omitempty"`
+	TLSHandshakeMs float64   `json:"tls_handshake_ms,omitempty"`
+	PayloadSize    int       `json:"payload_size"`
+	TTL            time.Time `json:"ttl" ts_type:"string"` // Expiration time
 
 	// Direction relative to the probe interface: "outbound" (src is
 	// local), "inbound" (dst is local), "internal" (both local), or
@@ -150,6 +175,25 @@ type Flow struct {
 	L3Proto     uint8 `json:"l3_proto"`      // 0=Unknown,1=TCP,2=UDP,3=ICMP,4=ICMPv6,5=IGMP,6=GRE,7=ESP,8=AH,9=OSPF,10=VRRP,11=SCTP,12=IPinIP,13=IPv6Encap
 	Icmpv6Type  uint8 `json:"icmpv6_type"`   // 0=Other,1=EchoReq,2=EchoReply,3=RS,4=RA,5=NS,6=NA,7=Redirect
 	Ipv6ExtMask uint8 `json:"ipv6_ext_mask"` // bit0=HBH,bit1=Routing,bit2=Fragment,bit3=Dest,bit4=AH,bit5=ESP
+
+	// ARP fields (L2-only frames, l2_proto=Arp/Rarp). Zero/empty for
+	// non-ARP frames. ArpSenderIP/ArpTargetIP are decoded from the ARP
+	// payload (not the outer IP header, which ARP doesn't have); the
+	// sender's claimed MAC is the frame-level SrcMAC above (standard ARP
+	// convention — Ethernet src == ARP sender_mac, except in crafted
+	// spoofing packets where they may legitimately diverge, which we
+	// can't detect without also wiring the inner ARP MACs over IPC).
+	ArpOp       uint8  `json:"arp_op,omitempty"`        // 0=unknown,1=request,2=reply,3=rarp_req,4=rarp_reply
+	ArpSenderIP string `json:"arp_sender_ip,omitempty"` // who claims this IP
+	ArpTargetIP string `json:"arp_target_ip,omitempty"` // who they're asking about
+
+	// TCPConnectMs is the TCP handshake latency (SYN → SYN-ACK) in
+	// milliseconds for the connection that produced this flow, when the
+	// agent observed the SYN. Zero if unmatched (e.g. agent started
+	// mid-connection). Network-layer proxy for "connection setup time" —
+	// not a full page-load metric (see TLSHandshakeMs on Session for the
+	// TLS-layer counterpart).
+	TCPConnectMs float64 `json:"tcp_connect_ms,omitempty"`
 }
 
 // DNSTransaction is a paired DNS query+response, produced by the DNS

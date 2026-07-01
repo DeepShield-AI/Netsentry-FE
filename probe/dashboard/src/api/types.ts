@@ -111,6 +111,14 @@ export interface Flow {
   l3_proto?: number           // 0=Unknown,1=TCP,2=UDP,3=ICMP,4=ICMPv6,5=IGMP,6=GRE,7=ESP,8=AH,9=OSPF,10=VRRP,11=SCTP,12=IPinIP,13=IPv6Encap
   icmpv6_type?: number        // 0=Other,1=EchoReq,2=EchoReply,3=RS,4=RA,5=NS,6=NA,7=Redirect
   ipv6_ext_mask?: number      // bit0=HBH,bit1=Routing,bit2=Fragment,bit3=Dest,bit4=AH,bit5=ESP
+
+  // ARP fields (L2-only frames)
+  arp_op?: number             // 0=unknown,1=request,2=reply,3=rarp_req,4=rarp_reply
+  arp_sender_ip?: string      // who claims this IP
+  arp_target_ip?: string      // who they're asking about
+
+  // TCP connect latency (SYN→SYN-ACK RTT)
+  tcp_connect_ms?: number
 }
 
 // model.DNSTransaction — paired DNS query+response with latency.
@@ -458,6 +466,19 @@ export interface Session {
   sni?: string
   ja3?: string
   cert_sha1?: string
+  // TLS deep params (M2)
+  tls_version?: string
+  cipher_suite?: string
+  alpn?: string
+  ja3s?: string
+  cert_subject?: string
+  cert_issuer?: string
+  cert_not_before?: string
+  cert_not_after?: string
+  cert_self_signed?: boolean
+  // Latency waterfall (M2)
+  tcp_connect_ms?: number
+  tls_handshake_ms?: number
   payload_size: number
   ttl: string
   process_pid?: number
