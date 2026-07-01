@@ -12,9 +12,13 @@ SiteGuard/
 ├── probe/                     # 探针主体
 │   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别
 │   ├── agent/                 # Go  — L7 解析、告警、ClickHouse 入库、REST API、Dashboard 托管
+│   │   └── internal/
+│   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
+│   │       ├── correlate/     #   事务关联（DNS/HTTP 配对、TCP 连接追踪、TLS 握手）
+│   │       └── alert/         #   告警引擎（规则告警 + IP/MAC 异常）
 │   ├── watchdog/              # Go  — 独立守护进程：进程监控、健康数据写入、自动重启、告警
 │   ├── shared/                # Go  — 公共库：统一配置加载、日志（每日轮转）
-│   ├── dashboard/             # Vue 3 + Element Plus — 本地仪表盘 (agent 内置 /ui/ 路由)
+│   ├── dashboard/             # Vue 3 + Element Plus + ECharts — 本地仪表盘 (agent 内置 /ui/ 路由)
 │   └── flowfeat/              # C++ — 离线流特征提取 (PcapPlusPlus + FFTW3)
 │
 ├── third_party/               # 预置第三方源码 (离线编译，无需联网)
@@ -166,6 +170,13 @@ log/
 | `GET /api/causal/chains` | 因果链分析 |
 | `GET /api/alert/rules` | 告警规则管理 |
 | `GET /api/pcap/session/:id` | 按 ID 提取 PCAP 会话 |
+| `GET /history/hunt` | 多字段过滤会话检索 (支持 IP/端口/协议/应用/分类/进程) |
+| `GET /history/flows` | 历史流量查询 (时间范围 + 分页) |
+| `GET /history/dns-sessions` | DNS 会话历史 |
+| `GET /history/http-sessions` | HTTP 会话历史 |
+| `GET /history/tls-sessions` | TLS 会话历史 |
+| `GET /history/icmp-sessions` | ICMP 会话历史 |
+| `GET /history/alerts` | 告警历史查询 |
 | `GET /ui/` | Dashboard 页面 |
 
 ### Watchdog (:7090)
@@ -225,11 +236,27 @@ curl -X POST http://localhost:8900/api/suite/app   # 应用层全套测试
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
 | **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
 | **因果链分析** | Go | 攻击链路自动关联（横向移动检测） |
+| **异常检测** | Go | 端口扫描检测、流量基线突增检测（可解释规则，非黑盒 ML） |
+| **事务关联** | Go | DNS/HTTP 请求-响应配对、TCP 连接追踪、TLS 握手时延关联 |
 | **ML 推理** | Go + gRPC | 流特征异常检测，在线推理 |
 | **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
 | **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
 | **Uplink** | Go + WAL | 探针 → Server 数据上传，断线重传，配置同步 |
+
+## Dashboard 取证分析
+
+Dashboard 提供多 Tab 取证分析界面（`/ui/#/traffic/forensics`），参考 Arkime 设计风格：
+
+| Tab | 功能 |
+|------|------|
+| **统计** | 协议分布、Top IP/端口、流量趋势、告警概览 |
+| **SPI 视图** | 单字段值的时间分布柱状图 |
+| **SPI 图** | Arkime 风格 per-value sparkline：每个字段值独立一行，显示会话数/字节数 + 时间直方图 |
+| **连接** | 力导向图可视化源-目的连接关系，节点按角色着色（源/目的/双向），支持拖拽和缩放 |
+| **Hunt** | 多字段过滤会话检索，支持 PCAP 提取 |
+
+SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程）、Top N 调节、时间范围预设（1h/6h/24h/7d/30d）。
 
 ## 文档
 
