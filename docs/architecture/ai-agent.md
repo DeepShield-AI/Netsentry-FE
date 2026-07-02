@@ -23,11 +23,13 @@ sequenceDiagram
     Agent-->>User: {content: "分析结论 (Markdown)"}
 ```
 
-## 工具集
+## 工具集（三层架构）
 
-智能体可调用 **11 个工具函数**，分为两大类：
+智能体可调用 **14 个工具函数**，按职责分为三层：
 
-### 数据查询工具
+### 第1层：结构化快捷工具
+
+快速回答常见问题，无需写 SQL：
 
 | 工具 | 说明 |
 |------|------|
@@ -40,7 +42,24 @@ sequenceDiagram
 | `get_traffic_stats` | 获取实时流量/包/告警统计 |
 | `get_risk_flows` | 获取有安全风险标记的流量（nDPI 风险检测）|
 
-### PCAP 深度分析工具
+### 第2层：SQL 自由查询
+
+覆盖长尾需求，LLM 直接写 ClickHouse SQL：
+
+| 工具 | 说明 |
+|------|------|
+| `query_clickhouse` | 执行只读 SQL（SELECT/WITH/SHOW/DESCRIBE），200行上限，10秒超时 |
+| `list_tables` | 列出 ClickHouse 表结构（字段名/类型），供 LLM 参考后写 SQL |
+| `list_pcap_segments` | 列出本地 PCAP 段文件（名称/大小/时间），供分析工具选择目标 |
+
+安全约束：
+- 仅允许 `SELECT`/`WITH`/`SHOW`/`DESCRIBE` 开头的语句
+- 禁止 `INSERT`/`ALTER`/`DROP`/`CREATE`/`DELETE`/`TRUNCATE` 等写操作关键字
+- 单次最多返回 200 行
+- 10 秒超时
+- 输出超过 32KB 自动截断
+
+### 第3层：PCAP 深度分析
 
 | 工具 | 引擎 | 适用场景 |
 |------|------|----------|
@@ -50,18 +69,28 @@ sequenceDiagram
 
 ## 分析策略
 
-智能体根据用户问题自动选择最佳工具组合：
+智能体根据用户问题自动选择最佳工具层次和组合：
 
 ```
-用户问题 → LLM 判断所需工具 → 执行 → 结果送回 LLM → 综合分析
+用户问题 → LLM 判断所需层次 → 选择工具 → 执行 → 结果送回 LLM → 综合分析
 ```
 
-典型分析路径：
+### 选择策略
+
+| 问题类型 | 推荐层次 | 原因 |
+|----------|----------|------|
+| "最近有告警吗？" | 第1层 `query_alerts` | 结构化工具直接回答 |
+| "凌晨3-5点哪些内网IP有外连，按国家分组" | 第2层 `query_clickhouse` | 需要灵活 GROUP BY |
+| "分析这个 PCAP 里的 HTTP 请求" | 第3层 `analyze_pcap_tshark` | 需要包级解析 |
+| "综合评估10.0.0.5的威胁等级" | 多层组合 | 先 SQL 查会话，再 PCAP 深度分析 |
+
+### 典型分析路径
 
 - **"最近有没有端口扫描？"** → `query_alerts` + `get_top_talkers(field=dst_port)`
-- **"分析 10.0.0.5 的流量行为"** → `query_sessions(ip=10.0.0.5)` + `analyze_pcap_tshark(bpf_filter='host 10.0.0.5')`
-- **"检查 DNS 隧道"** → `query_dns` + `analyze_pcap_zeek(log_filter='dns')`
-- **"过去一小时有异常大流量吗？"** → `get_traffic_stats` + `get_top_talkers` + `get_risk_flows`
+- **"分析 10.0.0.5 的流量行为"** → `query_clickhouse(SELECT ... WHERE src_ip='10.0.0.5' ...)` + `analyze_pcap_tshark`
+- **"检查 DNS 隧道"** → `query_clickhouse(SELECT domain, count() ... GROUP BY domain HAVING length(domain)>50)` + `analyze_pcap_zeek`
+- **"过去一小时有异常大流量吗？"** → `get_traffic_stats` + `query_clickhouse(SELECT src_ip, sum(bytes_count) ... ORDER BY 2 DESC)`
+- **"哪些进程在访问外网？"** → `query_clickhouse(SELECT process_name, dst_ip, count() FROM session_flows WHERE direction='outbound' GROUP BY ...)`
 
 ## 配置
 

@@ -244,27 +244,32 @@ curl -X POST http://localhost:8900/api/suite/app   # 应用层全套测试
 | **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
 | **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
-| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：11 工具自动调用（ClickHouse/tshark/Zeek/PcapPlusPlus）|
+| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：14 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析）|
 | **Uplink** | Go + WAL | 探针 → Server 数据上传，断线重传，配置同步 |
 
 ## AI 智能体 (LLM Agent)
 
-内置安全分析智能体，通过 LLM Function Calling 自动调用 11 个工具函数：
+内置安全分析智能体，通过 LLM Function Calling 自动调用 **14 个工具函数**（三层架构）：
 
-| 类别 | 工具 | 说明 |
+| 层次 | 工具 | 说明 |
 |------|------|------|
-| 数据查询 | `query_sessions` | 按 IP/端口/协议/进程过滤网络会话 |
-| 数据查询 | `query_dns` / `query_http` | DNS/HTTP 会话历史 |
-| 数据查询 | `query_alerts` | 安全告警查询 |
-| 数据查询 | `get_top_talkers` | 流量 Top N 排名 |
-| 数据查询 | `get_protocol_stats` | nDPI 协议分布 |
-| 数据查询 | `get_traffic_stats` | 实时流量统计 |
-| 数据查询 | `get_risk_flows` | nDPI 风险流量 |
-| PCAP 分析 | `analyze_pcap_tshark` | tshark 包级协议解析 |
-| PCAP 分析 | `analyze_pcap_flowfeat` | PcapPlusPlus 流特征提取 |
-| PCAP 分析 | `analyze_pcap_zeek` | Zeek 协议语义分析 |
+| 快捷查询 | `query_sessions` | 按 IP/端口/协议/进程过滤网络会话 |
+| 快捷查询 | `query_dns` / `query_http` | DNS/HTTP 会话历史 |
+| 快捷查询 | `query_alerts` | 安全告警查询 |
+| 快捷查询 | `get_top_talkers` | 流量 Top N 排名 |
+| 快捷查询 | `get_protocol_stats` | nDPI 协议分布 |
+| 快捷查询 | `get_traffic_stats` | 实时流量统计 |
+| 快捷查询 | `get_risk_flows` | nDPI 风险流量 |
+| **SQL 自由查询** | `query_clickhouse` | **LLM 自写只读 SQL，覆盖任意分析需求** |
+| SQL 自由查询 | `list_tables` | ClickHouse 表结构（供 LLM 参考写 SQL）|
+| SQL 自由查询 | `list_pcap_segments` | PCAP 段文件列表 |
+| PCAP 深度 | `analyze_pcap_tshark` | tshark 包级协议解析 |
+| PCAP 深度 | `analyze_pcap_flowfeat` | PcapPlusPlus 流特征提取 |
+| PCAP 深度 | `analyze_pcap_zeek` | Zeek 协议语义分析 |
 
-智能体自动选择工具组合，最多 5 轮工具调用后输出 Markdown 格式分析报告。
+**核心设计**：`query_clickhouse` 让 LLM 直接写 SQL 查 ClickHouse，一个工具覆盖无限查询场景（如按国家分组、时间段统计、多表 JOIN 等），无需为每种需求单独开发工具。
+
+智能体自动选择工具层次和组合，最多 5 轮工具调用后输出 Markdown 格式分析报告。
 
 配置：
 ```yaml
