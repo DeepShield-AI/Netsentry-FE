@@ -127,6 +127,13 @@ type AgentConfig struct {
 		} `yaml:"pull"`
 	} `yaml:"zerotrace"`
 
+	// Zeek drives offline PCAP analysis via the Zeek engine.
+	Zeek struct {
+		Enabled    bool   `yaml:"enabled"`
+		BinPath    string `yaml:"bin_path"`
+		ScriptsDir string `yaml:"scripts_dir"`
+	} `yaml:"zeek"`
+
 	// LLM configures the large language model endpoint for the AI chat
 	// analysis feature. The agent calls an OpenAI-compatible API.
 	LLM struct {

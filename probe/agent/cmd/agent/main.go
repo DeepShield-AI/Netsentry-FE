@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -520,7 +521,16 @@ func main() {
 				APIKey:   cfg.LLM.APIKey,
 			}
 		}
-		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig))
+		// Auto-detect tshark binary
+		tsharkBin, _ := exec.LookPath("tshark")
+		pcapCfg := pcapToolsConfig{
+			PcapDir:     cfg.PCAP.Dir,
+			TsharkBin:   tsharkBin,
+			FlowfeatBin: cfg.Flowfeat.BinPath,
+			ZeekBin:     cfg.Zeek.BinPath,
+			ZeekScripts: cfg.Zeek.ScriptsDir,
+		}
+		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig, pcapCfg))
 	}
 
 	// ─── ZeroTrace uplink control ────────────────────────────────────────

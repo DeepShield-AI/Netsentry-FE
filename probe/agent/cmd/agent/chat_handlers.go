@@ -1,11 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"siteguard/probe/agent/internal/store"
@@ -14,10 +20,19 @@ import (
 
 // ───── Tool executor: runs tool calls against local queries ──────────────
 
+type pcapToolsConfig struct {
+	PcapDir     string // PCAP segment directory
+	TsharkBin   string // path to tshark binary
+	FlowfeatBin string // path to siteguard-flowfeat binary
+	ZeekBin     string // path to zeek binary
+	ZeekScripts string // default zeek scripts dir
+}
+
 type toolExecutor struct {
 	chQuery *store.ClickHouse
 	stats   func() statsSnap
 	ndpi    func() []map[string]any
+	pcap    pcapToolsConfig
 }
 
 func (te *toolExecutor) execute(name, argsJSON string) string {
@@ -47,6 +62,12 @@ func (te *toolExecutor) execute(name, argsJSON string) string {
 	case "get_risk_flows":
 		args["risk_only"] = true
 		return te.queryHunt(args)
+	case "analyze_pcap_tshark":
+		return te.analyzeTshark(args)
+	case "analyze_pcap_flowfeat":
+		return te.analyzeFlowfeat(args)
+	case "analyze_pcap_zeek":
+		return te.analyzeZeek(args)
 	default:
 		return fmt.Sprintf(`{"error":"unknown tool: %s"}`, name)
 	}
@@ -274,13 +295,301 @@ func (te *toolExecutor) getTrafficStats() string {
 	return string(result)
 }
 
+// ───── PCAP analysis tool executors ──────────────────────────────────────
+
+// resolvePcapFile resolves a PCAP filename or path to a full path.
+// If empty, returns the most recent sealed segment.
+func (te *toolExecutor) resolvePcapFile(nameOrPath string) (string, error) {
+	if nameOrPath == "" {
+		// find most recent sealed .pcap in pcapDir
+		if te.pcap.PcapDir == "" {
+			return "", fmt.Errorf("PCAP 目录未配置")
+		}
+		return te.latestPcap()
+	}
+	// absolute path
+	if filepath.IsAbs(nameOrPath) {
+		if _, err := os.Stat(nameOrPath); err != nil {
+			return "", fmt.Errorf("文件不存在: %s", nameOrPath)
+		}
+		return nameOrPath, nil
+	}
+	// try as filename under pcapDir (recursive)
+	var found string
+	_ = filepath.WalkDir(te.pcap.PcapDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if d.Name() == nameOrPath {
+			found = path
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if found != "" {
+		return found, nil
+	}
+	return "", fmt.Errorf("未找到 PCAP 文件: %s", nameOrPath)
+}
+
+func (te *toolExecutor) latestPcap() (string, error) {
+	type seg struct {
+		path  string
+		mtime time.Time
+	}
+	var segs []seg
+	_ = filepath.WalkDir(te.pcap.PcapDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".pcap") || strings.HasSuffix(name, ".active") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		segs = append(segs, seg{path: path, mtime: info.ModTime()})
+		return nil
+	})
+	if len(segs) == 0 {
+		return "", fmt.Errorf("PCAP 目录中无已封口段: %s", te.pcap.PcapDir)
+	}
+	sort.Slice(segs, func(i, j int) bool { return segs[i].mtime.After(segs[j].mtime) })
+	return segs[0].path, nil
+}
+
+// runToolCmd executes a command with timeout, captures combined output (capped).
+func runToolCmd(ctx context.Context, name string, cmdArgs []string, maxOutput int) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, cmdArgs...)
+	out, err := cmd.CombinedOutput()
+	if len(out) > maxOutput {
+		out = append(out[:maxOutput], []byte("\n...(truncated)")...)
+	}
+	if err != nil {
+		return string(out), fmt.Errorf("%s: %w", name, err)
+	}
+	return string(out), nil
+}
+
+func (te *toolExecutor) analyzeTshark(args map[string]any) string {
+	if te.pcap.TsharkBin == "" {
+		return `{"error":"tshark 未安装。请安装: apt install tshark"}`
+	}
+	pcapFile, err := te.resolvePcapFile(llm.StringArg(args, "pcap_file", ""))
+	if err != nil {
+		return fmt.Sprintf(`{"error":"%s"}`, err.Error())
+	}
+
+	cmdArgs := []string{"-r", pcapFile, "-n"}
+
+	if bpf := llm.StringArg(args, "bpf_filter", ""); bpf != "" {
+		cmdArgs = append(cmdArgs, "-f", bpf)
+	}
+	if df := llm.StringArg(args, "display_filter", ""); df != "" {
+		cmdArgs = append(cmdArgs, "-Y", df)
+	}
+	if fields := llm.StringArg(args, "fields", ""); fields != "" {
+		cmdArgs = append(cmdArgs, "-T", "fields")
+		for _, f := range strings.Split(fields, ",") {
+			cmdArgs = append(cmdArgs, "-e", strings.TrimSpace(f))
+		}
+		cmdArgs = append(cmdArgs, "-E", "header=y", "-E", "separator=\t")
+	}
+	if da := llm.StringArg(args, "decode_as", ""); da != "" {
+		cmdArgs = append(cmdArgs, "-d", da)
+	}
+	maxPkt := llm.IntArg(args, "max_packets", 100)
+	cmdArgs = append(cmdArgs, "-c", fmt.Sprintf("%d", maxPkt))
+
+	slog.Info("tshark tool", "cmd", te.pcap.TsharkBin, "args", cmdArgs)
+	out, err := runToolCmd(context.Background(), te.pcap.TsharkBin, cmdArgs, 32000)
+	if err != nil {
+		return fmt.Sprintf(`{"error":"tshark 执行失败: %s","partial_output":"%s"}`,
+			err.Error(), strings.ReplaceAll(out, `"`, `\"`))
+	}
+
+	// Count lines for summary
+	lines := strings.Count(out, "\n")
+	result, _ := json.Marshal(map[string]any{
+		"pcap_file":     filepath.Base(pcapFile),
+		"packets_shown": lines,
+		"output":        out,
+	})
+	return string(result)
+}
+
+func (te *toolExecutor) analyzeFlowfeat(args map[string]any) string {
+	if te.pcap.FlowfeatBin == "" {
+		return `{"error":"siteguard-flowfeat 未配置"}`
+	}
+	pcapFile, err := te.resolvePcapFile(llm.StringArg(args, "pcap_file", ""))
+	if err != nil {
+		return fmt.Sprintf(`{"error":"%s"}`, err.Error())
+	}
+
+	// Create temp output dir
+	outDir, err := os.MkdirTemp("", "flowfeat-llm-*")
+	if err != nil {
+		return fmt.Sprintf(`{"error":"创建临时目录失败: %s"}`, err.Error())
+	}
+	defer os.RemoveAll(outDir)
+
+	cmdArgs := []string{"-i", pcapFile, "-o", outDir}
+	if bpf := llm.StringArg(args, "bpf_filter", ""); bpf != "" {
+		cmdArgs = append(cmdArgs, "-f", bpf)
+	}
+	if proto := llm.StringArg(args, "protocol", ""); proto != "" {
+		cmdArgs = append(cmdArgs, "-p", proto)
+	}
+	if maxPkt := llm.IntArg(args, "max_packets", 0); maxPkt > 0 {
+		cmdArgs = append(cmdArgs, "-m", fmt.Sprintf("%d", maxPkt))
+	}
+
+	slog.Info("flowfeat tool", "cmd", te.pcap.FlowfeatBin, "args", cmdArgs)
+	execOut, err := runToolCmd(context.Background(), te.pcap.FlowfeatBin, cmdArgs, 8000)
+	if err != nil {
+		return fmt.Sprintf(`{"error":"flowfeat 执行失败: %s","output":"%s"}`,
+			err.Error(), strings.ReplaceAll(execOut, `"`, `\"`))
+	}
+
+	// Read output logs — conn.log is the main output
+	var connData string
+	connLog := filepath.Join(outDir, "conn.log")
+	// flowfeat creates a subdir based on input filename
+	if _, err := os.Stat(connLog); os.IsNotExist(err) {
+		// scan subdirs
+		entries, _ := os.ReadDir(outDir)
+		for _, e := range entries {
+			if e.IsDir() {
+				candidate := filepath.Join(outDir, e.Name(), "conn.log")
+				if _, err := os.Stat(candidate); err == nil {
+					connLog = candidate
+					break
+				}
+			}
+		}
+	}
+	if data, err := os.ReadFile(connLog); err == nil {
+		connData = string(data)
+		if len(connData) > 24000 {
+			connData = connData[:24000] + "\n...(truncated)"
+		}
+	}
+
+	result, _ := json.Marshal(map[string]any{
+		"pcap_file":   filepath.Base(pcapFile),
+		"tool_output": execOut,
+		"conn_log":    connData,
+	})
+	return string(result)
+}
+
+func (te *toolExecutor) analyzeZeek(args map[string]any) string {
+	if te.pcap.ZeekBin == "" {
+		return `{"error":"Zeek 未安装。请配置 zeek.bin_path"}`
+	}
+	pcapFile, err := te.resolvePcapFile(llm.StringArg(args, "pcap_file", ""))
+	if err != nil {
+		return fmt.Sprintf(`{"error":"%s"}`, err.Error())
+	}
+
+	// Create temp output dir
+	outDir, err := os.MkdirTemp("", "zeek-llm-*")
+	if err != nil {
+		return fmt.Sprintf(`{"error":"创建临时目录失败: %s"}`, err.Error())
+	}
+	defer os.RemoveAll(outDir)
+
+	cmdArgs := []string{"-r", pcapFile}
+	if bpf := llm.StringArg(args, "bpf_filter", ""); bpf != "" {
+		cmdArgs = append(cmdArgs, "-f", bpf)
+	}
+	// Add scripts dir
+	if te.pcap.ZeekScripts != "" {
+		cmdArgs = append(cmdArgs, te.pcap.ZeekScripts+"/site/local.zeek")
+	}
+	// Extra user scripts
+	if scripts := llm.StringArg(args, "scripts", ""); scripts != "" {
+		for _, s := range strings.Split(scripts, ",") {
+			cmdArgs = append(cmdArgs, strings.TrimSpace(s))
+		}
+	}
+
+	slog.Info("zeek tool", "cmd", te.pcap.ZeekBin, "args", cmdArgs)
+	cmd := exec.Command(te.pcap.ZeekBin, cmdArgs...)
+	cmd.Dir = outDir
+	execOut, _ := cmd.CombinedOutput()
+
+	// Read generated logs
+	logFilter := llm.StringArg(args, "log_filter", "")
+	wantLogs := make(map[string]bool)
+	if logFilter != "" {
+		for _, l := range strings.Split(logFilter, ",") {
+			wantLogs[strings.TrimSpace(l)+".log"] = true
+		}
+	}
+
+	logs := make(map[string]string)
+	entries, _ := os.ReadDir(outDir)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".log") {
+			continue
+		}
+		if len(wantLogs) > 0 && !wantLogs[e.Name()] {
+			continue
+		}
+		data, err := readLogHead(filepath.Join(outDir, e.Name()), 200)
+		if err == nil && data != "" {
+			logs[e.Name()] = data
+		}
+	}
+
+	result, _ := json.Marshal(map[string]any{
+		"pcap_file":   filepath.Base(pcapFile),
+		"zeek_output": string(execOut),
+		"logs":        logs,
+	})
+	return string(result)
+}
+
+// readLogHead reads up to maxLines from a file, skipping comment lines.
+func readLogHead(path string, maxLines int) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	var sb strings.Builder
+	scanner := bufio.NewScanner(f)
+	n := 0
+	for scanner.Scan() && n < maxLines {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+		n++
+	}
+	if n >= maxLines {
+		sb.WriteString("...(truncated)\n")
+	}
+	return sb.String(), nil
+}
+
 // ───── Chat HTTP handler ─────────────────────────────────────────────────
 
-func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiSnapper func() []map[string]any, getLLMConfig func() llm.Config) http.HandlerFunc {
+func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiSnapper func() []map[string]any, getLLMConfig func() llm.Config, pcapCfg pcapToolsConfig) http.HandlerFunc {
 	executor := &toolExecutor{
 		chQuery: chQuery,
 		stats:   statsSnapper,
 		ndpi:    ndpiSnapper,
+		pcap:    pcapCfg,
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {

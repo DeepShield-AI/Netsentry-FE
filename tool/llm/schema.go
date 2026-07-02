@@ -136,4 +136,55 @@ var schemas = []map[string]any{
 			},
 		},
 	},
+	// ───── PCAP 深度分析工具 ─────────────────────────────────────────────
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "analyze_pcap_tshark",
+			"description": "使用 tshark (Wireshark CLI) 对 PCAP 文件进行深度协议解析。可指定 BPF 过滤器和 display filter，提取特定协议字段。适合分析具体数据包内容、协议异常、载荷特征。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"pcap_file":      map[string]any{"type": "string", "description": "PCAP 文件名（如 cap-w0-1781624293499.pcap）或完整路径。留空则自动选取最新的已封口段"},
+					"bpf_filter":     map[string]any{"type": "string", "description": "BPF 过滤表达式，如 'host 10.0.0.1 and port 443'"},
+					"display_filter": map[string]any{"type": "string", "description": "Wireshark display filter，如 'http.request' 或 'dns.qry.name contains evil'"},
+					"fields":         map[string]any{"type": "string", "description": "逗号分隔的 tshark 字段列表，如 'ip.src,ip.dst,tcp.port,http.host'。留空则输出摘要"},
+					"max_packets":    map[string]any{"type": "integer", "description": "最大解析包数，默认100"},
+					"decode_as":      map[string]any{"type": "string", "description": "协议解码指定，如 'tcp.port==8080,http'"},
+				},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "analyze_pcap_flowfeat",
+			"description": "使用 PcapPlusPlus (siteguard-flowfeat) 对 PCAP 文件提取流级特征。输出每条连接的统计特征：包数、字节数、持续时间、包间隔分布、FFT 频域特征等。适合流量行为分析和异常检测。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"pcap_file":   map[string]any{"type": "string", "description": "PCAP 文件名或完整路径。留空则选最新已封口段"},
+					"bpf_filter":  map[string]any{"type": "string", "description": "BPF 过滤表达式"},
+					"protocol":    map[string]any{"type": "string", "description": "协议过滤: tcp/udp/vxlan/vlan/wifi/gre"},
+					"max_packets": map[string]any{"type": "integer", "description": "最大处理包数"},
+				},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "analyze_pcap_zeek",
+			"description": "使用 Zeek 对 PCAP 文件进行协议语义分析。Zeek 会生成结构化日志（conn.log, dns.log, http.log, ssl.log, files.log 等），包含连接元数据、DNS 查询/响应、HTTP 事务、TLS 握手细节、文件传输等。适合全局协议行为分析。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"pcap_file":  map[string]any{"type": "string", "description": "PCAP 文件名或完整路径。留空则选最新已封口段"},
+					"scripts":    map[string]any{"type": "string", "description": "额外 Zeek 脚本路径（逗号分隔）。留空使用默认脚本集"},
+					"log_filter": map[string]any{"type": "string", "description": "只返回指定日志类型，如 'conn,dns,http'。留空返回全部"},
+					"bpf_filter": map[string]any{"type": "string", "description": "BPF 过滤表达式"},
+				},
+			},
+		},
+	},
 }
