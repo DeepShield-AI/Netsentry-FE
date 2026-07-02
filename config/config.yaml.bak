@@ -1,0 +1,171 @@
+global:
+  tenant_id: default
+  probe_id: ''
+  log_level: info
+  log_dir: /root/SiteGuard/log
+  data_dir: /var/lib/siteguard
+network:
+  iface: eth0
+  agent_listen: ':7080'
+  watchdog_listen: ':7090'
+capture:
+  snaplen: 1500
+  workers: auto
+  block_size: 1048576
+  block_count: 64
+  frame_size: 2048
+  block_timeout_ms: 10
+  flow_table_size_per_core: 65536
+  flow_expire_seconds: 300
+  flow_snapshot_interval_ms: 1000
+  sample_strategy: all
+  prometheus_port: 9201
+  bin_path: /root/SiteGuard/probe/capture/target/release/siteguard-capture
+  fanout_id: 49374
+  sample_first_n: 10
+  sample_periodic_every: 100
+  control_socket: /var/run/siteguard/capture-ctl.sock
+  ipc_backpressure_threshold: 10000
+  max_worker_restarts: 5
+ipc:
+  shm_dir: /dev/shm/siteguard
+  ring_capacity: 4096
+  ring_slot_size: 2048
+  poll_idle_us: 100
+  rescan_interval_s: 5
+pcap:
+  enabled: true
+  dir: /var/lib/siteguard/pcap
+  max_disk_mb: 4096
+  retention_seconds: 0
+  segment_mb: 256
+  segment_seconds: 300
+  snaplen: 65535
+  max_extract_mb: 200
+clickhouse:
+  endpoint: tcp://127.0.0.1:9000
+  database: siteguard
+  username: default
+  password: ''
+  queue_cap: 16384
+  batch_rows: 10000
+  flush_interval_ms: 500
+  flush_conns: 4
+  dial_timeout_s: 5
+  l2_frames: false
+  retention:
+    enabled: true
+    interval_seconds: 300
+    max_rows:
+      session_flows: 5000000
+      flow_features: 5000000
+      l2_frames: 2000000
+      dns_sessions: 2000000
+      http_sessions: 2000000
+      tls_sessions: 1000000
+      icmp_sessions: 500000
+      dns_transactions: 2000000
+      http_transactions: 2000000
+      alert_logs: 1000000
+      zeek_conn: 5000000
+      zeek_dns: 3000000
+      zeek_http: 3000000
+      zeek_ssl: 2000000
+      zeek_files: 2000000
+agent:
+  alert_ttl_seconds: 60
+  cache:
+    dns: 2048
+    http: 2048
+    icmp: 1024
+    tls: 2048
+    alerts: 1024
+    flows: 4096
+    l2_events: 512
+    dns_tx: 2048
+    http_tx: 2048
+  alert_min_severity: warning
+  flow_filter:
+    enabled: true
+    tcp_min_packets: 3
+    tcp_min_bytes: 0
+    ignore_ports:
+      - 7890
+flowfeat:
+  enabled: false
+  bin_path: /root/SiteGuard/probe/flowfeat/siteguard-flowfeat
+  interval_seconds: 300
+  work_dir: /var/lib/siteguard/flowfeat
+  max_segments_per_tick: 0
+  udp_timeout_s: 30
+  conn_timeout_s: 3600
+  fft_top_n: 10
+zeek:
+  enabled: true
+  bin_path: /opt/zeek/bin/zeek
+  scripts_dir: /root/SiteGuard/third_party/zeek/scripts
+  interval_seconds: 300
+  work_dir: /var/lib/siteguard/zeek
+  max_segments_per_tick: 5
+  retain_logs_days: 7
+  log_format: json
+watchdog:
+  check_interval_s: 5
+  bin_path: /root/SiteGuard/probe/watchdog/.run/watchdog
+  processes:
+    capture:
+      check: process_name
+      fail_threshold: 3
+      max_restarts: 10
+      restart_delay_s: 2
+    agent:
+      check: http
+      http_url: http://127.0.0.1:7080/health
+      fail_threshold: 3
+      max_restarts: 10
+      restart_delay_s: 2
+    clickhouse:
+      check: systemd
+      systemd_unit: clickhouse-server
+      fail_threshold: 2
+      max_restarts: 5
+      restart_delay_s: 5
+  sysmon:
+    disk_warn_gb: 2
+    disk_critical_mb: 512
+  alerting:
+    webhook_url: ''
+    silence_duration_s: 60
+dashboard:
+  dist_dir: /root/SiteGuard/probe/dashboard/dist
+zerotrace:
+  enabled: true
+  server_url: http://172.19.108.186:30417
+  api_key: sk-sg-probe-001
+  org_id: 1
+  batch_rows: 500
+  flush_interval_s: 5
+  heartbeat_interval_s: 30
+  gzip: true
+  upload_policy:
+    alert_logs: full
+    dns_sessions: full
+    http_sessions: full
+    tls_sessions: full
+    dns_transactions: full
+    http_transactions: full
+    session_flows: summary
+    l2_frames: none
+    icmp_sessions: sample_10
+  summary_window_s: 300
+  pull:
+    enabled: true
+    max_time_range: 24h
+    max_rows: 100000
+manager:
+  endpoint: grpc://127.0.0.1:7100
+  token: ''
+  heartbeat_interval_s: 10
+ml:
+  endpoint: grpc://127.0.0.1:7200
+  enabled: false
