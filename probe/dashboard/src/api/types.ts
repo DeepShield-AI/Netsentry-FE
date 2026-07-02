@@ -42,6 +42,10 @@ export interface AgentStats {
   icmp_parsed: number
   tls_parsed: number
   parse_errors: number
+  dns_tx_paired: number
+  dns_tx_timeout: number
+  http_tx_paired: number
+  http_tx_timeout: number
   ndpi_classified: number
   ndpi_final: number
   ndpi_risk_flagged: number
@@ -49,6 +53,12 @@ export interface AgentStats {
   alerts_suppressed: number
   last_hb_worker_id: number
   last_hb_rx_packets: number
+  capture_rx_packets: number
+  capture_rx_bytes: number
+  capture_ipc_pushed: number
+  capture_ipc_drops: number
+  capture_flow_count: number
+  ipc_drop_rate: number
 }
 
 export interface NdpiProtoCount {

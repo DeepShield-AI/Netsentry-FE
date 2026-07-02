@@ -71,20 +71,36 @@
       <el-col :span="24">
         <el-card shadow="never">
           <template #header>
-            <div class="chart-header"><span>解析器明细</span></div>
+            <div class="chart-header"><span>协议解析</span></div>
           </template>
           <el-row :gutter="14">
-            <el-col :xs="12" :md="6">
-              <StatCard label="DNS 解析数" :value="formatNumber(stats?.dns_parsed ?? 0)" />
+            <el-col :xs="12" :md="4">
+              <StatCard label="DNS" :value="formatNumber(stats?.dns_parsed ?? 0)" />
             </el-col>
-            <el-col :xs="12" :md="6">
-              <StatCard label="HTTP 解析数" :value="formatNumber(stats?.http_parsed ?? 0)" />
+            <el-col :xs="12" :md="4">
+              <StatCard label="HTTP" :value="formatNumber(stats?.http_parsed ?? 0)" />
             </el-col>
-            <el-col :xs="12" :md="6">
-              <StatCard label="TLS 解析数" :value="formatNumber(stats?.tls_parsed ?? 0)" />
+            <el-col :xs="12" :md="4">
+              <StatCard label="TLS" :value="formatNumber(stats?.tls_parsed ?? 0)" />
             </el-col>
-            <el-col :xs="12" :md="6">
-              <StatCard label="ICMP 解析数" :value="formatNumber(stats?.icmp_parsed ?? 0)" />
+            <el-col :xs="12" :md="4">
+              <StatCard label="ICMP" :value="formatNumber(stats?.icmp_parsed ?? 0)" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard
+                label="解析错误"
+                :value="formatNumber(stats?.parse_errors ?? 0)"
+                :sub="parseErrorRate"
+                tone="#ef4444"
+              />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard
+                label="IPC 丢包率"
+                :value="ipcDropRateText"
+                :sub="ipcDropDetail"
+                :tone="ipcDropTone"
+              />
             </el-col>
           </el-row>
         </el-card>
@@ -210,6 +226,32 @@ const ndpiClassifiedLabel = computed(() => {
 const suppressedLabel = computed(() => {
   const sup = stats.value?.alerts_suppressed ?? 0
   return sup ? `${formatNumber(sup)} duplicates suppressed` : 'no duplicates'
+})
+
+// ── parse error & IPC drop rate ────────────────────────────────────────
+const parseErrorRate = computed(() => {
+  const errs = stats.value?.parse_errors ?? 0
+  const pkts = stats.value?.packets ?? 0
+  if (pkts === 0) return '—'
+  return `${((errs / pkts) * 100).toFixed(3)}%`
+})
+
+const ipcDropRateText = computed(() => {
+  const rate = stats.value?.ipc_drop_rate ?? 0
+  return `${(rate * 100).toFixed(3)}%`
+})
+
+const ipcDropDetail = computed(() => {
+  const drops = stats.value?.capture_ipc_drops ?? 0
+  const pushed = stats.value?.capture_ipc_pushed ?? 0
+  return `${formatNumber(drops)} / ${formatNumber(pushed + drops)}`
+})
+
+const ipcDropTone = computed(() => {
+  const rate = stats.value?.ipc_drop_rate ?? 0
+  if (rate >= 0.01) return '#ef4444' // ≥1% red
+  if (rate >= 0.001) return '#f59e0b' // ≥0.1% amber
+  return '#22c55e' // green
 })
 
 // ── traffic trend chart ───────────────────────────────────────────────

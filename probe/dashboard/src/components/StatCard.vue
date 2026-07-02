@@ -6,7 +6,7 @@
         <component :is="icon" />
       </el-icon>
     </div>
-    <div class="stat-value mono">{{ value }}</div>
+    <div class="stat-value mono" :style="tone ? { color: tone } : {}">{{ value }}</div>
     <div v-if="sub" class="stat-sub muted">{{ sub }}</div>
   </el-card>
 </template>
