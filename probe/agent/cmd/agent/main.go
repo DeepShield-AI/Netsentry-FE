@@ -34,6 +34,7 @@ import (
 	"siteguard/probe/agent/internal/store"
 	"siteguard/probe/agent/internal/uplink"
 	"siteguard/probe/agent/pkg/model"
+	"siteguard/tool/llm"
 )
 
 const (
@@ -512,8 +513,8 @@ func main() {
 			}
 			return rows
 		}
-		getLLMConfig := func() llmConfig {
-			return llmConfig{
+		getLLMConfig := func() llm.Config {
+			return llm.Config{
 				Endpoint: cfg.LLM.Endpoint,
 				Model:    cfg.LLM.Model,
 				APIKey:   cfg.LLM.APIKey,

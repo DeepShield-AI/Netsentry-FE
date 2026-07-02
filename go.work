@@ -4,4 +4,5 @@ use (
 	./probe/shared
 	./probe/agent
 	./probe/watchdog
+	./tool/llm
 )
