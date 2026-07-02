@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"reflect"
 	"strings"
 	"time"
 
@@ -800,4 +801,57 @@ func boolToUInt8(b bool) uint8 {
 		return 1
 	}
 	return 0
+}
+
+// RawQuery executes a read-only SQL query and returns column names + rows as
+// []map[string]any. It enforces a row limit (maxRows) and rejects non-SELECT
+// statements. Designed for the LLM agent's query_clickhouse tool.
+func (c *ClickHouse) RawQuery(ctx context.Context, sql string, maxRows int) ([]map[string]any, error) {
+	// Safety: only SELECT allowed
+	trimmed := strings.TrimSpace(sql)
+	upper := strings.ToUpper(trimmed)
+	if !strings.HasPrefix(upper, "SELECT") &&
+		!strings.HasPrefix(upper, "WITH") &&
+		!strings.HasPrefix(upper, "SHOW") &&
+		!strings.HasPrefix(upper, "DESCRIBE") &&
+		!strings.HasPrefix(upper, "DESC ") {
+		return nil, fmt.Errorf("只允许 SELECT/WITH/SHOW/DESCRIBE 语句")
+	}
+	// Block dangerous keywords anywhere in the query
+	for _, kw := range []string{"INSERT", "ALTER", "DROP", "CREATE", "TRUNCATE", "DELETE", "RENAME", "ATTACH", "DETACH", "SYSTEM", "GRANT", "REVOKE"} {
+		if strings.Contains(upper, kw) {
+			return nil, fmt.Errorf("SQL 包含禁止的关键字: %s", kw)
+		}
+	}
+
+	if maxRows <= 0 || maxRows > 200 {
+		maxRows = 200
+	}
+
+	rows, err := c.conn.Query(ctx, trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("query: %w", err)
+	}
+	defer rows.Close()
+
+	cols := rows.Columns()
+	colTypes := rows.ColumnTypes()
+
+	var result []map[string]any
+	for rows.Next() && len(result) < maxRows {
+		// Create a slice of pointers for Scan
+		vals := make([]any, len(cols))
+		for i, ct := range colTypes {
+			vals[i] = reflect.New(ct.ScanType()).Interface()
+		}
+		if err := rows.Scan(vals...); err != nil {
+			return result, fmt.Errorf("scan: %w", err)
+		}
+		row := make(map[string]any, len(cols))
+		for i, col := range cols {
+			row[col] = reflect.ValueOf(vals[i]).Elem().Interface()
+		}
+		result = append(result, row)
+	}
+	return result, nil
 }

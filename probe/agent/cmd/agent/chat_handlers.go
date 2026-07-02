@@ -68,6 +68,12 @@ func (te *toolExecutor) execute(name, argsJSON string) string {
 		return te.analyzeFlowfeat(args)
 	case "analyze_pcap_zeek":
 		return te.analyzeZeek(args)
+	case "query_clickhouse":
+		return te.queryClickhouse(args)
+	case "list_tables":
+		return te.listTables(args)
+	case "list_pcap_segments":
+		return te.listPcapSegments(args)
 	default:
 		return fmt.Sprintf(`{"error":"unknown tool: %s"}`, name)
 	}
@@ -580,6 +586,125 @@ func readLogHead(path string, maxLines int) (string, error) {
 		sb.WriteString("...(truncated)\n")
 	}
 	return sb.String(), nil
+}
+
+// ───── SQL & 元数据工具 ──────────────────────────────────────────────────
+
+func (te *toolExecutor) queryClickhouse(args map[string]any) string {
+	if te.chQuery == nil {
+		return `{"error":"ClickHouse 未连接"}`
+	}
+	sql := llm.StringArg(args, "sql", "")
+	if sql == "" {
+		return `{"error":"sql 参数必填"}`
+	}
+	maxRows := llm.IntArg(args, "max_rows", 50)
+	if maxRows > 200 {
+		maxRows = 200
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	slog.Info("query_clickhouse tool", "sql", sql, "max_rows", maxRows)
+	rows, err := te.chQuery.RawQuery(ctx, sql, maxRows)
+	if err != nil {
+		return fmt.Sprintf(`{"error":"SQL 执行失败: %s"}`, err.Error())
+	}
+
+	result, _ := json.Marshal(map[string]any{
+		"row_count": len(rows),
+		"rows":      rows,
+	})
+	// Truncate if too large for LLM context
+	s := string(result)
+	if len(s) > 32000 {
+		s = s[:32000] + `..."(truncated)"}`
+	}
+	return s
+}
+
+func (te *toolExecutor) listTables(args map[string]any) string {
+	if te.chQuery == nil {
+		return `{"error":"ClickHouse 未连接"}`
+	}
+	table := llm.StringArg(args, "table", "")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if table != "" {
+		// Return columns for a specific table
+		rows, err := te.chQuery.RawQuery(ctx,
+			fmt.Sprintf("DESCRIBE TABLE siteguard.%s", table), 200)
+		if err != nil {
+			return fmt.Sprintf(`{"error":"查询表结构失败: %s"}`, err.Error())
+		}
+		result, _ := json.Marshal(map[string]any{
+			"table":   table,
+			"columns": rows,
+		})
+		return string(result)
+	}
+
+	// List all tables with row counts
+	rows, err := te.chQuery.RawQuery(ctx,
+		"SELECT name, total_rows, total_bytes FROM system.tables WHERE database = 'siteguard' ORDER BY name", 100)
+	if err != nil {
+		return fmt.Sprintf(`{"error":"查询表列表失败: %s"}`, err.Error())
+	}
+	result, _ := json.Marshal(map[string]any{
+		"database": "siteguard",
+		"tables":   rows,
+	})
+	return string(result)
+}
+
+func (te *toolExecutor) listPcapSegments(args map[string]any) string {
+	if te.pcap.PcapDir == "" {
+		return `{"error":"PCAP 目录未配置"}`
+	}
+	limit := llm.IntArg(args, "limit", 20)
+
+	type segInfo struct {
+		Name    string `json:"name"`
+		Size    int64  `json:"size_bytes"`
+		ModTime string `json:"mod_time"`
+	}
+	var segs []segInfo
+
+	_ = filepath.WalkDir(te.pcap.PcapDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".pcap") || strings.HasSuffix(name, ".active") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		segs = append(segs, segInfo{
+			Name:    name,
+			Size:    info.Size(),
+			ModTime: info.ModTime().Format(time.RFC3339),
+		})
+		return nil
+	})
+
+	// Sort by mod time descending
+	sort.Slice(segs, func(i, j int) bool { return segs[i].ModTime > segs[j].ModTime })
+	if len(segs) > limit {
+		segs = segs[:limit]
+	}
+
+	result, _ := json.Marshal(map[string]any{
+		"pcap_dir":    te.pcap.PcapDir,
+		"total_found": len(segs),
+		"segments":    segs,
+	})
+	return string(result)
 }
 
 // ───── Chat HTTP handler ─────────────────────────────────────────────────

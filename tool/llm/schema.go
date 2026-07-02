@@ -187,4 +187,46 @@ var schemas = []map[string]any{
 			},
 		},
 	},
+	// ───── 通用查询 & 元数据工具 ─────────────────────────────────────────
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "query_clickhouse",
+			"description": "直接在 ClickHouse 上执行只读 SQL 查询（SELECT/WITH/SHOW/DESCRIBE）。可查询任意表和字段组合，支持聚合、JOIN、子查询。适合结构化工具无法覆盖的灵活分析需求。最多返回200行。先调用 list_tables 了解表结构再写 SQL。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"sql":      map[string]any{"type": "string", "description": "只读 SQL 语句。禁止 INSERT/ALTER/DROP 等写操作。示例: SELECT src_ip, count() as cnt FROM siteguard.session_flows WHERE timestamp > now() - INTERVAL 1 HOUR GROUP BY src_ip ORDER BY cnt DESC LIMIT 10"},
+					"max_rows": map[string]any{"type": "integer", "description": "最大返回行数，默认50，上限200"},
+				},
+				"required": []string{"sql"},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "list_tables",
+			"description": "列出 ClickHouse siteguard 数据库的所有表及其字段结构（字段名、类型、注释）。在写 SQL 查询前先调用此工具了解表结构。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"table": map[string]any{"type": "string", "description": "指定表名只返回该表的字段。留空返回所有表的概要"},
+				},
+			},
+		},
+	},
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "list_pcap_segments",
+			"description": "列出本地 PCAP 目录下的已封口段文件，返回文件名、大小、修改时间。供 PCAP 分析工具选择目标文件。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit": map[string]any{"type": "integer", "description": "最多返回多少个段文件，默认20，按修改时间倒序"},
+				},
+			},
+		},
+	},
 }
