@@ -127,6 +127,14 @@ type AgentConfig struct {
 		} `yaml:"pull"`
 	} `yaml:"zerotrace"`
 
+	// LLM configures the large language model endpoint for the AI chat
+	// analysis feature. The agent calls an OpenAI-compatible API.
+	LLM struct {
+		Endpoint string `yaml:"endpoint"` // e.g. http://127.0.0.1:8080/v1 or https://api.openai.com/v1
+		Model    string `yaml:"model"`    // e.g. chat/smart/fast or gpt-4o
+		APIKey   string `yaml:"api_key"`
+	} `yaml:"llm"`
+
 	Store struct {
 		L2Frames   bool `yaml:"l2_frames"`
 		ClickHouse struct {

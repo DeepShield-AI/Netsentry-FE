@@ -340,6 +340,14 @@ export const api = {
   // ── Causal Chain API ────────────────────────────────────────────
   causalChain: (txId: number, depth = 10) =>
     getJSON<CausalChain>(`/causal/chain?tx_id=${txId}&depth=${depth}`),
+
+  // ── AI Chat API ───────────────────────────────────────────────
+  chat: (messages: { role: string; content: string }[]) =>
+    getJSON<{ content: string }>('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ messages }),
+    }),
 }
 
 export type Api = typeof api

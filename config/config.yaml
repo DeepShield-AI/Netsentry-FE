@@ -169,3 +169,7 @@ manager:
 ml:
   endpoint: grpc://127.0.0.1:7200
   enabled: false
+llm:
+  endpoint: http://127.0.0.1:8080/v1
+  model: chat/smart/fast
+  api_key: ''

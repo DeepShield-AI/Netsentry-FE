@@ -98,7 +98,13 @@
           <span>全流量分析</span>
         </el-menu-item>
 
-        <!-- 8. 运维管理 -->
+        <!-- 8. AI 分析 -->
+        <el-menu-item index="/chat">
+          <el-icon><ChatDotRound /></el-icon>
+          <span>AI 分析</span>
+        </el-menu-item>
+
+        <!-- 9. 运维管理 -->
         <el-sub-menu index="ops">
           <template #title>
             <el-icon><FirstAidKit /></el-icon>

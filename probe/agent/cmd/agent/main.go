@@ -497,6 +497,31 @@ func main() {
 		}
 	})
 
+	// ─── AI Chat analysis ──────────────────────────────────────────────
+	{
+		ndpiSnapper := func() []map[string]any {
+			hist := stats.SnapshotNdpiProtoCounts()
+			rows := make([]map[string]any, 0, len(hist))
+			for k, v := range hist {
+				rows = append(rows, map[string]any{
+					"master": uint16(k >> 16), "app": uint16(k & 0xffff),
+					"master_name": intel.NdpiProto(uint16(k >> 16)),
+					"app_name":    intel.NdpiProto(uint16(k & 0xffff)),
+					"count":       v,
+				})
+			}
+			return rows
+		}
+		getLLMConfig := func() llmConfig {
+			return llmConfig{
+				Endpoint: cfg.LLM.Endpoint,
+				Model:    cfg.LLM.Model,
+				APIKey:   cfg.LLM.APIKey,
+			}
+		}
+		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig))
+	}
+
 	// ─── ZeroTrace uplink control ────────────────────────────────────────
 	mux.HandleFunc("/api/uplink/status", handleUplinkStatus)
 	mux.HandleFunc("/api/uplink/connect", handleUplinkConnect)
