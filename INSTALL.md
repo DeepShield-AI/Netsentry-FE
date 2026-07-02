@@ -44,9 +44,9 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 | Go | ≥ 1.24.1 | `/usr/local/go` | 编译 agent + watchdog |
 | Rust | stable | `~/.cargo` | 编译 capture |
 | Node.js | ≥ 18 LTS | 系统路径 | 编译 dashboard |
-| nDPI | 4.12 (本地源码) | `/usr/local` | 协议识别，从 `third_party/nDPI` 编译 |
-| PcapPlusPlus | latest (本地源码) | `/usr/local` | 流特征提取，从 `third_party/PcapPlusPlus` 编译 |
-| Zeek | 7.0.3 (本地完整源码) | `/opt/zeek` | 深度协议分析，从 `third_party/zeek/src` 离线编译（约10-30分钟） |
+| nDPI | 4.12 (本地源码) | `/usr/local` | 协议识别，从 `tool/nDPI` 编译 |
+| PcapPlusPlus | latest (本地源码) | `/usr/local` | 流特征提取，从 `tool/PcapPlusPlus` 编译 |
+| Zeek | 7.0.3 (本地完整源码) | `/opt/zeek` | 深度协议分析，从 `tool/zeek/src` 离线编译（约10-30分钟） |
 | ClickHouse | stable (可选) | systemd 服务 | 持久化存储 |
 
 ### 支持的发行版
@@ -67,10 +67,10 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 3. **安装 Go** — 从 go.dev (国内: golang.google.cn) 下载安装
 4. **安装 Rust** — rustup 非交互安装 (国内: rsproxy.cn + TUNA crate 镜像)
 5. **安装 Node.js** — NodeSource 安装 (国内: npmmirror.com 注册表)
-6. **编译 nDPI 4.12** — 从 `third_party/nDPI` 本地源码编译安装到 `/usr/local`
+6. **编译 nDPI 4.12** — 从 `tool/nDPI` 本地源码编译安装到 `/usr/local`
 7. **安装 ClickHouse** — 可选，官方仓库安装 + 自动建表
-8. **编译 PcapPlusPlus** — 从 `third_party/PcapPlusPlus` 本地源码编译
-9. **编译 Zeek 7.0.3** — 从 `third_party/zeek/src` 完整源码离线编译到 `/opt/zeek`（约10-30分钟）
+8. **编译 PcapPlusPlus** — 从 `tool/PcapPlusPlus` 本地源码编译
+9. **编译 Zeek 7.0.3** — 从 `tool/zeek/src` 完整源码离线编译到 `/opt/zeek`（约10-30分钟）
 10. **编译部署** — capture + agent + watchdog + flowfeat + dashboard → systemd 服务
 
 ## 服务管理

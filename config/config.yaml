@@ -103,7 +103,7 @@ flowfeat:
 zeek:
   enabled: false
   bin_path: /opt/zeek/bin/zeek
-  scripts_dir: /root/SiteGuard/third_party/zeek/scripts
+  scripts_dir: /root/SiteGuard/tool/zeek/scripts
   interval_seconds: 300
   work_dir: /var/lib/siteguard/zeek
   max_segments_per_tick: 5

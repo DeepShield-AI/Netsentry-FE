@@ -21,7 +21,7 @@ SiteGuard/
 │   ├── dashboard/             # Vue 3 + Element Plus + ECharts — 本地仪表盘 (agent 内置 /ui/ 路由)
 │   └── flowfeat/              # C++ — 离线流特征提取 (PcapPlusPlus + FFTW3)
 │
-├── third_party/               # 预置第三方源码 (离线编译，无需联网)
+├── tool/                      # 预置第三方源码 (离线编译，无需联网)
 │   ├── nDPI/                  #   nDPI 4.12 — 深度包协议识别库
 │   ├── PcapPlusPlus/          #   PcapPlusPlus — C++ 数据包解析库
 │   └── zeek/                  #   Zeek 7.0.3 — 深度协议分析引擎（完整源码，离线编译）
@@ -30,7 +30,7 @@ SiteGuard/
 │   ├── clickhouse.sql         #   ClickHouse 表结构
 │   └── postgres.sql           #   PostgreSQL 表结构 (预留)
 │
-├── tools/
+├── tester/
 │   └── traffic-tester/        # Python — L2/L3/L7/应用层协议发包测试工具 (Flask + Scapy)
 │
 ├── docs/                      # 项目文档 (MkDocs Material 站点)
@@ -83,10 +83,10 @@ sudo bash install.sh --yes --cn     # 自动使用国内镜像 (Go/Rust/npm/GitH
 | 2 | Go 1.24+ |
 | 3 | Rust stable |
 | 4 | Node.js 18+ |
-| 5 | nDPI 4.12 (从 `third_party/nDPI` 编译) |
+| 5 | nDPI 4.12 (从 `tool/nDPI` 编译) |
 | 6 | ClickHouse (可选，`--skip-clickhouse` 跳过) |
-| 7 | PcapPlusPlus (从 `third_party/PcapPlusPlus` 编译) |
-| 8 | Zeek 7.0.3 (从 `third_party/zeek/src` 编译，可选 `--skip-zeek` 跳过) |
+| 7 | PcapPlusPlus (从 `tool/PcapPlusPlus` 编译) |
+| 8 | Zeek 7.0.3 (从 `tool/zeek/src` 编译，可选 `--skip-zeek` 跳过) |
 | 9 | 编译 capture + agent + watchdog + flowfeat + dashboard |
 | 10 | 创建 systemd 服务并启动 |
 
@@ -192,7 +192,7 @@ log/
 多层协议发包工具，用于验证探针协议解析能力。支持 L2 / L3 / L7 / 应用层四个层级的协议模拟。
 
 ```bash
-cd tools/traffic-tester
+cd tester/traffic-tester
 pip3 install -r requirements.txt
 sudo python3 app.py --port 8900 --iface eth0
 ```

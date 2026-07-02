@@ -1,9 +1,9 @@
-package tools
+package tester
 
 // all_features_test.go — Comprehensive unit tests for all 22 implemented
 // agent features. Run with:
 //
-//   cd /root/SiteGuard/probe/agent && go test -v ./tools/ -count=1 -timeout 120s
+//   cd /root/SiteGuard/probe/agent && go test -v ./tester/ -count=1 -timeout 120s
 //
 
 import (

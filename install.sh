@@ -357,12 +357,12 @@ else
 
     if [ "$need_ndpi" = "1" ] && [ "$CHECK_ONLY" = "0" ]; then
         info "Building nDPI 4.12 from bundled source (this takes 2-5 min)..."
-        NDPI_LOCAL="$SCRIPT_DIR/third_party/nDPI"
+        NDPI_LOCAL="$SCRIPT_DIR/tool/nDPI"
         if [ -d "$NDPI_LOCAL/src" ]; then
             # Use bundled source (no network required).
             rm -rf "$NDPI_SRC"
             cp -a "$NDPI_LOCAL" "$NDPI_SRC"
-            info "Using bundled nDPI source from third_party/nDPI"
+            info "Using bundled nDPI source from tool/nDPI"
         elif [ ! -f "$NDPI_SRC/autogen.sh" ]; then
             # Fallback: download if bundled source missing.
             rm -rf "$NDPI_SRC"
@@ -456,12 +456,12 @@ fi
 
 if [ "$need_pcappp" = "1" ] && [ "$CHECK_ONLY" = "0" ]; then
     info "Building PcapPlusPlus from source (this takes 1-3 min)..."
-    PCAPPP_LOCAL="$SCRIPT_DIR/third_party/PcapPlusPlus"
+    PCAPPP_LOCAL="$SCRIPT_DIR/tool/PcapPlusPlus"
     if [ ! -f "$PCAPPP_SRC/CMakeLists.txt" ]; then
         rm -rf "$PCAPPP_SRC"
         if [ -f "$PCAPPP_LOCAL/CMakeLists.txt" ]; then
             cp -a "$PCAPPP_LOCAL" "$PCAPPP_SRC"
-            info "Using bundled PcapPlusPlus source from third_party/PcapPlusPlus"
+            info "Using bundled PcapPlusPlus source from tool/PcapPlusPlus"
         else
             mkdir -p "$PCAPPP_SRC"
             info "Downloading PcapPlusPlus source tarball (bundled source not found)..."
@@ -506,18 +506,18 @@ else
     esac
 
     info "Building Zeek from bundled source (this takes 10-30 min)..."
-    ZEEK_LOCAL="$SCRIPT_DIR/third_party/zeek"
+    ZEEK_LOCAL="$SCRIPT_DIR/tool/zeek"
 
     # Check source completeness: configure + ci/collect-repo-info.py must both exist.
     # The official tarball includes them; a partial rsync or shallow copy may not.
     if [ -f "$ZEEK_LOCAL/src/configure" ] && [ -f "$ZEEK_LOCAL/src/ci/collect-repo-info.py" ]; then
-        info "Using offline source from third_party/zeek/src/"
+        info "Using offline source from tool/zeek/src/"
         ( cd "$ZEEK_LOCAL" && bash build.sh --skip-download ) >"$LOG_DIR/09-zeek-build.log" 2>&1 || true
     elif [ -f "$ZEEK_LOCAL/build.sh" ]; then
         info "Offline source incomplete or missing, downloading full tarball..."
         ( cd "$ZEEK_LOCAL" && bash build.sh ) >"$LOG_DIR/09-zeek-build.log" 2>&1 || true
     else
-        warn "third_party/zeek/build.sh not found — skip Zeek build"
+        warn "tool/zeek/build.sh not found — skip Zeek build"
     fi
 
     if [ -x /opt/zeek/bin/zeek ]; then
