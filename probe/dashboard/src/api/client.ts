@@ -36,6 +36,7 @@ import type {
   Session,
   StoreStats,
   TxInsights,
+  OverviewStats,
   UplinkStatus,
   UplinkConnectRequest,
 } from './types'
@@ -217,6 +218,8 @@ export const api = {
   // string (e.g. '5m', '1h', '24h').
   insights: (window = '5m') =>
     getJSON<TxInsights>(`/insights/transactions?window=${encodeURIComponent(window)}`),
+  overviewStats: (window = '1h') =>
+    getJSON<OverviewStats>(`/insights/overview?window=${encodeURIComponent(window)}`),
   // ── 全流量存储 (full-traffic PCAP storage) ──────────────────────
   pcapStats: () => getJSON<PcapStats>('/pcap/stats'),
   pcapFiles: () => getJSON<{ items: PcapSegment[]; count: number }>('/pcap/files'),

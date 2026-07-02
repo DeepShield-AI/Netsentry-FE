@@ -344,6 +344,22 @@ export interface TxInsights {
   reason?: string
 }
 
+export interface OverviewStats {
+  window_seconds: number
+  generated_at: string
+  unique_src_ips: number
+  unique_dst_ips: number
+  ipv4_flows: number
+  ipv6_flows: number
+  tcp_flows: number
+  udp_flows: number
+  other_l4_flows: number
+  unique_dst_ports: number
+  total_flows: number
+  classified_pct: number
+  disabled?: boolean
+}
+
 // Alert record matching model.Alert in Go. Mirror new fields here when
 // the Go side adds them.
 export interface Alert {

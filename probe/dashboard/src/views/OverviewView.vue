@@ -66,13 +66,82 @@
       </el-col>
     </el-row>
 
-    <!-- ── parser breakdown ──────────────────────────────────────── -->
+    <!-- ── (1) 整体性能 ──────────────────────────────────────────── -->
     <el-row :gutter="14" class="body-row">
       <el-col :span="24">
         <el-card shadow="never">
           <template #header>
-            <div class="chart-header"><span>协议解析</span></div>
+            <div class="chart-header"><span>整体性能</span></div>
           </template>
+          <el-row :gutter="14">
+            <el-col :xs="12" :md="4">
+              <StatCard label="收包" :value="formatNumber(stats?.capture_rx_packets ?? 0)" :sub="formatRate(rates.pps) + ' pps'" tone="#3b82f6" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="收字节" :value="formatBytes(stats?.capture_rx_bytes ?? 0)" :sub="formatBitsPerSec(rates.bps)" tone="#22c55e" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="IPC 丢包" :value="formatNumber(stats?.capture_ipc_drops ?? 0)" :sub="ipcDropRateText" :tone="ipcDropTone" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="处理包数" :value="formatNumber(stats?.packets ?? 0)" sub="agent 侧已处理" tone="#3b82f6" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="活跃流" :value="formatNumber(stats?.capture_flow_count ?? 0)" :sub="formatNumber(stats?.flows ?? 0) + ' 已入库'" tone="#a855f7" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="解析错误" :value="formatNumber(stats?.parse_errors ?? 0)" :sub="parseErrorRate" tone="#ef4444" />
+            </el-col>
+          </el-row>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- ── (2) 协议解析 ──────────────────────────────────────────── -->
+    <el-row :gutter="14" class="body-row">
+      <el-col :span="24">
+        <el-card shadow="never">
+          <template #header>
+            <div class="chart-header">
+              <span>协议解析（近 {{ overviewWindowLabel }}）</span>
+              <el-radio-group v-model="overviewWindow" size="small" @change="loadOverviewStats">
+                <el-radio-button value="5m">5 分钟</el-radio-button>
+                <el-radio-button value="1h">1 小时</el-radio-button>
+                <el-radio-button value="24h">24 小时</el-radio-button>
+              </el-radio-group>
+            </div>
+          </template>
+          <div class="sub-title">网络层</div>
+          <el-row :gutter="14">
+            <el-col :xs="12" :md="4">
+              <StatCard label="源 IP 数" :value="formatNumber(overview?.unique_src_ips ?? 0)" tone="#3b82f6" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="目的 IP 数" :value="formatNumber(overview?.unique_dst_ips ?? 0)" tone="#3b82f6" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="IPv4 会话" :value="formatNumber(overview?.ipv4_flows ?? 0)" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="IPv6 会话" :value="formatNumber(overview?.ipv6_flows ?? 0)" />
+            </el-col>
+          </el-row>
+          <div class="sub-title" style="margin-top: 14px">传输层</div>
+          <el-row :gutter="14">
+            <el-col :xs="12" :md="4">
+              <StatCard label="TCP 连接" :value="formatNumber(overview?.tcp_flows ?? 0)" tone="#22c55e" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="UDP 连接" :value="formatNumber(overview?.udp_flows ?? 0)" tone="#22c55e" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="其他 L4" :value="formatNumber(overview?.other_l4_flows ?? 0)" />
+            </el-col>
+            <el-col :xs="12" :md="4">
+              <StatCard label="目的端口数" :value="formatNumber(overview?.unique_dst_ports ?? 0)" tone="#f59e0b" />
+            </el-col>
+          </el-row>
+          <div class="sub-title" style="margin-top: 14px">应用层</div>
           <el-row :gutter="14">
             <el-col :xs="12" :md="4">
               <StatCard label="DNS" :value="formatNumber(stats?.dns_parsed ?? 0)" />
@@ -87,27 +156,17 @@
               <StatCard label="ICMP" :value="formatNumber(stats?.icmp_parsed ?? 0)" />
             </el-col>
             <el-col :xs="12" :md="4">
-              <StatCard
-                label="解析错误"
-                :value="formatNumber(stats?.parse_errors ?? 0)"
-                :sub="parseErrorRate"
-                tone="#ef4444"
-              />
+              <StatCard label="nDPI 识别率" :value="(overview?.classified_pct ?? 0).toFixed(1) + '%'" :sub="formatNumber(overview?.total_flows ?? 0) + ' 总会话'" tone="#a855f7" />
             </el-col>
             <el-col :xs="12" :md="4">
-              <StatCard
-                label="IPC 丢包率"
-                :value="ipcDropRateText"
-                :sub="ipcDropDetail"
-                :tone="ipcDropTone"
-              />
+              <StatCard label="风险流量" :value="formatNumber(stats?.ndpi_risk_flagged ?? 0)" tone="#ef4444" />
             </el-col>
           </el-row>
         </el-card>
       </el-col>
     </el-row>
 
-    <!-- ── 事务洞察 (ClickHouse 聚合) ── -->
+    <!-- ── (3) 事务洞察 (ClickHouse 聚合) ── -->
     <el-row v-if="!insightsDisabled" :gutter="14" class="body-row">
       <el-col :span="24">
         <el-card shadow="never">
@@ -123,29 +182,38 @@
           </template>
 
           <el-row :gutter="14">
+            <el-col :xs="24" :md="6">
+              <StatCard label="DNS 配对" :value="formatNumber(stats?.dns_tx_paired ?? 0)" tone="#22c55e" />
+            </el-col>
+            <el-col :xs="24" :md="6">
+              <StatCard label="DNS 超时" :value="formatNumber(stats?.dns_tx_timeout ?? 0)" tone="#f59e0b" />
+            </el-col>
+            <el-col :xs="24" :md="6">
+              <StatCard label="HTTP 配对" :value="formatNumber(stats?.http_tx_paired ?? 0)" tone="#22c55e" />
+            </el-col>
+            <el-col :xs="24" :md="6">
+              <StatCard label="HTTP 超时" :value="formatNumber(stats?.http_tx_timeout ?? 0)" tone="#f59e0b" />
+            </el-col>
+          </el-row>
+
+          <el-row :gutter="14" style="margin-top: 14px">
             <el-col :xs="24" :md="12">
-              <div class="sub-title">DNS 事务</div>
+              <div class="sub-title">DNS 延迟分布</div>
               <el-row :gutter="10">
                 <el-col :span="6"><el-statistic :value="insights?.dns.total ?? 0" title="总量" /></el-col>
-                <el-col :span="6"><el-statistic :value="insights?.dns.timeouts ?? 0" title="超时" :value-style="{ color: '#f59e0b' }" /></el-col>
                 <el-col :span="6"><el-statistic :value="insights?.dns.p50_ms ?? 0" :precision="1" title="p50 (ms)" /></el-col>
                 <el-col :span="6"><el-statistic :value="insights?.dns.p95_ms ?? 0" :precision="1" title="p95 (ms)" :value-style="{ color: '#ef4444' }" /></el-col>
+                <el-col :span="6"><div class="muted small" style="margin-top: 18px">错误率 {{ ((insights?.dns.error_rate ?? 0) * 100).toFixed(1) }}%</div></el-col>
               </el-row>
-              <div class="muted small" style="margin-top: 6px">
-                错误率 (超时+NXDOMAIN/SERVFAIL): {{ ((insights?.dns.error_rate ?? 0) * 100).toFixed(1) }}%
-              </div>
             </el-col>
             <el-col :xs="24" :md="12">
-              <div class="sub-title">HTTP 事务</div>
+              <div class="sub-title">HTTP 延迟分布</div>
               <el-row :gutter="10">
                 <el-col :span="6"><el-statistic :value="insights?.http.total ?? 0" title="总量" /></el-col>
-                <el-col :span="6"><el-statistic :value="insights?.http.errors ?? 0" title="4xx/5xx" :value-style="{ color: '#ef4444' }" /></el-col>
                 <el-col :span="6"><el-statistic :value="insights?.http.p50_ms ?? 0" :precision="1" title="p50 (ms)" /></el-col>
                 <el-col :span="6"><el-statistic :value="insights?.http.p95_ms ?? 0" :precision="1" title="p95 (ms)" :value-style="{ color: '#ef4444' }" /></el-col>
+                <el-col :span="6"><div class="muted small" style="margin-top: 18px">错误率 {{ ((insights?.http.error_rate ?? 0) * 100).toFixed(1) }}%</div></el-col>
               </el-row>
-              <div class="muted small" style="margin-top: 6px">
-                错误率 (超时+状态码≥4xx): {{ ((insights?.http.error_rate ?? 0) * 100).toFixed(1) }}%
-              </div>
             </el-col>
           </el-row>
 
@@ -180,39 +248,6 @@
         </el-card>
       </el-col>
     </el-row>
-
-    <!-- ── AI 建议卡片 ────────────────────────────────────────────── -->
-    <el-row :gutter="14" class="body-row">
-      <el-col :span="24">
-        <el-card shadow="never">
-          <template #header>
-            <div class="chart-header">
-              <span>AI 深度分析</span>
-              <span class="muted small">点击卡片跳转 AI 助手自动提问</span>
-            </div>
-          </template>
-          <div class="ai-groups">
-            <div v-for="group in aiSuggestionGroups" :key="group.title" class="ai-group">
-              <div class="ai-group-header">
-                <el-icon :size="15"><component :is="group.icon" /></el-icon>
-                <span>{{ group.title }}</span>
-              </div>
-              <div class="ai-group-cards">
-                <div
-                  v-for="card in group.items"
-                  :key="card.label"
-                  class="ai-card"
-                  @click="askAI(card.text)"
-                >
-                  <span class="ai-card-label">{{ card.label }}</span>
-                  <span class="ai-card-text">{{ card.text }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
   </div>
 </template>
 
@@ -227,14 +262,13 @@ import {
   TooltipComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { Connection, DataLine, Share, WarningFilled, Odometer, Tickets } from '@element-plus/icons-vue'
-import { useRouter } from 'vue-router'
+import { Connection, DataLine, Share, WarningFilled } from '@element-plus/icons-vue'
 
 import StatCard from '@/components/StatCard.vue'
 import { useProbeStore } from '@/stores/probe'
 import { ellipsis, formatBitsPerSec, formatBytes, formatNumber, formatRate } from '@/utils/format'
 import { api } from '@/api/client'
-import type { TxInsights } from '@/api/types'
+import type { TxInsights, OverviewStats } from '@/api/types'
 
 echarts.use([
   LineChart,
@@ -246,7 +280,6 @@ echarts.use([
   CanvasRenderer,
 ])
 
-const router = useRouter()
 const store = useProbeStore()
 const stats = computed(() => store.stats)
 const rates = computed(() => store.rates)
@@ -289,42 +322,23 @@ const ipcDropTone = computed(() => {
   return '#22c55e' // green
 })
 
-// ── AI suggestion groups ────────────────────────────────────────────────
-const aiSuggestionGroups = [
-  {
-    title: '整体性能',
-    icon: Odometer,
-    items: [
-      { label: '数据量', text: '当前总共收到了多少数据包和字节？丢弃了多少？IPC丢包率是多少？' },
-      { label: '处理速率', text: '当前的平均处理速率(pps/bps)是多少？各worker的负载均衡情况如何？' },
-      { label: '流统计', text: '当前活跃的流有多少条？过去1小时新建和结束了多少条流？' },
-      { label: '告警概览', text: '当前共产生了多少告警？各级别分布如何？最近有哪些高危告警？' },
-    ],
-  },
-  {
-    title: '协议解析',
-    icon: Connection,
-    items: [
-      { label: '网络层', text: '网络中一共出现了多少个不同的源IP和目的IP？IPv4和IPv6各占多少？' },
-      { label: '传输层', text: '有多少TCP连接和UDP连接？使用最多的目的端口Top10是哪些？' },
-      { label: '应用层', text: 'DNS解析了多少条？HTTP请求有多少？TLS连接有多少？各应用协议(nDPI)分布是什么样的？' },
-      { label: '风险流量', text: '有多少流量被nDPI标记了风险？按风险类别统计分布' },
-    ],
-  },
-  {
-    title: '事务分析',
-    icon: Tickets,
-    items: [
-      { label: 'DNS事务', text: 'DNS事务成功配对了多少？超时了多少？平均DNS响应延迟是多少毫秒？' },
-      { label: 'HTTP事务', text: 'HTTP事务成功配对了多少？平均HTTP响应延迟是多少？状态码分布如何？' },
-      { label: 'TLS握手', text: 'TLS握手延迟分布如何？有没有使用过时TLS版本或弱加密套件的连接？' },
-      { label: '因果链', text: '有没有可疑的攻击链路？比如DNS查询后立即发起连接的关联行为' },
-    ],
-  },
-]
-
-function askAI(question: string) {
-  router.push({ path: '/chat', query: { q: question } })
+// ── overview stats (ClickHouse: network/transport/app layer) ──────────
+const overview = ref<OverviewStats | null>(null)
+const overviewWindow = ref<'5m' | '1h' | '24h'>('1h')
+const overviewWindowLabel = computed(() =>
+  ({ '5m': '5 分钟', '1h': '1 小时', '24h': '24 小时' })[overviewWindow.value],
+)
+async function loadOverviewStats() {
+  try {
+    const data = await api.overviewStats(overviewWindow.value)
+    if (data.disabled) {
+      overview.value = null
+    } else {
+      overview.value = data
+    }
+  } catch (err) {
+    console.warn('overview stats fetch failed', err)
+  }
 }
 
 // ── traffic trend chart ───────────────────────────────────────────────
@@ -481,12 +495,16 @@ async function loadInsights() {
   }
 }
 let insightsTimer: number | null = null
+let overviewTimer: number | null = null
 onMounted(() => {
   void loadInsights()
+  void loadOverviewStats()
   insightsTimer = window.setInterval(() => void loadInsights(), 10_000)
+  overviewTimer = window.setInterval(() => void loadOverviewStats(), 10_000)
 })
 onBeforeUnmount(() => {
   if (insightsTimer != null) window.clearInterval(insightsTimer)
+  if (overviewTimer != null) window.clearInterval(overviewTimer)
 })
 </script>
 
@@ -523,59 +541,5 @@ onBeforeUnmount(() => {
 }
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.ai-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.ai-group-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #555;
-  margin-bottom: 8px;
-}
-.ai-group-cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-}
-@media (max-width: 768px) {
-  .ai-group-cards {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-.ai-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.15s;
-  background: #fafafa;
-}
-.ai-card:hover {
-  border-color: var(--el-color-primary-light-3);
-  background: var(--el-color-primary-light-9);
-  box-shadow: 0 2px 8px rgba(64,158,255,0.08);
-}
-.ai-card-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--el-color-primary);
-}
-.ai-card-text {
-  font-size: 12px;
-  color: #888;
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 </style>

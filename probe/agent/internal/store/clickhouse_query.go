@@ -753,3 +753,66 @@ func (c *ClickHouse) TxInsights(ctx context.Context, window time.Duration) (*Ins
 	}
 	return out, nil
 }
+
+// OverviewStats aggregates network/transport/application layer counts
+// from session_flows over a time window. Used by the dashboard overview page.
+type OverviewStats struct {
+	WindowSeconds int     `json:"window_seconds"`
+	GeneratedAt   string  `json:"generated_at"`
+	UniqueSrcIPs  uint64  `json:"unique_src_ips"`
+	UniqueDstIPs  uint64  `json:"unique_dst_ips"`
+	IPv4Flows     uint64  `json:"ipv4_flows"`
+	IPv6Flows     uint64  `json:"ipv6_flows"`
+	TCPFlows      uint64  `json:"tcp_flows"`
+	UDPFlows      uint64  `json:"udp_flows"`
+	OtherL4Flows  uint64  `json:"other_l4_flows"`
+	UniqueDstPort uint64  `json:"unique_dst_ports"`
+	TotalFlows    uint64  `json:"total_flows"`
+	ClassifiedPct float64 `json:"classified_pct"`
+}
+
+// QueryOverviewStats queries ClickHouse for network/transport/app layer
+// aggregate stats over the last `window`.
+func (c *ClickHouse) QueryOverviewStats(ctx context.Context, window time.Duration) (*OverviewStats, error) {
+	if window <= 0 {
+		window = 1 * time.Hour
+	}
+	now := time.Now()
+	since := now.Add(-window)
+	tID, pID := c.cfg.TenantID, c.cfg.ProbeID
+
+	out := &OverviewStats{
+		WindowSeconds: int(window.Seconds()),
+		GeneratedAt:   now.UTC().Format(time.RFC3339),
+	}
+
+	var classified uint64
+	if err := c.conn.QueryRow(ctx,
+		`SELECT
+		   uniqExact(src_ip)   AS usrc,
+		   uniqExact(dst_ip)   AS udst,
+		   countIf(position(src_ip, ':') = 0) AS ipv4,
+		   countIf(position(src_ip, ':') > 0) AS ipv6,
+		   countIf(protocol = 'TCP')     AS tcp,
+		   countIf(protocol = 'UDP')     AS udp,
+		   countIf(protocol != 'TCP' AND protocol != 'UDP') AS other_l4,
+		   uniqExact(dst_port)           AS uport,
+		   count()                       AS total,
+		   countIf(app_proto != '')      AS classified
+		 FROM siteguard.session_flows
+		 WHERE tenant_id = ? AND probe_id = ? AND timestamp >= ?`,
+		tID, pID, since,
+	).Scan(
+		&out.UniqueSrcIPs, &out.UniqueDstIPs,
+		&out.IPv4Flows, &out.IPv6Flows,
+		&out.TCPFlows, &out.UDPFlows, &out.OtherL4Flows,
+		&out.UniqueDstPort,
+		&out.TotalFlows, &classified,
+	); err != nil {
+		return out, fmt.Errorf("overview stats: %w", err)
+	}
+	if out.TotalFlows > 0 {
+		out.ClassifiedPct = float64(classified) / float64(out.TotalFlows) * 100
+	}
+	return out, nil
+}

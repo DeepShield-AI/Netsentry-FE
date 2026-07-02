@@ -448,3 +448,28 @@ func insightsHandler(ch *store.ClickHouse) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, out)
 	}
 }
+
+// overviewStatsHandler returns network/transport/application layer aggregate
+// stats from session_flows. ?window=1h (default 1h, max 30d).
+func overviewStatsHandler(ch *store.ClickHouse) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ch == nil {
+			chDisabled(w)
+			return
+		}
+		win := 1 * time.Hour
+		if v := r.URL.Query().Get("window"); v != "" {
+			if d, err := time.ParseDuration(v); err == nil && d > 0 && d <= 30*24*time.Hour {
+				win = d
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		out, err := ch.QueryOverviewStats(ctx, win)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}

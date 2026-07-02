@@ -415,6 +415,7 @@ func main() {
 	mux.HandleFunc("/history/icmp", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryICMPSessions))
 	mux.HandleFunc("/history/alerts", historyAlertsHandler(chQuery))
 	mux.HandleFunc("/insights/transactions", insightsHandler(chQuery))
+	mux.HandleFunc("/insights/overview", overviewStatsHandler(chQuery))
 	mux.HandleFunc("/store/stats", storeStatsHandler(st))
 	// Full-traffic PCAP storage (written by the capture sidecar): stats,
 	// segment listing, and per-IP extraction/download.

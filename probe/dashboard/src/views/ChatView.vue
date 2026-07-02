@@ -6,10 +6,25 @@
         <el-icon :size="48" class="empty-icon"><ChatDotRound /></el-icon>
         <h3>SiteGuard AI 分析助手</h3>
         <p class="empty-desc">使用自然语言查询网络流量、告警、协议分布等数据，AI 将调用分析工具为您解答。</p>
-        <div class="suggestions">
-          <el-button v-for="s in suggestions" :key="s" size="small" @click="sendSuggestion(s)">
-            {{ s }}
-          </el-button>
+
+        <div class="suggestion-groups">
+          <div v-for="group in suggestionGroups" :key="group.title" class="suggestion-group">
+            <div class="group-header">
+              <el-icon :size="16"><component :is="group.icon" /></el-icon>
+              <span>{{ group.title }}</span>
+            </div>
+            <div class="group-cards">
+              <div
+                v-for="s in group.items"
+                :key="s.text"
+                class="suggestion-card"
+                @click="sendSuggestion(s.text)"
+              >
+                <span class="card-label">{{ s.label }}</span>
+                <span class="card-text">{{ s.text }}</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -59,9 +74,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted } from 'vue'
-import { ChatDotRound, User, Monitor, Promotion } from '@element-plus/icons-vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref, nextTick } from 'vue'
+import { ChatDotRound, User, Monitor, Promotion, Odometer, Connection, Tickets } from '@element-plus/icons-vue'
 import { api } from '@/api/client'
 
 interface Message {
@@ -69,28 +83,42 @@ interface Message {
   content: string
 }
 
-const route = useRoute()
-const router = useRouter()
 const messages = ref<Message[]>([])
 const input = ref('')
 const loading = ref(false)
 const messagesContainer = ref<HTMLElement | null>(null)
 
-onMounted(() => {
-  const q = route.query.q as string | undefined
-  if (q) {
-    router.replace({ path: '/chat' })
-    input.value = q
-    nextTick(() => send())
-  }
-})
-
-const suggestions = [
-  '最近1小时有哪些安全告警？',
-  '流量最大的Top 10 IP是什么？',
-  '有没有可疑的DNS解析？',
-  '当前协议分布是什么样的？',
-  '分析一下最近的TLS流量风险',
+const suggestionGroups = [
+  {
+    title: '整体性能',
+    icon: Odometer,
+    items: [
+      { label: '数据量', text: '当前总共收到了多少数据包和字节？丢弃了多少？IPC丢包率是多少？' },
+      { label: '处理速率', text: '当前的平均处理速率(pps/bps)是多少？各worker的负载均衡情况如何？' },
+      { label: '流统计', text: '当前活跃的流有多少条？过去1小时新建和结束了多少条流？' },
+      { label: '告警概览', text: '当前共产生了多少告警？各级别分布如何？最近有哪些高危告警？' },
+    ],
+  },
+  {
+    title: '协议解析',
+    icon: Connection,
+    items: [
+      { label: '网络层', text: '网络中一共出现了多少个不同的源IP和目的IP？IPv4和IPv6各占多少？' },
+      { label: '传输层', text: '有多少TCP连接和UDP连接？使用最多的目的端口Top10是哪些？' },
+      { label: '应用层', text: 'DNS解析了多少条？HTTP请求有多少？TLS连接有多少？各应用协议(nDPI)分布是什么样的？' },
+      { label: '风险流量', text: '有多少流量被nDPI标记了风险？按风险类别统计分布' },
+    ],
+  },
+  {
+    title: '事务分析',
+    icon: Tickets,
+    items: [
+      { label: 'DNS事务', text: 'DNS事务成功配对了多少？超时了多少？平均DNS响应延迟是多少毫秒？' },
+      { label: 'HTTP事务', text: 'HTTP事务成功配对了多少？平均HTTP响应延迟是多少？状态码分布如何？' },
+      { label: 'TLS握手', text: 'TLS握手延迟分布如何？有没有使用过时TLS版本或弱加密套件的连接？' },
+      { label: '因果链', text: '有没有可疑的攻击链路？比如DNS查询后立即发起连接的关联行为' },
+    ],
+  },
 ]
 
 function renderMarkdown(text: string): string {
@@ -222,12 +250,66 @@ function clearChat() {
   color: #888;
   margin-bottom: 20px;
 }
-.suggestions {
+.suggestion-groups {
+  width: 100%;
+  max-width: 840px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 4px;
+}
+.suggestion-group {
+  text-align: left;
+}
+.group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #555;
+  margin-bottom: 8px;
+  padding-left: 2px;
+}
+.group-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
-  justify-content: center;
-  max-width: 600px;
+}
+@media (max-width: 768px) {
+  .group-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.suggestion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+  background: #fff;
+}
+.suggestion-card:hover {
+  border-color: var(--el-color-primary-light-3);
+  background: var(--el-color-primary-light-9);
+  box-shadow: 0 2px 8px rgba(64,158,255,0.08);
+}
+.card-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-color-primary);
+}
+.card-text {
+  font-size: 12px;
+  color: #888;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .message {
