@@ -21,7 +21,8 @@ SiteGuard/
 │   ├── dashboard/             # Vue 3 + Element Plus + ECharts — 本地仪表盘 (agent 内置 /ui/ 路由)
 │   └── flowfeat/              # C++ — 离线流特征提取 (PcapPlusPlus + FFTW3)
 │
-├── tool/                      # 预置第三方源码 (离线编译，无需联网)
+├── tool/                      # 工具集
+│   ├── llm/                   #   LLM 智能体工具包 (Go module: tool schemas + API client)
 │   ├── nDPI/                  #   nDPI 4.12 — 深度包协议识别库
 │   ├── PcapPlusPlus/          #   PcapPlusPlus — C++ 数据包解析库
 │   └── zeek/                  #   Zeek 7.0.3 — 深度协议分析引擎（完整源码，离线编译）
@@ -177,6 +178,7 @@ log/
 | `GET /history/tls-sessions` | TLS 会话历史 |
 | `GET /history/icmp-sessions` | ICMP 会话历史 |
 | `GET /history/alerts` | 告警历史查询 |
+| `POST /api/chat` | AI 智能体对话（LLM Function Calling）|
 | `GET /ui/` | Dashboard 页面 |
 
 ### Watchdog (:7090)
@@ -242,7 +244,38 @@ curl -X POST http://localhost:8900/api/suite/app   # 应用层全套测试
 | **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
 | **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
+| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：11 工具自动调用（ClickHouse/tshark/Zeek/PcapPlusPlus）|
 | **Uplink** | Go + WAL | 探针 → Server 数据上传，断线重传，配置同步 |
+
+## AI 智能体 (LLM Agent)
+
+内置安全分析智能体，通过 LLM Function Calling 自动调用 11 个工具函数：
+
+| 类别 | 工具 | 说明 |
+|------|------|------|
+| 数据查询 | `query_sessions` | 按 IP/端口/协议/进程过滤网络会话 |
+| 数据查询 | `query_dns` / `query_http` | DNS/HTTP 会话历史 |
+| 数据查询 | `query_alerts` | 安全告警查询 |
+| 数据查询 | `get_top_talkers` | 流量 Top N 排名 |
+| 数据查询 | `get_protocol_stats` | nDPI 协议分布 |
+| 数据查询 | `get_traffic_stats` | 实时流量统计 |
+| 数据查询 | `get_risk_flows` | nDPI 风险流量 |
+| PCAP 分析 | `analyze_pcap_tshark` | tshark 包级协议解析 |
+| PCAP 分析 | `analyze_pcap_flowfeat` | PcapPlusPlus 流特征提取 |
+| PCAP 分析 | `analyze_pcap_zeek` | Zeek 协议语义分析 |
+
+智能体自动选择工具组合，最多 5 轮工具调用后输出 Markdown 格式分析报告。
+
+配置：
+```yaml
+# config/config.yaml
+llm:
+  endpoint: http://127.0.0.1:8080/v1
+  model: chat/smart/fast
+  api_key: ""
+```
+
+详见 [AI 智能体文档](docs/architecture/ai-agent.md)。
 
 ## Dashboard 取证分析
 

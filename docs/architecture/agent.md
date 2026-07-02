@@ -55,6 +55,7 @@ curl http://localhost:7080/stats
 /api/config                                       # 配置读取 / 下发
 /api/causal/chains                                # 因果链分析
 /api/alert/rules                                  # 告警规则管理
+/api/chat                                         # AI 智能体 (LLM Function Calling, 11 工具)
 /ui/                                              # 内置仪表盘（需 --ui-dir）
 ```
 
