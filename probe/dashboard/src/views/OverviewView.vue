@@ -180,6 +180,39 @@
         </el-card>
       </el-col>
     </el-row>
+
+    <!-- ── AI 建议卡片 ────────────────────────────────────────────── -->
+    <el-row :gutter="14" class="body-row">
+      <el-col :span="24">
+        <el-card shadow="never">
+          <template #header>
+            <div class="chart-header">
+              <span>AI 深度分析</span>
+              <span class="muted small">点击卡片跳转 AI 助手自动提问</span>
+            </div>
+          </template>
+          <div class="ai-groups">
+            <div v-for="group in aiSuggestionGroups" :key="group.title" class="ai-group">
+              <div class="ai-group-header">
+                <el-icon :size="15"><component :is="group.icon" /></el-icon>
+                <span>{{ group.title }}</span>
+              </div>
+              <div class="ai-group-cards">
+                <div
+                  v-for="card in group.items"
+                  :key="card.label"
+                  class="ai-card"
+                  @click="askAI(card.text)"
+                >
+                  <span class="ai-card-label">{{ card.label }}</span>
+                  <span class="ai-card-text">{{ card.text }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </el-card>
+      </el-col>
+    </el-row>
   </div>
 </template>
 
@@ -194,7 +227,8 @@ import {
   TooltipComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { Connection, DataLine, Share, WarningFilled } from '@element-plus/icons-vue'
+import { Connection, DataLine, Share, WarningFilled, Odometer, Tickets } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
 
 import StatCard from '@/components/StatCard.vue'
 import { useProbeStore } from '@/stores/probe'
@@ -212,6 +246,7 @@ echarts.use([
   CanvasRenderer,
 ])
 
+const router = useRouter()
 const store = useProbeStore()
 const stats = computed(() => store.stats)
 const rates = computed(() => store.rates)
@@ -253,6 +288,44 @@ const ipcDropTone = computed(() => {
   if (rate >= 0.001) return '#f59e0b' // ≥0.1% amber
   return '#22c55e' // green
 })
+
+// ── AI suggestion groups ────────────────────────────────────────────────
+const aiSuggestionGroups = [
+  {
+    title: '整体性能',
+    icon: Odometer,
+    items: [
+      { label: '数据量', text: '当前总共收到了多少数据包和字节？丢弃了多少？IPC丢包率是多少？' },
+      { label: '处理速率', text: '当前的平均处理速率(pps/bps)是多少？各worker的负载均衡情况如何？' },
+      { label: '流统计', text: '当前活跃的流有多少条？过去1小时新建和结束了多少条流？' },
+      { label: '告警概览', text: '当前共产生了多少告警？各级别分布如何？最近有哪些高危告警？' },
+    ],
+  },
+  {
+    title: '协议解析',
+    icon: Connection,
+    items: [
+      { label: '网络层', text: '网络中一共出现了多少个不同的源IP和目的IP？IPv4和IPv6各占多少？' },
+      { label: '传输层', text: '有多少TCP连接和UDP连接？使用最多的目的端口Top10是哪些？' },
+      { label: '应用层', text: 'DNS解析了多少条？HTTP请求有多少？TLS连接有多少？各应用协议(nDPI)分布是什么样的？' },
+      { label: '风险流量', text: '有多少流量被nDPI标记了风险？按风险类别统计分布' },
+    ],
+  },
+  {
+    title: '事务分析',
+    icon: Tickets,
+    items: [
+      { label: 'DNS事务', text: 'DNS事务成功配对了多少？超时了多少？平均DNS响应延迟是多少毫秒？' },
+      { label: 'HTTP事务', text: 'HTTP事务成功配对了多少？平均HTTP响应延迟是多少？状态码分布如何？' },
+      { label: 'TLS握手', text: 'TLS握手延迟分布如何？有没有使用过时TLS版本或弱加密套件的连接？' },
+      { label: '因果链', text: '有没有可疑的攻击链路？比如DNS查询后立即发起连接的关联行为' },
+    ],
+  },
+]
+
+function askAI(question: string) {
+  router.push({ path: '/chat', query: { q: question } })
+}
 
 // ── traffic trend chart ───────────────────────────────────────────────
 const trendEl = ref<HTMLElement>()
@@ -450,5 +523,59 @@ onBeforeUnmount(() => {
 }
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ai-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ai-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #555;
+  margin-bottom: 8px;
+}
+.ai-group-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+@media (max-width: 768px) {
+  .ai-group-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+  background: #fafafa;
+}
+.ai-card:hover {
+  border-color: var(--el-color-primary-light-3);
+  background: var(--el-color-primary-light-9);
+  box-shadow: 0 2px 8px rgba(64,158,255,0.08);
+}
+.ai-card-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-color-primary);
+}
+.ai-card-text {
+  font-size: 12px;
+  color: #888;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 </style>
