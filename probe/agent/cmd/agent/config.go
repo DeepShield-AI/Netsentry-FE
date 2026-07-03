@@ -134,16 +134,15 @@ type AgentConfig struct {
 		ScriptsDir string `yaml:"scripts_dir"`
 	} `yaml:"zeek"`
 
-	// LLM configures the large language model endpoint for the AI chat
-	// analysis feature. The agent calls an OpenAI-compatible API.
-	// When uplink_mode is true and uplink is configured, the agent routes
-	// LLM calls through the server's /api/v1/agent/chat proxy using
-	// X-Api-Key authentication instead of direct LLM access.
+	// LLM configures the large language model for AI chat analysis.
+	// Direct mode: agent calls OpenAI-compatible API using endpoint/model/api_key.
+	// Uplink mode (uplink_mode: true): agent routes through server proxy.
+	//   The server decides the model — agent only needs: llm: { uplink_mode: true }
 	LLM struct {
-		Endpoint   string `yaml:"endpoint"` // e.g. http://127.0.0.1:8080/v1 or https://api.openai.com/v1
-		Model      string `yaml:"model"`    // e.g. chat/smart/fast or gpt-4o
-		APIKey     string `yaml:"api_key"`
-		UplinkMode bool   `yaml:"uplink_mode"` // route through server proxy
+		Endpoint   string `yaml:"endpoint"`    // direct mode only
+		Model      string `yaml:"model"`       // direct mode only
+		APIKey     string `yaml:"api_key"`     // direct mode only
+		UplinkMode bool   `yaml:"uplink_mode"` // route through server proxy (no other fields needed)
 	} `yaml:"llm"`
 
 	Store struct {

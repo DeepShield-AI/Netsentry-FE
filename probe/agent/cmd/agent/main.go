@@ -517,9 +517,9 @@ func main() {
 		}
 		getLLMConfig := func() llm.Config {
 			// When uplink_mode is enabled, route LLM calls through the server proxy.
-			// The endpoint is auto-discovered via heartbeat; the model alias
-			// (e.g. "chat/smart/fast") is agent-local config — the gateway
-			// decides which concrete model to use based on the alias.
+			// The endpoint is auto-discovered via heartbeat; the agent does NOT
+			// set the model — the server injects the model alias before forwarding
+			// to the gateway.
 			if cfg.LLM.UplinkMode {
 				endpoint := ""
 				if uplinkManager != nil {
@@ -531,13 +531,14 @@ func main() {
 				if endpoint != "" {
 					return llm.Config{
 						Endpoint: endpoint,
-						Model:    cfg.LLM.Model, // alias like "chat/smart/fast"
+						Model:    "", // server decides the model
 						APIKey:   cfg.ZeroTrace.APIKey,
 						AuthMode: "apikey",
 						AgentID:  cfg.Agent.ProbeID,
 					}
 				}
 			}
+			// Direct mode (no uplink) — agent talks to LLM directly
 			return llm.Config{
 				Endpoint: cfg.LLM.Endpoint,
 				Model:    cfg.LLM.Model,
