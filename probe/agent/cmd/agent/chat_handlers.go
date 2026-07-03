@@ -745,21 +745,29 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 		messages = append(messages, req.Messages...)
 
 		// Tool loop: call LLM → if tool_calls → execute → feed back → repeat
-		const maxRounds = 5
+		const maxRounds = 8
 		var finalContent string
 		for round := 0; round < maxRounds; round++ {
+			slog.Info("chat: LLM call", "round", round, "endpoint", cfg.Endpoint, "model", cfg.Model)
 			resp, err := llm.Call(cfg, messages, llm.Schemas())
 			if err != nil {
+				slog.Error("chat: LLM call failed", "err", err, "round", round)
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "LLM 调用失败: " + err.Error()})
 				return
 			}
 
 			if len(resp.Choices) == 0 {
+				slog.Error("chat: LLM returned empty choices", "round", round)
 				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "LLM 返回空响应"})
 				return
 			}
 
 			assistantMsg := resp.Choices[0].Message
+			slog.Info("chat: LLM response",
+				"round", round,
+				"content_len", len(assistantMsg.Content),
+				"tool_calls", len(assistantMsg.ToolCalls),
+				"finish_reason", resp.Choices[0].FinishReason)
 			messages = append(messages, assistantMsg)
 
 			if len(assistantMsg.ToolCalls) == 0 {
@@ -774,11 +782,25 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 					"args", tc.Function.Arguments,
 					"round", round)
 				result := executor.execute(tc.Function.Name, tc.Function.Arguments)
+				slog.Info("chat: tool result", "tool", tc.Function.Name, "result_len", len(result))
 				messages = append(messages, llm.Message{
 					Role:       "tool",
 					Content:    result,
 					ToolCallID: tc.ID,
 				})
+			}
+		}
+
+		// If loop exhausted without final answer, force one last call without tools
+		if finalContent == "" {
+			slog.Info("chat: forcing final response (max rounds exhausted)")
+			messages = append(messages, llm.Message{
+				Role:    "user",
+				Content: "请根据已收集的工具结果，直接给出最终分析总结。不要再调用工具。",
+			})
+			resp, err := llm.Call(cfg, messages, nil)
+			if err == nil && len(resp.Choices) > 0 {
+				finalContent = resp.Choices[0].Message.Content
 			}
 		}
 
