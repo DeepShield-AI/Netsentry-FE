@@ -229,4 +229,33 @@ var schemas = []map[string]any{
 			},
 		},
 	},
+	// ───── 可视化工具 ─────────────────────────────────────────────────────
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "render_chart",
+			"description": "生成图表可视化。将数据渲染为柱状图、折线图、饼图等。用户请求画图或可视化时调用此工具。传入 ECharts option 格式的 JSON 配置。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"title":      map[string]any{"type": "string", "description": "图表标题"},
+					"chart_type": map[string]any{"type": "string", "enum": []string{"bar", "line", "pie", "scatter"}, "description": "图表类型: bar(柱状图), line(折线图), pie(饼图), scatter(散点图)"},
+					"x_data":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "X轴标签数组（饼图不需要）"},
+					"series": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"name": map[string]any{"type": "string", "description": "系列名称"},
+								"data": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "数据值数组"},
+							},
+						},
+						"description": "数据系列数组，每个系列包含name和data",
+					},
+					"y_label": map[string]any{"type": "string", "description": "Y轴标签（可选）"},
+				},
+				"required": []string{"title", "chart_type", "series"},
+			},
+		},
+	},
 }

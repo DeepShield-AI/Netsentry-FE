@@ -34,7 +34,15 @@
           <el-icon v-else :size="20"><Monitor /></el-icon>
         </div>
         <div class="message-body">
-          <div v-if="msg.role === 'assistant' && msg.thinkingSteps && msg.thinkingSteps.length > 0" class="thinking-process">
+          <!-- Live thinking stream (shown during processing) -->
+          <div v-if="msg.role === 'assistant' && msg.thinkingLive && msg.thinkingSteps && msg.thinkingSteps.length > 0" class="thinking-live">
+            <div v-for="(step, si) in msg.thinkingSteps" :key="si" class="thinking-step" :class="step.type">
+              <span class="step-icon">{{ step.type === 'thinking' ? '💭' : step.type === 'thought' ? '💡' : '🔧' }}</span>
+              <span class="step-text">{{ step.text }}</span>
+            </div>
+          </div>
+          <!-- Collapsed thinking (shown after completion) -->
+          <div v-if="msg.role === 'assistant' && !msg.thinkingLive && msg.thinkingSteps && msg.thinkingSteps.length > 0" class="thinking-process">
             <div class="thinking-toggle" @click="msg.thinkingExpanded = !msg.thinkingExpanded">
               <span class="thinking-icon">{{ msg.thinkingExpanded ? '▼' : '▶' }}</span>
               <span class="thinking-label">思考过程 ({{ msg.thinkingSteps.length }} 步)</span>
@@ -49,6 +57,10 @@
           <div v-if="msg.toolStatus" class="tool-status">{{ msg.toolStatus }}</div>
           <div v-if="msg.role === 'assistant'" class="markdown-body" v-html="renderMarkdown(msg.content)"></div>
           <div v-else class="user-text">{{ msg.content }}</div>
+          <!-- Inline charts -->
+          <div v-if="msg.charts && msg.charts.length > 0" class="chart-container">
+            <div v-for="(chart, ci) in msg.charts" :key="ci" class="chart-item" :ref="el => mountChart(el as HTMLElement, chart)"></div>
+          </div>
         </div>
       </div>
 
@@ -90,10 +102,24 @@
 import { ref, nextTick, watch, onMounted } from 'vue'
 import { ChatDotRound, User, Monitor } from '@element-plus/icons-vue'
 import { api, type ChatStreamEvent } from '@/api/client'
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart, PieChart, ScatterChart } from 'echarts/charts'
+import { TitleComponent, TooltipComponent, GridComponent, LegendComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+
+echarts.use([BarChart, LineChart, PieChart, ScatterChart, TitleComponent, TooltipComponent, GridComponent, LegendComponent, CanvasRenderer])
 
 interface ThinkingStep {
   text: string
   type: 'thinking' | 'thought' | 'tool'
+}
+
+interface ChartConfig {
+  title: string
+  chart_type: 'bar' | 'line' | 'pie' | 'scatter'
+  x_data?: string[]
+  series: { name: string; data: number[] }[]
+  y_label?: string
 }
 
 interface Message {
@@ -102,6 +128,8 @@ interface Message {
   toolStatus?: string
   thinkingSteps?: ThinkingStep[]
   thinkingExpanded?: boolean
+  thinkingLive?: boolean
+  charts?: ChartConfig[]
 }
 
 const STORAGE_KEY = 'sg-chat-history'
@@ -186,6 +214,38 @@ function scrollToBottom() {
   })
 }
 
+function mountChart(el: HTMLElement | null, cfg: ChartConfig) {
+  if (!el || el.dataset.rendered) return
+  el.dataset.rendered = '1'
+  nextTick(() => {
+    const chart = echarts.init(el)
+    const option: any = {
+      title: { text: cfg.title, left: 'center', textStyle: { fontSize: 14 } },
+      tooltip: { trigger: cfg.chart_type === 'pie' ? 'item' : 'axis' },
+      grid: { left: 60, right: 20, bottom: 40, top: 50 },
+    }
+    if (cfg.chart_type === 'pie') {
+      option.series = cfg.series.map(s => ({
+        type: 'pie',
+        radius: '60%',
+        data: s.data.map((v, i) => ({ value: v, name: cfg.x_data?.[i] || `${i}` })),
+      }))
+      option.legend = { bottom: 0 }
+    } else {
+      option.xAxis = { type: 'category', data: cfg.x_data || [], axisLabel: { rotate: cfg.x_data && cfg.x_data.length > 8 ? 30 : 0 } }
+      option.yAxis = { type: 'value', name: cfg.y_label || '' }
+      option.series = cfg.series.map(s => ({
+        name: s.name,
+        type: cfg.chart_type,
+        data: s.data,
+        smooth: cfg.chart_type === 'line',
+      }))
+      if (cfg.series.length > 1) option.legend = { top: 25 }
+    }
+    chart.setOption(option)
+  })
+}
+
 async function send() {
   const text = input.value.trim()
   if (!text || loading.value) return
@@ -198,7 +258,7 @@ async function send() {
 
   // Add a placeholder assistant message for progressive rendering
   const assistantIdx = messages.value.length
-  messages.value.push({ role: 'assistant', content: '', toolStatus: '' })
+  messages.value.push({ role: 'assistant', content: '', toolStatus: '', thinkingLive: true })
 
   try {
     const history = messages.value
@@ -223,7 +283,7 @@ async function send() {
         case 'tool_start': {
           msg.toolStatus = `🔧 ${ev.tool}...`
           let detail = `调用 ${ev.tool}`
-          if (ev.args && ev.args !== '{}') {
+          if (ev.args && ev.args !== '{}' && ev.tool !== 'render_chart') {
             try {
               const parsed = JSON.parse(ev.args)
               if (parsed.sql) detail += `\n${parsed.sql}`
@@ -236,21 +296,34 @@ async function send() {
         }
         case 'tool_done': {
           msg.toolStatus = `✓ ${ev.tool} 完成`
-          if (ev.preview) {
+          if (ev.preview && ev.tool !== 'render_chart') {
             msg.thinkingSteps.push({ text: `返回: ${ev.preview}`, type: 'thinking' })
           }
           scrollToBottom()
           break
         }
+        case 'chart': {
+          try {
+            const cfg = JSON.parse(ev.config) as ChartConfig
+            if (!msg.charts) msg.charts = []
+            msg.charts.push(cfg)
+          } catch { /* skip malformed chart */ }
+          scrollToBottom()
+          break
+        }
         case 'delta':
+          // Switch from live thinking to collapsed on first content
+          if (msg.thinkingLive) msg.thinkingLive = false
           msg.toolStatus = ''
           msg.content += ev.content
           scrollToBottom()
           break
         case 'done':
+          msg.thinkingLive = false
           msg.toolStatus = ''
           break
         case 'error':
+          msg.thinkingLive = false
           msg.content = `**错误**: ${ev.message}`
           msg.toolStatus = ''
           break
@@ -435,6 +508,34 @@ function clearChat() {
   line-height: 1.7;
 }
 
+.thinking-live {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, #f0f9ff 0%, #f5f3ff 100%);
+  border: 1px solid #e0e7ff;
+  border-radius: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  animation: fadeIn 0.3s ease;
+}
+.thinking-live .thinking-step {
+  animation: slideIn 0.3s ease;
+}
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.chart-container {
+  margin-top: 12px;
+}
+.chart-item {
+  width: 100%;
+  height: 320px;
+  margin-bottom: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+}
 .thinking-process {
   margin-bottom: 8px;
   border: 1px solid #e5e7eb;

@@ -74,6 +74,8 @@ func (te *toolExecutor) execute(name, argsJSON string) string {
 		return te.listTables(args)
 	case "list_pcap_segments":
 		return te.listPcapSegments(args)
+	case "render_chart":
+		return `{"status":"chart_rendered","message":"图表已发送到前端渲染"}`
 	default:
 		return fmt.Sprintf(`{"error":"unknown tool: %s"}`, name)
 	}
@@ -892,6 +894,10 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 				preview = preview[:500] + "..."
 			}
 			sendSSE(map[string]any{"type": "tool_done", "tool": tc.Function.Name, "result_len": len(result), "preview": preview})
+			// Emit chart event for render_chart tool
+			if tc.Function.Name == "render_chart" {
+				sendSSE(map[string]any{"type": "chart", "config": tc.Function.Arguments})
+			}
 			messages = append(messages, llm.Message{
 				Role:       "tool",
 				Content:    result,
