@@ -405,6 +405,18 @@ func (m *Manager) Status() UplinkStatus {
 	return st
 }
 
+// LLMEndpoint returns the server-pushed LLM proxy URL from the last heartbeat,
+// or empty string if uplink is not connected or no endpoint was pushed.
+func (m *Manager) LLMEndpoint() string {
+	m.mu.Lock()
+	hb := m.heartbeat
+	m.mu.Unlock()
+	if hb == nil {
+		return ""
+	}
+	return hb.LLMEndpoint()
+}
+
 // heartbeatWatcher monitors the heartbeat goroutine and records last success.
 func (m *Manager) heartbeatWatcher(ctx context.Context, hb *Heartbeat) {
 	ticker := time.NewTicker(1 * time.Second)

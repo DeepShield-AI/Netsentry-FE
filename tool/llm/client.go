@@ -46,6 +46,8 @@ type Config struct {
 	Endpoint string `json:"endpoint" yaml:"endpoint"` // e.g. http://127.0.0.1:8080/v1
 	Model    string `json:"model" yaml:"model"`       // e.g. chat/smart/fast
 	APIKey   string `json:"api_key" yaml:"api_key"`
+	AuthMode string `json:"auth_mode" yaml:"auth_mode"` // "bearer" (default) or "apikey" (X-Api-Key header for uplink)
+	AgentID  string `json:"agent_id" yaml:"agent_id"`   // sent as X-Agent-Id when auth_mode=apikey
 }
 
 // ───── System Prompt ─────────────────────────────────────────────────────
@@ -126,7 +128,14 @@ func Call(cfg Config, messages []Message, tools []map[string]any) (*CompletionRe
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		if strings.EqualFold(cfg.AuthMode, "apikey") {
+			req.Header.Set("X-Api-Key", cfg.APIKey)
+			if cfg.AgentID != "" {
+				req.Header.Set("X-Agent-Id", cfg.AgentID)
+			}
+		} else {
+			req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		}
 	}
 
 	client := &http.Client{Timeout: 120 * time.Second}

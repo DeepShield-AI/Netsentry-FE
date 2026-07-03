@@ -136,10 +136,14 @@ type AgentConfig struct {
 
 	// LLM configures the large language model endpoint for the AI chat
 	// analysis feature. The agent calls an OpenAI-compatible API.
+	// When uplink_mode is true and uplink is configured, the agent routes
+	// LLM calls through the server's /api/v1/agent/chat proxy using
+	// X-Api-Key authentication instead of direct LLM access.
 	LLM struct {
-		Endpoint string `yaml:"endpoint"` // e.g. http://127.0.0.1:8080/v1 or https://api.openai.com/v1
-		Model    string `yaml:"model"`    // e.g. chat/smart/fast or gpt-4o
-		APIKey   string `yaml:"api_key"`
+		Endpoint   string `yaml:"endpoint"` // e.g. http://127.0.0.1:8080/v1 or https://api.openai.com/v1
+		Model      string `yaml:"model"`    // e.g. chat/smart/fast or gpt-4o
+		APIKey     string `yaml:"api_key"`
+		UplinkMode bool   `yaml:"uplink_mode"` // route through server proxy
 	} `yaml:"llm"`
 
 	Store struct {

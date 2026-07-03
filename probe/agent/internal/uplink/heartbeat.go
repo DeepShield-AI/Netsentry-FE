@@ -31,6 +31,7 @@ type Heartbeat struct {
 	client      *Client
 	agentID     uint32
 	http        *http.Client
+	llmEndpoint string // server-pushed LLM proxy URL
 	lastSuccess time.Time
 	lastError   string
 	mu          sync.Mutex
@@ -83,8 +84,9 @@ type heartbeatRequest struct {
 }
 
 type heartbeatResponse struct {
-	ServerTime    int64 `json:"server_time"`
-	ConfigChanged bool  `json:"config_changed"`
+	ServerTime    int64  `json:"server_time"`
+	ConfigChanged bool   `json:"config_changed"`
+	LLMEndpoint   string `json:"llm_endpoint,omitempty"`
 }
 
 // Register performs the initial registration with the server. On success,
@@ -212,26 +214,45 @@ func (h *Heartbeat) sendHeartbeat(ctx context.Context) {
 	h.mu.Unlock()
 
 	var hbResp heartbeatResponse
-	if err := json.NewDecoder(resp.Body).Decode(&hbResp); err == nil && hbResp.ConfigChanged {
-		slog.Info("uplink: config changed flag received", "server_time", hbResp.ServerTime)
-		// Trigger hot config update if ConfigSync is attached.
-		h.mu.Lock()
-		cs := h.configSync
-		h.mu.Unlock()
-		if cs != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				if err := cs.FetchAndApply(ctx, h.agentID); err != nil {
-					slog.Warn("uplink: config sync failed", "err", err)
-				}
-			}()
+	if err := json.NewDecoder(resp.Body).Decode(&hbResp); err == nil {
+		// Store server-pushed LLM endpoint for auto-discovery
+		if hbResp.LLMEndpoint != "" {
+			h.mu.Lock()
+			if h.llmEndpoint != hbResp.LLMEndpoint {
+				slog.Info("uplink: LLM endpoint updated", "endpoint", hbResp.LLMEndpoint)
+				h.llmEndpoint = hbResp.LLMEndpoint
+			}
+			h.mu.Unlock()
+		}
+
+		if hbResp.ConfigChanged {
+			slog.Info("uplink: config changed flag received", "server_time", hbResp.ServerTime)
+			// Trigger hot config update if ConfigSync is attached.
+			h.mu.Lock()
+			cs := h.configSync
+			h.mu.Unlock()
+			if cs != nil {
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					if err := cs.FetchAndApply(ctx, h.agentID); err != nil {
+						slog.Warn("uplink: config sync failed", "err", err)
+					}
+				}()
+			}
 		}
 	}
 }
 
 // AgentID returns the allocated agent ID (0 until registration succeeds).
 func (h *Heartbeat) AgentID() uint32 { return h.agentID }
+
+// LLMEndpoint returns the server-pushed LLM proxy URL, or empty if not yet received.
+func (h *Heartbeat) LLMEndpoint() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.llmEndpoint
+}
 
 // LastSuccess returns the time of the last successful heartbeat.
 func (h *Heartbeat) LastSuccess() time.Time {
