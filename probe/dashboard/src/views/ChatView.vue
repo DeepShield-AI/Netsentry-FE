@@ -34,9 +34,21 @@
           <el-icon v-else :size="20"><Monitor /></el-icon>
         </div>
         <div class="message-body">
+          <div v-if="msg.role === 'assistant' && msg.thinkingSteps && msg.thinkingSteps.length > 0" class="thinking-process">
+            <div class="thinking-toggle" @click="msg.thinkingExpanded = !msg.thinkingExpanded">
+              <span class="thinking-icon">{{ msg.thinkingExpanded ? '▼' : '▶' }}</span>
+              <span class="thinking-label">思考过程 ({{ msg.thinkingSteps.length }} 步)</span>
+            </div>
+            <div v-if="msg.thinkingExpanded" class="thinking-steps">
+              <div v-for="(step, si) in msg.thinkingSteps" :key="si" class="thinking-step" :class="step.type">
+                <span class="step-icon">{{ step.type === 'thinking' ? '💭' : step.type === 'thought' ? '💡' : '🔧' }}</span>
+                <span class="step-text">{{ step.text }}</span>
+              </div>
+            </div>
+          </div>
+          <div v-if="msg.toolStatus" class="tool-status">{{ msg.toolStatus }}</div>
           <div v-if="msg.role === 'assistant'" class="markdown-body" v-html="renderMarkdown(msg.content)"></div>
           <div v-else class="user-text">{{ msg.content }}</div>
-          <div v-if="msg.toolStatus" class="tool-status">{{ msg.toolStatus }}</div>
         </div>
       </div>
 
@@ -76,13 +88,20 @@
 
 <script setup lang="ts">
 import { ref, nextTick } from 'vue'
-import { ChatDotRound, User, Monitor, Promotion, Odometer, Connection, Tickets } from '@element-plus/icons-vue'
+import { ChatDotRound, User, Monitor } from '@element-plus/icons-vue'
 import { api, type ChatStreamEvent } from '@/api/client'
+
+interface ThinkingStep {
+  text: string
+  type: 'thinking' | 'thought' | 'tool'
+}
 
 interface Message {
   role: 'user' | 'assistant'
   content: string
   toolStatus?: string
+  thinkingSteps?: ThinkingStep[]
+  thinkingExpanded?: boolean
 }
 
 const messages = ref<Message[]>([])
@@ -91,38 +110,7 @@ const loading = ref(false)
 const streamStarted = ref(false)
 const messagesContainer = ref<HTMLElement | null>(null)
 
-const suggestionGroups = [
-  {
-    title: '整体性能',
-    icon: Odometer,
-    items: [
-      { label: '数据量', text: '当前总共收到了多少数据包和字节？丢弃了多少？IPC丢包率是多少？' },
-      { label: '处理速率', text: '当前的平均处理速率(pps/bps)是多少？各worker的负载均衡情况如何？' },
-      { label: '流统计', text: '当前活跃的流有多少条？过去1小时新建和结束了多少条流？' },
-      { label: '告警概览', text: '当前共产生了多少告警？各级别分布如何？最近有哪些高危告警？' },
-    ],
-  },
-  {
-    title: '协议解析',
-    icon: Connection,
-    items: [
-      { label: '网络层', text: '网络中一共出现了多少个不同的源IP和目的IP？IPv4和IPv6各占多少？' },
-      { label: '传输层', text: '有多少TCP连接和UDP连接？使用最多的目的端口Top10是哪些？' },
-      { label: '应用层', text: 'DNS解析了多少条？HTTP请求有多少？TLS连接有多少？各应用协议(nDPI)分布是什么样的？' },
-      { label: '风险流量', text: '有多少流量被nDPI标记了风险？按风险类别统计分布' },
-    ],
-  },
-  {
-    title: '事务分析',
-    icon: Tickets,
-    items: [
-      { label: 'DNS事务', text: 'DNS事务成功配对了多少？超时了多少？平均DNS响应延迟是多少毫秒？' },
-      { label: 'HTTP事务', text: 'HTTP事务成功配对了多少？平均HTTP响应延迟是多少？状态码分布如何？' },
-      { label: 'TLS握手', text: 'TLS握手延迟分布如何？有没有使用过时TLS版本或弱加密套件的连接？' },
-      { label: '因果链', text: '有没有可疑的攻击链路？比如DNS查询后立即发起连接的关联行为' },
-    ],
-  },
-]
+const suggestionGroups: { title: string; icon: any; items: { label: string; text: string }[] }[] = []
 
 function renderMarkdown(text: string): string {
   if (!text) return ''
@@ -200,9 +188,20 @@ async function send() {
     await api.chatStream(history, (ev: ChatStreamEvent) => {
       streamStarted.value = true
       const msg = messages.value[assistantIdx]
+      if (!msg.thinkingSteps) msg.thinkingSteps = []
       switch (ev.type) {
+        case 'thinking':
+          msg.toolStatus = `💭 ${ev.content}`
+          msg.thinkingSteps.push({ text: ev.content, type: 'thinking' })
+          scrollToBottom()
+          break
+        case 'thought':
+          msg.thinkingSteps.push({ text: ev.content, type: 'thought' })
+          scrollToBottom()
+          break
         case 'tool_start':
-          msg.toolStatus = `🔧 调用 ${ev.tool}...`
+          msg.toolStatus = `🔧 ${ev.tool}...`
+          msg.thinkingSteps.push({ text: `调用 ${ev.tool}`, type: 'tool' })
           scrollToBottom()
           break
         case 'tool_done':
@@ -401,10 +400,60 @@ function clearChat() {
   line-height: 1.7;
 }
 
+.thinking-process {
+  margin-bottom: 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.thinking-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #f9fafb;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12px;
+  color: #6b7280;
+}
+.thinking-toggle:hover {
+  background: #f3f4f6;
+}
+.thinking-icon {
+  font-size: 10px;
+}
+.thinking-label {
+  font-weight: 500;
+}
+.thinking-steps {
+  padding: 8px 10px;
+  background: #fafafa;
+  border-top: 1px solid #e5e7eb;
+}
+.thinking-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 12px;
+  color: #4b5563;
+  line-height: 1.5;
+}
+.thinking-step.thought {
+  color: #7c3aed;
+  font-style: italic;
+}
+.thinking-step.tool {
+  color: #0369a1;
+}
+.step-icon {
+  flex-shrink: 0;
+}
 .tool-status {
   font-size: 12px;
   color: #8b5cf6;
-  margin-top: 6px;
+  margin-bottom: 6px;
   padding: 4px 8px;
   background: #f5f3ff;
   border-radius: 4px;

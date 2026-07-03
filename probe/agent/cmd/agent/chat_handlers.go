@@ -850,6 +850,12 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 
 	const maxRounds = 8
 	for round := 0; round < maxRounds; round++ {
+		if round == 0 {
+			sendSSE(map[string]string{"type": "thinking", "content": "正在分析问题..."})
+		} else {
+			sendSSE(map[string]string{"type": "thinking", "content": "正在综合分析结果..."})
+		}
+
 		resp, err := llm.Call(cfg, messages, llm.Schemas())
 		if err != nil {
 			sendSSE(map[string]string{"type": "error", "message": "LLM 调用失败: " + err.Error()})
@@ -865,9 +871,15 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 
 		if len(assistantMsg.ToolCalls) == 0 {
 			// Final answer — stream content in chunks for progressive rendering
+			sendSSE(map[string]string{"type": "thinking", "content": "生成回答中..."})
 			streamContent(w, flusher, assistantMsg.Content)
 			sendSSE(map[string]string{"type": "done"})
 			return
+		}
+
+		// Send intermediate thinking if the assistant provided reasoning content
+		if assistantMsg.Content != "" {
+			sendSSE(map[string]string{"type": "thought", "content": assistantMsg.Content})
 		}
 
 		// Execute tools with progress events
@@ -884,6 +896,7 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 	}
 
 	// Exhausted rounds — force final answer
+	sendSSE(map[string]string{"type": "thinking", "content": "正在生成最终总结..."})
 	messages = append(messages, llm.Message{
 		Role:    "user",
 		Content: "请根据已收集的工具结果，直接给出最终分析总结。不要再调用工具。",
