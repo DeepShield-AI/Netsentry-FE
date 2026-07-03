@@ -591,6 +591,12 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 				MaxRows      int    `yaml:"max_rows"`
 			} `yaml:"pull"`
 		} `yaml:"zerotrace"`
+		LLM struct {
+			Endpoint   string `yaml:"endpoint"`
+			Model      string `yaml:"model"`
+			APIKey     string `yaml:"api_key"`
+			UplinkMode bool   `yaml:"uplink_mode"`
+		} `yaml:"llm"`
 	}
 	if err := yaml.Unmarshal(data, &u); err != nil {
 		return cfg, fmt.Errorf("parse unified config: %w", err)
@@ -770,6 +776,19 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.ZeroTrace.Pull.MaxRows > 0 {
 		cfg.ZeroTrace.Pull.MaxRows = u.ZeroTrace.Pull.MaxRows
+	}
+	// LLM
+	if u.LLM.Endpoint != "" {
+		cfg.LLM.Endpoint = u.LLM.Endpoint
+	}
+	if u.LLM.Model != "" {
+		cfg.LLM.Model = u.LLM.Model
+	}
+	if u.LLM.APIKey != "" {
+		cfg.LLM.APIKey = u.LLM.APIKey
+	}
+	if u.LLM.UplinkMode {
+		cfg.LLM.UplinkMode = true
 	}
 	return cfg, nil
 }

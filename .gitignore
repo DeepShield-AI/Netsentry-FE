@@ -55,3 +55,4 @@ site/
 *.key
 probe/agent/agent
 probe/watchdog/watchdog
+probe/agent/agent

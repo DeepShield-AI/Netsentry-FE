@@ -217,6 +217,7 @@ function clearChat() {
   height: calc(100vh - 120px);
   max-width: 900px;
   margin: 0 auto;
+  color: #333;
 }
 
 .messages-container {

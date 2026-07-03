@@ -1,7 +1,7 @@
 /* Minimal global styles. Element Plus brings the rest. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --sg-sidebar-bg: #001529;
   --sg-sidebar-fg: #e5e7eb;
   --sg-sidebar-fg-muted: #9ca3af;
