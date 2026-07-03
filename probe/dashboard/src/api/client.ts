@@ -344,13 +344,52 @@ export const api = {
   causalChain: (txId: number, depth = 10) =>
     getJSON<CausalChain>(`/causal/chain?tx_id=${txId}&depth=${depth}`),
 
-  // ── AI Chat API ───────────────────────────────────────────────
+  // ── AI Chat API (SSE streaming) ────────────────────────────────
   chat: (messages: { role: string; content: string }[]) =>
     getJSON<{ content: string }>('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ messages }),
     }),
+
+  chatStream: (messages: { role: string; content: string }[], onEvent: (ev: ChatStreamEvent) => void): Promise<void> => {
+    return fetch(`${BASE}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages, stream: true }),
+    }).then(async (res) => {
+      if (!res.ok) {
+        const text = await res.text()
+        onEvent({ type: 'error', message: `HTTP ${res.status}: ${text}` })
+        return
+      }
+      const reader = res.body!.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop()! // keep incomplete line
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const ev = JSON.parse(line.slice(6)) as ChatStreamEvent
+              onEvent(ev)
+            } catch { /* skip malformed */ }
+          }
+        }
+      }
+    })
+  },
 }
+
+export type ChatStreamEvent =
+  | { type: 'tool_start'; tool: string; args: string }
+  | { type: 'tool_done'; tool: string; result_len: number }
+  | { type: 'delta'; content: string }
+  | { type: 'done' }
+  | { type: 'error'; message: string }
 
 export type Api = typeof api

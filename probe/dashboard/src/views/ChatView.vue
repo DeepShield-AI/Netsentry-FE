@@ -36,10 +36,11 @@
         <div class="message-body">
           <div v-if="msg.role === 'assistant'" class="markdown-body" v-html="renderMarkdown(msg.content)"></div>
           <div v-else class="user-text">{{ msg.content }}</div>
+          <div v-if="msg.toolStatus" class="tool-status">{{ msg.toolStatus }}</div>
         </div>
       </div>
 
-      <div v-if="loading" class="message assistant">
+      <div v-if="loading && !streamStarted" class="message assistant">
         <div class="message-avatar">
           <el-icon :size="20"><Monitor /></el-icon>
         </div>
@@ -76,16 +77,18 @@
 <script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { ChatDotRound, User, Monitor, Promotion, Odometer, Connection, Tickets } from '@element-plus/icons-vue'
-import { api } from '@/api/client'
+import { api, type ChatStreamEvent } from '@/api/client'
 
 interface Message {
   role: 'user' | 'assistant'
   content: string
+  toolStatus?: string
 }
 
 const messages = ref<Message[]>([])
 const input = ref('')
 const loading = ref(false)
+const streamStarted = ref(false)
 const messagesContainer = ref<HTMLElement | null>(null)
 
 const suggestionGroups = [
@@ -181,19 +184,54 @@ async function send() {
   messages.value.push({ role: 'user', content: text })
   input.value = ''
   loading.value = true
+  streamStarted.value = false
   scrollToBottom()
 
+  // Add a placeholder assistant message for progressive rendering
+  const assistantIdx = messages.value.length
+  messages.value.push({ role: 'assistant', content: '', toolStatus: '' })
+
   try {
-    // Send full conversation history (last 20 messages max to keep context manageable)
-    const history = messages.value.slice(-20)
-    const resp = await api.chat(history)
-    messages.value.push({ role: 'assistant', content: resp.content || '（无响应内容）' })
+    const history = messages.value
+      .slice(0, assistantIdx)
+      .filter(m => m.role === 'user' || (m.role === 'assistant' && m.content))
+      .slice(-20)
+
+    await api.chatStream(history, (ev: ChatStreamEvent) => {
+      streamStarted.value = true
+      const msg = messages.value[assistantIdx]
+      switch (ev.type) {
+        case 'tool_start':
+          msg.toolStatus = `🔧 调用 ${ev.tool}...`
+          scrollToBottom()
+          break
+        case 'tool_done':
+          msg.toolStatus = `✓ ${ev.tool} 完成`
+          scrollToBottom()
+          break
+        case 'delta':
+          msg.toolStatus = ''
+          msg.content += ev.content
+          scrollToBottom()
+          break
+        case 'done':
+          msg.toolStatus = ''
+          break
+        case 'error':
+          msg.content = `**错误**: ${ev.message}`
+          msg.toolStatus = ''
+          break
+      }
+    })
+
+    // If still empty after stream ends
+    if (!messages.value[assistantIdx].content) {
+      messages.value[assistantIdx].content = '（无响应内容）'
+    }
   } catch (err: any) {
     const errMsg = err?.message || String(err)
-    messages.value.push({
-      role: 'assistant',
-      content: `**错误**: ${errMsg}\n\n请检查 LLM 配置（config.yaml → llm 段）是否正确设置。`,
-    })
+    messages.value[assistantIdx].content = `**错误**: ${errMsg}\n\n请检查 LLM 配置（config.yaml → llm 段）是否正确设置。`
+    messages.value[assistantIdx].toolStatus = ''
   } finally {
     loading.value = false
     scrollToBottom()
@@ -363,6 +401,16 @@ function clearChat() {
   line-height: 1.7;
 }
 
+.tool-status {
+  font-size: 12px;
+  color: #8b5cf6;
+  margin-top: 6px;
+  padding: 4px 8px;
+  background: #f5f3ff;
+  border-radius: 4px;
+  display: inline-block;
+  animation: fadeIn 0.2s ease;
+}
 .thinking {
   display: flex;
   align-items: center;

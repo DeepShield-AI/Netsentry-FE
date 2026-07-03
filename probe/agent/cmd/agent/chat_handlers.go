@@ -725,6 +725,7 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 
 		var req struct {
 			Messages []llm.Message `json:"messages"`
+			Stream   bool          `json:"stream"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
@@ -736,6 +737,12 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 				"error": "LLM 未配置。请在 config.yaml 中设置 llm.endpoint",
 			})
+			return
+		}
+
+		// SSE streaming mode
+		if req.Stream {
+			handleChatStream(w, r, cfg, req.Messages, executor)
 			return
 		}
 
@@ -807,5 +814,104 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 		writeJSON(w, http.StatusOK, map[string]any{
 			"content": finalContent,
 		})
+	}
+}
+
+// handleChatStream implements SSE streaming for the chat tool loop.
+// Events:
+//   - {"type":"tool_start","tool":"name","args":"..."}
+//   - {"type":"tool_done","tool":"name","result_len":N}
+//   - {"type":"delta","content":"..."} (streamed LLM tokens)
+//   - {"type":"done"}
+//   - {"type":"error","message":"..."}
+func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, userMessages []llm.Message, executor *toolExecutor) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming not supported"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	sendSSE := func(data any) {
+		b, _ := json.Marshal(data)
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		flusher.Flush()
+	}
+
+	messages := make([]llm.Message, 0, len(userMessages)+1)
+	messages = append(messages, llm.Message{Role: "system", Content: llm.SystemPrompt})
+	messages = append(messages, userMessages...)
+
+	const maxRounds = 8
+	for round := 0; round < maxRounds; round++ {
+		resp, err := llm.Call(cfg, messages, llm.Schemas())
+		if err != nil {
+			sendSSE(map[string]string{"type": "error", "message": "LLM 调用失败: " + err.Error()})
+			return
+		}
+		if len(resp.Choices) == 0 {
+			sendSSE(map[string]string{"type": "error", "message": "LLM 返回空响应"})
+			return
+		}
+
+		assistantMsg := resp.Choices[0].Message
+		messages = append(messages, assistantMsg)
+
+		if len(assistantMsg.ToolCalls) == 0 {
+			// Final answer — stream content in chunks for progressive rendering
+			streamContent(w, flusher, assistantMsg.Content)
+			sendSSE(map[string]string{"type": "done"})
+			return
+		}
+
+		// Execute tools with progress events
+		for _, tc := range assistantMsg.ToolCalls {
+			sendSSE(map[string]any{"type": "tool_start", "tool": tc.Function.Name, "args": tc.Function.Arguments})
+			result := executor.execute(tc.Function.Name, tc.Function.Arguments)
+			sendSSE(map[string]any{"type": "tool_done", "tool": tc.Function.Name, "result_len": len(result)})
+			messages = append(messages, llm.Message{
+				Role:       "tool",
+				Content:    result,
+				ToolCallID: tc.ID,
+			})
+		}
+	}
+
+	// Exhausted rounds — force final answer
+	messages = append(messages, llm.Message{
+		Role:    "user",
+		Content: "请根据已收集的工具结果，直接给出最终分析总结。不要再调用工具。",
+	})
+	resp, err := llm.Call(cfg, messages, nil)
+	if err == nil && len(resp.Choices) > 0 {
+		streamContent(w, flusher, resp.Choices[0].Message.Content)
+	}
+	sendSSE(map[string]string{"type": "done"})
+}
+
+// streamContent sends content in small chunks as SSE delta events for
+// progressive rendering in the browser.
+func streamContent(w http.ResponseWriter, flusher http.Flusher, content string) {
+	if content == "" {
+		return
+	}
+	// Send in ~80-char chunks to give progressive rendering feel
+	const chunkSize = 80
+	runes := []rune(content)
+	for i := 0; i < len(runes); i += chunkSize {
+		end := i + chunkSize
+		if end > len(runes) {
+			end = len(runes)
+		}
+		chunk := string(runes[i:end])
+		b, _ := json.Marshal(map[string]string{"type": "delta", "content": chunk})
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		flusher.Flush()
 	}
 }
