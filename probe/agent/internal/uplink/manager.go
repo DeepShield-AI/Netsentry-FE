@@ -417,18 +417,6 @@ func (m *Manager) LLMEndpoint() string {
 	return hb.LLMEndpoint()
 }
 
-// LLMModel returns the server-pushed model name from the last heartbeat,
-// or empty string if not yet received.
-func (m *Manager) LLMModel() string {
-	m.mu.Lock()
-	hb := m.heartbeat
-	m.mu.Unlock()
-	if hb == nil {
-		return ""
-	}
-	return hb.LLMModel()
-}
-
 // heartbeatWatcher monitors the heartbeat goroutine and records last success.
 func (m *Manager) heartbeatWatcher(ctx context.Context, hb *Heartbeat) {
 	ticker := time.NewTicker(1 * time.Second)

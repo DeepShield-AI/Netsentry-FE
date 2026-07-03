@@ -32,7 +32,6 @@ type Heartbeat struct {
 	agentID     uint32
 	http        *http.Client
 	llmEndpoint string // server-pushed LLM proxy URL
-	llmModel    string // server-pushed LLM model name
 	lastSuccess time.Time
 	lastError   string
 	mu          sync.Mutex
@@ -88,7 +87,6 @@ type heartbeatResponse struct {
 	ServerTime    int64  `json:"server_time"`
 	ConfigChanged bool   `json:"config_changed"`
 	LLMEndpoint   string `json:"llm_endpoint,omitempty"`
-	LLMModel      string `json:"llm_model,omitempty"`
 }
 
 // Register performs the initial registration with the server. On success,
@@ -217,13 +215,12 @@ func (h *Heartbeat) sendHeartbeat(ctx context.Context) {
 
 	var hbResp heartbeatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&hbResp); err == nil {
-		// Store server-pushed LLM config for auto-discovery
-		if hbResp.LLMEndpoint != "" || hbResp.LLMModel != "" {
+		// Store server-pushed LLM endpoint for auto-discovery
+		if hbResp.LLMEndpoint != "" {
 			h.mu.Lock()
-			if h.llmEndpoint != hbResp.LLMEndpoint || h.llmModel != hbResp.LLMModel {
-				slog.Info("uplink: LLM config updated", "endpoint", hbResp.LLMEndpoint, "model", hbResp.LLMModel)
+			if h.llmEndpoint != hbResp.LLMEndpoint {
+				slog.Info("uplink: LLM endpoint updated", "endpoint", hbResp.LLMEndpoint)
 				h.llmEndpoint = hbResp.LLMEndpoint
-				h.llmModel = hbResp.LLMModel
 			}
 			h.mu.Unlock()
 		}
@@ -255,13 +252,6 @@ func (h *Heartbeat) LLMEndpoint() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.llmEndpoint
-}
-
-// LLMModel returns the server-pushed model name, or empty if not yet received.
-func (h *Heartbeat) LLMModel() string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.llmModel
 }
 
 // LastSuccess returns the time of the last successful heartbeat.
