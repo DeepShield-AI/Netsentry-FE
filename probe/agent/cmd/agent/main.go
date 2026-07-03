@@ -517,20 +517,26 @@ func main() {
 		}
 		getLLMConfig := func() llm.Config {
 			// When uplink_mode is enabled, route LLM calls through the server proxy.
+			// Both endpoint and model are pushed by the server via heartbeat —
+			// the agent does not need to configure them locally.
 			if cfg.LLM.UplinkMode {
-				// Prefer heartbeat-pushed endpoint (auto-discovery),
-				// fall back to static config.
 				endpoint := ""
+				model := ""
 				if uplinkManager != nil {
 					endpoint = uplinkManager.LLMEndpoint()
+					model = uplinkManager.LLMModel()
 				}
+				// Fallback to static config if heartbeat hasn't pushed yet
 				if endpoint == "" && cfg.ZeroTrace.ServerURL != "" {
 					endpoint = strings.TrimRight(cfg.ZeroTrace.ServerURL, "/") + "/api/v1/agent"
+				}
+				if model == "" {
+					model = cfg.LLM.Model // local fallback (optional)
 				}
 				if endpoint != "" {
 					return llm.Config{
 						Endpoint: endpoint,
-						Model:    cfg.LLM.Model,
+						Model:    model,
 						APIKey:   cfg.ZeroTrace.APIKey,
 						AuthMode: "apikey",
 						AgentID:  cfg.Agent.ProbeID,
