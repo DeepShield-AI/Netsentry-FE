@@ -436,6 +436,14 @@ func mergeAgentConfig(c, f *AgentConfig) {
 	if len(f.Store.Retention.MaxRows) > 0 {
 		c.Store.Retention.MaxRows = f.Store.Retention.MaxRows
 	}
+
+	// LLM
+	str(&c.LLM.Endpoint, f.LLM.Endpoint)
+	str(&c.LLM.Model, f.LLM.Model)
+	str(&c.LLM.APIKey, f.LLM.APIKey)
+	if f.LLM.UplinkMode {
+		c.LLM.UplinkMode = true
+	}
 }
 
 // dsn builds a clickhouse:// DSN from the store.clickhouse section. Returns
