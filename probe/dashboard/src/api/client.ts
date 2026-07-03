@@ -389,7 +389,7 @@ export type ChatStreamEvent =
   | { type: 'thinking'; content: string }
   | { type: 'thought'; content: string }
   | { type: 'tool_start'; tool: string; args: string }
-  | { type: 'tool_done'; tool: string; result_len: number }
+  | { type: 'tool_done'; tool: string; result_len: number; preview?: string }
   | { type: 'delta'; content: string }
   | { type: 'done' }
   | { type: 'error'; message: string }

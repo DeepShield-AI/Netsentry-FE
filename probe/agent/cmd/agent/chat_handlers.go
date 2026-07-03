@@ -886,7 +886,12 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 		for _, tc := range assistantMsg.ToolCalls {
 			sendSSE(map[string]any{"type": "tool_start", "tool": tc.Function.Name, "args": tc.Function.Arguments})
 			result := executor.execute(tc.Function.Name, tc.Function.Arguments)
-			sendSSE(map[string]any{"type": "tool_done", "tool": tc.Function.Name, "result_len": len(result)})
+			// Send truncated result preview for thinking display
+			preview := result
+			if len(preview) > 500 {
+				preview = preview[:500] + "..."
+			}
+			sendSSE(map[string]any{"type": "tool_done", "tool": tc.Function.Name, "result_len": len(result), "preview": preview})
 			messages = append(messages, llm.Message{
 				Role:       "tool",
 				Content:    result,

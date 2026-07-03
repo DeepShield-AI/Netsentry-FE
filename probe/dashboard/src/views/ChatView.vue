@@ -199,15 +199,28 @@ async function send() {
           msg.thinkingSteps.push({ text: ev.content, type: 'thought' })
           scrollToBottom()
           break
-        case 'tool_start':
+        case 'tool_start': {
           msg.toolStatus = `🔧 ${ev.tool}...`
-          msg.thinkingSteps.push({ text: `调用 ${ev.tool}`, type: 'tool' })
+          let detail = `调用 ${ev.tool}`
+          if (ev.args && ev.args !== '{}') {
+            try {
+              const parsed = JSON.parse(ev.args)
+              if (parsed.sql) detail += `\n${parsed.sql}`
+              else detail += `\n${ev.args}`
+            } catch { detail += `\n${ev.args}` }
+          }
+          msg.thinkingSteps.push({ text: detail, type: 'tool' })
           scrollToBottom()
           break
-        case 'tool_done':
+        }
+        case 'tool_done': {
           msg.toolStatus = `✓ ${ev.tool} 完成`
+          if (ev.preview) {
+            msg.thinkingSteps.push({ text: `返回: ${ev.preview}`, type: 'thinking' })
+          }
           scrollToBottom()
           break
+        }
         case 'delta':
           msg.toolStatus = ''
           msg.content += ev.content
@@ -449,6 +462,11 @@ function clearChat() {
 }
 .step-icon {
   flex-shrink: 0;
+}
+.step-text {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: 'SF Mono', 'Menlo', 'Monaco', monospace;
 }
 .tool-status {
   font-size: 12px;
