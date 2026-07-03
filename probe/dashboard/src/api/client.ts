@@ -352,6 +352,21 @@ export const api = {
       body: JSON.stringify({ messages }),
     }),
 
+  chatHistoryLoad: (username: string) =>
+    getJSON<{ username: string; sessions: any[] }>(`/api/chat/history?user=${encodeURIComponent(username)}`),
+
+  chatHistorySave: (username: string, sessions: any[]) =>
+    getJSON<{ status: string }>('/api/chat/history?user=' + encodeURIComponent(username), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessions }),
+    }),
+
+  chatHistoryClear: (username: string, sessionId?: string) =>
+    getJSON<{ status: string }>(`/api/chat/history?user=${encodeURIComponent(username)}${sessionId ? '&session=' + sessionId : ''}`, {
+      method: 'DELETE',
+    }),
+
   chatStream: (messages: { role: string; content: string }[], onEvent: (ev: ChatStreamEvent) => void): Promise<void> => {
     return fetch(`${BASE}/api/chat`, {
       method: 'POST',
@@ -386,10 +401,10 @@ export const api = {
 }
 
 export type ChatStreamEvent =
-  | { type: 'thinking'; content: string }
-  | { type: 'thought'; content: string }
-  | { type: 'tool_start'; tool: string; args: string }
-  | { type: 'tool_done'; tool: string; result_len: number; preview?: string }
+  | { type: 'thinking'; content: string; round?: number; elapsed_ms?: number }
+  | { type: 'thought'; content: string; round?: number }
+  | { type: 'tool_start'; tool: string; args: string; desc?: string; index?: number; total?: number }
+  | { type: 'tool_done'; tool: string; result_len: number; preview?: string; duration_ms?: number }
   | { type: 'chart'; config: string }
   | { type: 'delta'; content: string }
   | { type: 'done' }

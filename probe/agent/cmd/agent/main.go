@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -555,6 +556,8 @@ func main() {
 			ZeekScripts: cfg.Zeek.ScriptsDir,
 		}
 		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig, pcapCfg))
+		mux.HandleFunc("/api/chat/history", handleChatHistory)
+		SetChatHistoryDir(filepath.Join(filepath.Dir(*configPath), "chat-history"))
 	}
 
 	// ─── ZeroTrace uplink control ────────────────────────────────────────

@@ -91,7 +91,16 @@
         </template>
       </el-input>
       <div class="input-hints">
-        <span class="hint-text">支持查询：流量会话 · DNS/HTTP 历史 · 安全告警 · Top 排名 · 协议分布 · 风险流量</span>
+        <span class="hint-text">
+          <el-input
+            v-model="username"
+            size="small"
+            placeholder="用户名"
+            style="width: 100px; margin-right: 8px;"
+            @change="onUsernameChange"
+          />
+          <span>多轮对话已启用 · 历史自动同步</span>
+        </span>
         <el-button v-if="messages.length > 0" text size="small" @click="clearChat">清空对话</el-button>
       </div>
     </div>
@@ -100,7 +109,7 @@
 
 <script setup lang="ts">
 import { ref, nextTick, watch, onMounted } from 'vue'
-import { ChatDotRound, User, Monitor } from '@element-plus/icons-vue'
+import { ChatDotRound, User, Monitor, Promotion } from '@element-plus/icons-vue'
 import { api, type ChatStreamEvent } from '@/api/client'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart, ScatterChart } from 'echarts/charts'
@@ -112,6 +121,8 @@ echarts.use([BarChart, LineChart, PieChart, ScatterChart, TitleComponent, Toolti
 interface ThinkingStep {
   text: string
   type: 'thinking' | 'thought' | 'tool'
+  timestamp?: number
+  elapsed?: number
 }
 
 interface ChartConfig {
@@ -133,31 +144,58 @@ interface Message {
 }
 
 const STORAGE_KEY = 'sg-chat-history'
+const USERNAME_KEY = 'sg-chat-username'
 
 const messages = ref<Message[]>([])
 const input = ref('')
 const loading = ref(false)
 const streamStarted = ref(false)
 const messagesContainer = ref<HTMLElement | null>(null)
+const username = ref(localStorage.getItem(USERNAME_KEY) || 'default')
+let syncTimer: ReturnType<typeof setTimeout> | null = null
 
-// Restore chat history from localStorage
-onMounted(() => {
+// Load history from server (primary) with localStorage fallback
+onMounted(async () => {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved) {
-      messages.value = JSON.parse(saved)
+    const resp = await api.chatHistoryLoad(username.value)
+    if (resp && resp.sessions && resp.sessions.length > 0) {
+      // Load the latest session's messages
+      const latest = resp.sessions[resp.sessions.length - 1]
+      messages.value = latest.messages || []
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.value))
+    } else {
+      // Fallback to localStorage
+      const saved = localStorage.getItem(STORAGE_KEY)
+      if (saved) messages.value = JSON.parse(saved)
     }
-  } catch { /* ignore corrupt data */ }
+  } catch {
+    // Fallback to localStorage if server unavailable
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY)
+      if (saved) messages.value = JSON.parse(saved)
+    } catch { /* ignore */ }
+  }
 })
 
-// Persist chat history on change
-watch(messages, (val) => {
-  try {
-    // Only save messages with content (skip in-progress empty ones)
-    const toSave = val.filter(m => m.content)
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave))
-  } catch { /* quota exceeded etc */ }
-}, { deep: true })
+// Save to both localStorage and server
+function syncHistory() {
+  const toSave = messages.value.filter(m => m.content)
+  // Save locally
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave)) } catch {}
+  // Debounce server sync
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => {
+    const session = {
+      id: 'current',
+      title: toSave.length > 0 ? (toSave[0].content || '').slice(0, 50) : '新对话',
+      messages: toSave.map(m => ({ role: m.role, content: m.content, thinkingSteps: m.thinkingSteps })),
+      updated: Date.now(),
+    }
+    api.chatHistorySave(username.value, [session]).catch(() => {})
+  }, 2000)
+}
+
+watch(messages, () => syncHistory(), { deep: true })
 
 const suggestionGroups: { title: string; icon: any; items: { label: string; text: string }[] }[] = []
 
@@ -270,34 +308,45 @@ async function send() {
       streamStarted.value = true
       const msg = messages.value[assistantIdx]
       if (!msg.thinkingSteps) msg.thinkingSteps = []
+      const now = Date.now()
       switch (ev.type) {
-        case 'thinking':
+        case 'thinking': {
+          const elapsed = ev.elapsed_ms ? `${(ev.elapsed_ms / 1000).toFixed(1)}s` : ''
+          const prefix = elapsed ? `[${elapsed}] ` : ''
           msg.toolStatus = `💭 ${ev.content}`
-          msg.thinkingSteps.push({ text: ev.content, type: 'thinking' })
+          msg.thinkingSteps.push({ text: `${prefix}${ev.content}`, type: 'thinking', timestamp: now, elapsed: ev.elapsed_ms })
           scrollToBottom()
           break
+        }
         case 'thought':
-          msg.thinkingSteps.push({ text: ev.content, type: 'thought' })
+          msg.thinkingSteps.push({ text: ev.content, type: 'thought', timestamp: now })
           scrollToBottom()
           break
         case 'tool_start': {
-          msg.toolStatus = `🔧 ${ev.tool}...`
-          let detail = `调用 ${ev.tool}`
+          const indexInfo = ev.index && ev.total ? `[${ev.index}/${ev.total}] ` : ''
+          const desc = ev.desc || `调用 ${ev.tool}`
+          msg.toolStatus = `🔧 ${indexInfo}${desc}`
+          let detail = `${indexInfo}${desc}`
           if (ev.args && ev.args !== '{}' && ev.tool !== 'render_chart') {
             try {
               const parsed = JSON.parse(ev.args)
-              if (parsed.sql) detail += `\n${parsed.sql}`
-              else detail += `\n${ev.args}`
-            } catch { detail += `\n${ev.args}` }
+              if (parsed.sql) detail += `\n  SQL: ${parsed.sql}`
+              else if (parsed.limit || parsed.field || parsed.level) detail += `\n  参数: ${ev.args}`
+            } catch { /* skip */ }
           }
-          msg.thinkingSteps.push({ text: detail, type: 'tool' })
+          msg.thinkingSteps.push({ text: detail, type: 'tool', timestamp: now })
           scrollToBottom()
           break
         }
         case 'tool_done': {
-          msg.toolStatus = `✓ ${ev.tool} 完成`
+          const dur = ev.duration_ms ? ` (${ev.duration_ms}ms)` : ''
+          msg.toolStatus = `✓ ${ev.tool} 完成${dur}`
+          const summaryLine = `✓ ${ev.tool} 完成${dur} → 返回 ${ev.result_len} 字节`
+          msg.thinkingSteps.push({ text: summaryLine, type: 'thinking', timestamp: now })
           if (ev.preview && ev.tool !== 'render_chart') {
-            msg.thinkingSteps.push({ text: `返回: ${ev.preview}`, type: 'thinking' })
+            // Show truncated preview
+            const shortPreview = ev.preview.length > 200 ? ev.preview.slice(0, 200) + '...' : ev.preview
+            msg.thinkingSteps.push({ text: `  ↳ ${shortPreview}`, type: 'thinking', timestamp: now })
           }
           scrollToBottom()
           break
@@ -352,6 +401,24 @@ function sendSuggestion(text: string) {
 function clearChat() {
   messages.value = []
   localStorage.removeItem(STORAGE_KEY)
+  api.chatHistoryClear(username.value).catch(() => {})
+}
+
+async function onUsernameChange() {
+  localStorage.setItem(USERNAME_KEY, username.value)
+  // Load this user's history from server
+  try {
+    const resp = await api.chatHistoryLoad(username.value)
+    if (resp && resp.sessions && resp.sessions.length > 0) {
+      const latest = resp.sessions[resp.sessions.length - 1]
+      messages.value = latest.messages || []
+    } else {
+      messages.value = []
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.value))
+  } catch {
+    messages.value = []
+  }
 }
 </script>
 
