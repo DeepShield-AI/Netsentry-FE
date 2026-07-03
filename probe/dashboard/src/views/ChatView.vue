@@ -87,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick } from 'vue'
+import { ref, nextTick, watch, onMounted } from 'vue'
 import { ChatDotRound, User, Monitor } from '@element-plus/icons-vue'
 import { api, type ChatStreamEvent } from '@/api/client'
 
@@ -104,11 +104,32 @@ interface Message {
   thinkingExpanded?: boolean
 }
 
+const STORAGE_KEY = 'sg-chat-history'
+
 const messages = ref<Message[]>([])
 const input = ref('')
 const loading = ref(false)
 const streamStarted = ref(false)
 const messagesContainer = ref<HTMLElement | null>(null)
+
+// Restore chat history from localStorage
+onMounted(() => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved) {
+      messages.value = JSON.parse(saved)
+    }
+  } catch { /* ignore corrupt data */ }
+})
+
+// Persist chat history on change
+watch(messages, (val) => {
+  try {
+    // Only save messages with content (skip in-progress empty ones)
+    const toSave = val.filter(m => m.content)
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave))
+  } catch { /* quota exceeded etc */ }
+}, { deep: true })
 
 const suggestionGroups: { title: string; icon: any; items: { label: string; text: string }[] }[] = []
 
@@ -257,6 +278,7 @@ function sendSuggestion(text: string) {
 
 function clearChat() {
   messages.value = []
+  localStorage.removeItem(STORAGE_KEY)
 }
 </script>
 
