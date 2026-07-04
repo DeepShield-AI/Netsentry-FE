@@ -59,6 +59,9 @@ func main() {
 		storeL2      = flag.Bool("store-l2-frames", true, "persist link-layer frame analysis into the l2_frames table (requires ClickHouse)")
 		noClickhouse = flag.Bool("no-clickhouse", false, "force-disable ClickHouse persistence regardless of config (use Noop store)")
 		showVer      = flag.Bool("version", false, "print version and exit")
+		tuneMode     = flag.Bool("tune", false, "detect hardware and print recommended config tuning (does not start agent)")
+		tuneApply    = flag.Bool("apply", false, "with --tune, write recommended values into config file")
+		tuneJSON     = flag.Bool("tune-json", false, "with --tune, output JSON instead of human-readable report")
 	)
 	flag.Parse()
 
@@ -114,6 +117,46 @@ func main() {
 	}
 	effListen := cfg.Agent.Listen
 	effShmDir := cfg.IPC.ShmDir
+
+	// ─── 自动调优模式 ───────────────────────────────────────────────────
+	if *tuneMode {
+		tuneIface := cfg.Agent.Iface
+		if setFlags["iface"] {
+			tuneIface = *iface
+		}
+		if tuneIface == "" {
+			fmt.Fprintln(os.Stderr, "错误：--tune 需要指定网卡，请通过 --iface 或 config.yaml network.iface 设置")
+			os.Exit(1)
+		}
+		pcapPath := cfg.PCAP.Dir
+		if pcapPath == "" {
+			pcapPath = "/var/lib/siteguard/pcap"
+		}
+		shmPath := effShmDir
+		if shmPath == "" {
+			shmPath = "/dev/shm/siteguard"
+		}
+		hw := DetectHardware(tuneIface, pcapPath, shmPath)
+		rec := ComputeTuning(hw)
+
+		if *tuneJSON {
+			fmt.Println(ExportJSON(hw, rec))
+		} else {
+			PrintReport(hw, rec)
+		}
+
+		if *tuneApply {
+			if err := ApplyTuningSimple(*configPath, rec); err != nil {
+				fmt.Fprintf(os.Stderr, "写入配置失败: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("\n✔ 推荐值已写入 %s\n", *configPath)
+		} else if !*tuneJSON {
+			fmt.Printf("\n提示：添加 --apply 可将推荐值自动写入配置文件\n")
+			fmt.Printf("  agent --config %s --iface %s --tune --apply\n", *configPath, tuneIface)
+		}
+		return
+	}
 
 	// 结构化、分级日志（debug/info/warn/error）。级别由 agent.yaml 的
 	// agent.log_level 控制。所有日志带 svc 属性，输出形如：
