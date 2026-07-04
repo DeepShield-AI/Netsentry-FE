@@ -105,7 +105,8 @@
 
     <!-- ── 流表格 ── -->
     <el-table :data="tableRows" v-loading="loading" size="small" stripe :max-height="480"
-              :default-sort="{ prop: 'timestamp', order: 'descending' }" empty-text="暂无数据 — 当网络中有对应应用流量时将自动显示">
+              :default-sort="{ prop: 'timestamp', order: 'descending' }" empty-text="暂无数据 — 当网络中有对应应用流量时将自动显示"
+              @row-click="onRowClick" highlight-current-row row-class-name="clickable-row">
       <el-table-column prop="timestamp" label="时间" width="170" sortable>
         <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
       </el-table-column>
@@ -134,6 +135,129 @@
         <template #default="{ row }"><span :class="'dir dir-' + (row.direction || 'unknown')">{{ dirLabel(row.direction) }}</span></template>
       </el-table-column>
     </el-table>
+
+    <!-- ── 流详情抽屉 ── -->
+    <FlowDetail v-model="drawerOpen" :flow="selectedFlow" />
+
+    <!-- ── Web 特性分析面板 ── -->
+    <el-drawer v-model="webAnalysisOpen" title="网页访问分析" direction="rtl" size="560px" :destroy-on-close="false">
+      <div v-if="selectedFlow && webMetrics" class="web-analysis">
+        <!-- 连接概况 -->
+        <section>
+          <div class="wa-title">连接概况</div>
+          <el-descriptions :column="2" size="small" border>
+            <el-descriptions-item label="域名"><span class="mono break">{{ selectedFlow.host || '—' }}</span></el-descriptions-item>
+            <el-descriptions-item label="协议版本">
+              <el-tag size="small" :type="webMetrics.isTls ? 'success' : 'danger'" effect="plain">
+                {{ webMetrics.protoVersion }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="目标 IP"><span class="mono">{{ selectedFlow.five_tuple.dst_ip }}</span></el-descriptions-item>
+            <el-descriptions-item label="端口">
+              <span class="mono">{{ selectedFlow.five_tuple.dst_port }}</span>
+              <el-tag v-if="selectedFlow.five_tuple.dst_port === 443" type="success" size="small" style="margin-left:4px">加密</el-tag>
+              <el-tag v-else-if="selectedFlow.five_tuple.dst_port === 80" type="danger" size="small" style="margin-left:4px">明文</el-tag>
+            </el-descriptions-item>
+          </el-descriptions>
+        </section>
+
+        <!-- 安全特征 -->
+        <section>
+          <div class="wa-title">安全特征</div>
+          <el-descriptions :column="1" size="small" border>
+            <el-descriptions-item label="加密状态">
+              <el-tag :type="webMetrics.isTls ? 'success' : 'danger'" size="small" effect="dark">
+                {{ webMetrics.isTls ? '✓ 已加密 (TLS/HTTPS)' : '✗ 未加密 (HTTP 明文)' }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="TLS 版本" v-if="webMetrics.isTls">
+              <span class="mono">{{ webMetrics.tlsVersion }}</span>
+              <el-tag v-if="webMetrics.tlsVersion === 'TLS 1.3'" type="success" size="small" style="margin-left:4px">最新</el-tag>
+              <el-tag v-else-if="webMetrics.tlsVersion === 'TLS 1.2'" type="warning" size="small" style="margin-left:4px">可接受</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="nDPI 风险">
+              <span v-if="webMetrics.riskLevel === 'safe'" style="color:#67c23a;font-weight:600">✓ 无风险</span>
+              <span v-else-if="webMetrics.riskLevel === 'low'" style="color:#e6a23c;font-weight:600">⚠ 低风险</span>
+              <span v-else style="color:#f56c6c;font-weight:600">✗ 高风险 (bitmap: 0x{{ (selectedFlow.ndpi_risk ?? 0).toString(16) }})</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="CDN 检测">
+              <el-tag v-if="webMetrics.cdn" type="info" size="small">{{ webMetrics.cdn }}</el-tag>
+              <span v-else class="muted">未检测到</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </section>
+
+        <!-- 性能指标 -->
+        <section>
+          <div class="wa-title">性能指标</div>
+          <el-row :gutter="8" class="perf-grid">
+            <el-col :span="8">
+              <div class="perf-card">
+                <div class="perf-val" :style="{ color: latencyColor(selectedFlow.tcp_connect_ms || 0) }">
+                  {{ selectedFlow.tcp_connect_ms ? selectedFlow.tcp_connect_ms.toFixed(1) + ' ms' : '—' }}
+                </div>
+                <div class="perf-label">TCP 建连</div>
+              </div>
+            </el-col>
+            <el-col :span="8">
+              <div class="perf-card">
+                <div class="perf-val">{{ webMetrics.throughput }}</div>
+                <div class="perf-label">传输速率</div>
+              </div>
+            </el-col>
+            <el-col :span="8">
+              <div class="perf-card">
+                <div class="perf-val">{{ formatDurationMs(selectedFlow.duration_ms) }}</div>
+                <div class="perf-label">会话时长</div>
+              </div>
+            </el-col>
+            <el-col :span="8">
+              <div class="perf-card">
+                <div class="perf-val">{{ formatBytes(selectedFlow.bytes_count) }}</div>
+                <div class="perf-label">总传输量</div>
+              </div>
+            </el-col>
+            <el-col :span="8">
+              <div class="perf-card">
+                <div class="perf-val">{{ selectedFlow.packet_count }}</div>
+                <div class="perf-label">总包数</div>
+              </div>
+            </el-col>
+            <el-col :span="8">
+              <div class="perf-card">
+                <div class="perf-val">{{ webMetrics.avgPktSize }} B</div>
+                <div class="perf-label">平均包大小</div>
+              </div>
+            </el-col>
+          </el-row>
+        </section>
+
+        <!-- 行为分析 -->
+        <section>
+          <div class="wa-title">行为分析</div>
+          <el-descriptions :column="1" size="small" border>
+            <el-descriptions-item label="内容类型推断">
+              <el-tag size="small" effect="plain">{{ webMetrics.contentType }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="流量方向特征">
+              <span>{{ webMetrics.trafficPattern }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="连接模式">
+              <span>{{ webMetrics.connPattern }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="同域名近期连接">
+              <span class="mono">{{ webMetrics.sameHostFlows }} 次</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </section>
+
+        <!-- 操作 -->
+        <section class="wa-actions">
+          <el-button type="primary" size="small" @click="drawerOpen = true; webAnalysisOpen = false">查看完整流详情</el-button>
+          <el-button size="small" @click="webAnalysisOpen = false">关闭</el-button>
+        </section>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -146,6 +270,7 @@ import {
 } from '@element-plus/icons-vue'
 
 import StatCard from '@/components/StatCard.vue'
+import FlowDetail from '@/components/FlowDetail.vue'
 import { useProbeStore } from '@/stores/probe'
 import { api } from '@/api/client'
 import type { Flow } from '@/api/types'
@@ -411,6 +536,92 @@ function formatRelative(ts: number): string {
   if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`
   return `${Math.floor(diff / 86400000)}天前`
 }
+
+// ── 流详情 & Web 分析面板 ──
+const selectedFlow = ref<Flow | null>(null)
+const drawerOpen = ref(false)
+const webAnalysisOpen = ref(false)
+
+function onRowClick(row: Flow) {
+  selectedFlow.value = row
+  webAnalysisOpen.value = true
+}
+
+function latencyColor(ms: number): string {
+  if (!ms) return 'var(--el-text-color-secondary)'
+  if (ms < 50) return '#67c23a'
+  if (ms < 200) return '#e6a23c'
+  return '#f56c6c'
+}
+
+// CDN 检测 — 根据域名/IP 推断
+const CDN_PATTERNS: [RegExp, string][] = [
+  [/cloudflare/i, 'Cloudflare'], [/akamai/i, 'Akamai'], [/cloudfront/i, 'CloudFront'],
+  [/fastly/i, 'Fastly'], [/cdn\.aliyun|alicdn/i, '阿里CDN'], [/cdn\.qq|cdnjs/i, '腾讯CDN'],
+  [/googleapis|gstatic/i, 'Google CDN'], [/fbcdn/i, 'Facebook CDN'],
+  [/azure(edge|cdn)/i, 'Azure CDN'], [/edgecast/i, 'Edgecast'],
+]
+
+interface WebMetrics {
+  isTls: boolean; protoVersion: string; tlsVersion: string; riskLevel: 'safe' | 'low' | 'high'
+  cdn: string; throughput: string; avgPktSize: number; contentType: string
+  trafficPattern: string; connPattern: string; sameHostFlows: number
+}
+
+const webMetrics = computed<WebMetrics | null>(() => {
+  const f = selectedFlow.value
+  if (!f) return null
+
+  const port = f.five_tuple.dst_port
+  const isTls = f.master_proto === 'TLS' || port === 443
+  const protoVersion = isTls ? 'HTTPS' : (port === 80 ? 'HTTP' : `TCP:${port}`)
+  const tlsVersion = isTls ? (f.master_proto === 'TLS' ? 'TLS 1.2+' : 'TLS') : ''
+
+  // Risk
+  const risk = f.ndpi_risk ?? 0
+  const riskLevel: 'safe' | 'low' | 'high' = risk === 0 ? 'safe' : risk < 16 ? 'low' : 'high'
+
+  // CDN
+  let cdn = ''
+  const host = (f.host || '').toLowerCase()
+  for (const [pat, name] of CDN_PATTERNS) {
+    if (pat.test(host) || pat.test(f.five_tuple.dst_ip)) { cdn = name; break }
+  }
+
+  // Throughput
+  const durationS = (f.duration_ms || 1) / 1000
+  const bps = f.bytes_count / durationS
+  const throughput = durationS > 0.01 ? formatBytes(Math.round(bps)) + '/s' : '—'
+
+  // Avg packet size
+  const avgPktSize = f.packet_count > 0 ? Math.round(f.bytes_count / f.packet_count) : 0
+
+  // Content type inference based on patterns
+  let contentType = '网页文档'
+  if (avgPktSize > 1200 && f.bytes_count > 100000) contentType = '大文件/流媒体'
+  else if (avgPktSize < 200 && f.packet_count > 20) contentType = 'API 交互/AJAX'
+  else if (f.bytes_count < 2000) contentType = '轻量请求 (favicon/ping)'
+  else if (avgPktSize > 800) contentType = '页面资源 (JS/CSS/图片)'
+
+  // Traffic pattern
+  const dir = f.direction
+  let trafficPattern = '双向交互'
+  if (dir === 'outbound' && avgPktSize < 300) trafficPattern = '以请求为主 (上行多)'
+  else if (dir === 'inbound' || f.bytes_count > 50000) trafficPattern = '以响应为主 (下载数据)'
+
+  // Connection pattern
+  let connPattern = '短连接 (单次请求)'
+  if (f.duration_ms > 30000) connPattern = '长连接 (Keep-Alive / WebSocket)'
+  else if (f.duration_ms > 5000) connPattern = '中等连接 (多次请求复用)'
+  else if (f.packet_count > 50) connPattern = '高频交互 (可能 polling)'
+
+  // Same host flows
+  const sameHostFlows = f.host
+    ? currentFlows.value.filter(ff => ff.host === f.host).length
+    : 0
+
+  return { isTls, protoVersion, tlsVersion, riskLevel, cdn, throughput, avgPktSize, contentType, trafficPattern, connPattern, sameHostFlows }
+})
 </script>
 
 <style scoped>
@@ -445,4 +656,14 @@ function formatRelative(ts: number): string {
 .mini-val { font-size: 18px; font-weight: 700; color: var(--el-color-primary); line-height: 1.3; }
 .mini-label { font-size: 11px; color: var(--el-text-color-secondary); margin-top: 2px; }
 .app-detail-hosts { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--el-border-color-lighter); }
+.clickable-row { cursor: pointer; }
+.clickable-row:hover td { background: var(--el-fill-color-light) !important; }
+.web-analysis { display: flex; flex-direction: column; gap: 16px; padding: 0 4px; }
+.wa-title { font-weight: 600; font-size: 13px; margin-bottom: 8px; color: var(--el-text-color-primary); border-left: 3px solid var(--el-color-primary); padding-left: 8px; }
+.perf-grid { margin-top: 4px; }
+.perf-card { text-align: center; padding: 10px 4px; background: var(--el-fill-color-lighter); border-radius: 6px; margin-bottom: 8px; }
+.perf-val { font-size: 16px; font-weight: 700; line-height: 1.4; }
+.perf-label { font-size: 11px; color: var(--el-text-color-secondary); }
+.wa-actions { padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); display: flex; gap: 8px; }
+.break { word-break: break-all; }
 </style>
