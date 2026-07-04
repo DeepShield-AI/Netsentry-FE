@@ -229,6 +229,23 @@ var schemas = []map[string]any{
 			},
 		},
 	},
+	// ───── 代码执行工具 ─────────────────────────────────────────────────────
+	{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "execute_code",
+			"description": "执行 Python 代码进行自定义分析。适合：数据二次计算（统计/聚类/熵分析）、正则提取、base64/hex 解码、IP 地理归属、对 query_clickhouse 或 tshark 结果做后处理。代码在沙盒中运行，可访问 /tmp 和 PCAP 目录。预装库: pandas, numpy, ipaddress, json, re, base64, hashlib, collections, math, statistics。超时30秒，输出上限16KB。",
+			"parameters": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code":    map[string]any{"type": "string", "description": "Python 3 代码。通过 print() 输出结果。可使用标准库和预装第三方库。"},
+					"input":   map[string]any{"type": "string", "description": "可选的输入数据（如上一步工具返回的 JSON），代码中通过 import sys; data = sys.stdin.read() 读取"},
+					"timeout": map[string]any{"type": "integer", "description": "超时秒数，默认30，上限60"},
+				},
+				"required": []string{"code"},
+			},
+		},
+	},
 	// ───── 可视化工具 ─────────────────────────────────────────────────────
 	{
 		"type": "function",

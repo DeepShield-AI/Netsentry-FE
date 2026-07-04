@@ -74,6 +74,8 @@ func (te *toolExecutor) execute(name, argsJSON string) string {
 		return te.listTables(args)
 	case "list_pcap_segments":
 		return te.listPcapSegments(args)
+	case "execute_code":
+		return te.executeCode(args)
 	case "render_chart":
 		return `{"status":"chart_rendered","message":"图表已发送到前端渲染"}`
 	default:
@@ -709,6 +711,88 @@ func (te *toolExecutor) listPcapSegments(args map[string]any) string {
 	return string(result)
 }
 
+// ───── 代码执行工具 ──────────────────────────────────────────────────────
+
+func (te *toolExecutor) executeCode(args map[string]any) string {
+	code := llm.StringArg(args, "code", "")
+	if code == "" {
+		return `{"error":"code 参数不能为空"}`
+	}
+
+	// Timeout: default 30s, max 60s
+	timeout := llm.IntArg(args, "timeout", 30)
+	if timeout <= 0 {
+		timeout = 30
+	}
+	if timeout > 60 {
+		timeout = 60
+	}
+
+	// Optional stdin input
+	input := llm.StringArg(args, "input", "")
+
+	// Create temp script file
+	tmpFile, err := os.CreateTemp("", "siteguard-code-*.py")
+	if err != nil {
+		return fmt.Sprintf(`{"error":"创建临时文件失败: %s"}`, err.Error())
+	}
+	defer os.Remove(tmpFile.Name())
+
+	if _, err := tmpFile.WriteString(code); err != nil {
+		tmpFile.Close()
+		return fmt.Sprintf(`{"error":"写入代码失败: %s"}`, err.Error())
+	}
+	tmpFile.Close()
+
+	// Execute with timeout
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "python3", tmpFile.Name())
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
+	// Restrict environment
+	cmd.Env = []string{
+		"PATH=/usr/local/bin:/usr/bin:/bin",
+		"HOME=/tmp",
+		"PYTHONIOENCODING=utf-8",
+		"LANG=en_US.UTF-8",
+	}
+	// Allow reading PCAP dir if configured
+	if te.pcap.PcapDir != "" {
+		cmd.Env = append(cmd.Env, "PCAP_DIR="+te.pcap.PcapDir)
+	}
+
+	out, err := cmd.CombinedOutput()
+
+	// Cap output at 16KB
+	const maxOutput = 16 * 1024
+	if len(out) > maxOutput {
+		out = append(out[:maxOutput], []byte("\n...(output truncated at 16KB)")...)
+	}
+
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Sprintf(`{"error":"代码执行超时 (%ds)","partial_output":"%s"}`,
+				timeout, strings.ReplaceAll(string(out), `"`, `\"`))
+		}
+		// Return error + any output (e.g. traceback)
+		result, _ := json.Marshal(map[string]any{
+			"error":  "执行失败: " + err.Error(),
+			"output": string(out),
+		})
+		return string(result)
+	}
+
+	slog.Info("execute_code: success", "output_len", len(out))
+	result, _ := json.Marshal(map[string]any{
+		"status": "success",
+		"output": string(out),
+	})
+	return string(result)
+}
+
 // ───── Chat HTTP handler ─────────────────────────────────────────────────
 
 func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiSnapper func() []map[string]any, getLLMConfig func() llm.Config, pcapCfg pcapToolsConfig) http.HandlerFunc {
@@ -1003,6 +1087,12 @@ func describeToolCall(name, argsJSON string) string {
 		return "使用 Zeek 进行协议分析"
 	case "list_pcap_segments":
 		return "列出 PCAP 文件段"
+	case "execute_code":
+		if code, ok := args["code"].(string); ok {
+			lines := strings.Count(code, "\n") + 1
+			return fmt.Sprintf("执行 Python 代码 (%d 行)", lines)
+		}
+		return "执行 Python 分析代码"
 	case "render_chart":
 		if title, ok := args["title"].(string); ok {
 			return "生成图表: " + title
