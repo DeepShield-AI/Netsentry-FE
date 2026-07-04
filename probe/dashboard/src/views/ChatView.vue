@@ -1,5 +1,33 @@
 <template>
-  <div class="chat-view">
+  <div class="chat-layout">
+    <!-- Session sidebar -->
+    <div class="session-sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-title">对话列表</span>
+        <el-button size="small" type="primary" text @click="newSession">+ 新对话</el-button>
+      </div>
+      <div class="session-list">
+        <div
+          v-for="s in sessions"
+          :key="s.id"
+          class="session-item"
+          :class="{ active: s.id === currentSessionId }"
+          @click="switchSession(s.id)"
+        >
+          <span class="session-title">{{ s.title || '新对话' }}</span>
+          <el-button
+            v-if="sessions.length > 1"
+            class="session-delete"
+            size="small"
+            text
+            @click.stop="deleteSession(s.id)"
+          >✕</el-button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main chat area -->
+    <div class="chat-view">
     <!-- Messages area -->
     <div ref="messagesContainer" class="messages-container">
       <div v-if="messages.length === 0" class="empty-state">
@@ -100,7 +128,8 @@
         <el-button v-if="messages.length > 0" text size="small" @click="clearChat">清空对话</el-button>
       </div>
     </div>
-  </div>
+    </div><!-- /chat-view -->
+  </div><!-- /chat-layout -->
 </template>
 
 <script setup lang="ts">
@@ -146,8 +175,14 @@ interface Message {
   tokenUsage?: TokenUsage
 }
 
-const STORAGE_KEY = 'sg-chat-history'
 const USERNAME_KEY = 'sg-chat-username'
+
+interface Session {
+  id: string
+  title: string
+  messages: Message[]
+  updated: number
+}
 
 const messages = ref<Message[]>([])
 const input = ref('')
@@ -155,50 +190,101 @@ const loading = ref(false)
 const streamStarted = ref(false)
 const messagesContainer = ref<HTMLElement | null>(null)
 const username = ref(localStorage.getItem(USERNAME_KEY) || 'default')
+const sessions = ref<Session[]>([])
+const currentSessionId = ref('')
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 
-// Load history from server (primary) with localStorage fallback
+function generateId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+}
+
+// Load all sessions from server
 onMounted(async () => {
   try {
     const resp = await api.chatHistoryLoad(username.value)
     if (resp && resp.sessions && resp.sessions.length > 0) {
-      // Load the latest session's messages
-      const latest = resp.sessions[resp.sessions.length - 1]
-      messages.value = latest.messages || []
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.value))
+      sessions.value = resp.sessions.map((s: any) => ({
+        id: s.id || generateId(),
+        title: s.title || '新对话',
+        messages: s.messages || [],
+        updated: s.updated || Date.now(),
+      }))
+      // Load the latest session
+      const latest = sessions.value[sessions.value.length - 1]
+      currentSessionId.value = latest.id
+      messages.value = latest.messages
     } else {
-      // Fallback to localStorage
-      const saved = localStorage.getItem(STORAGE_KEY)
-      if (saved) messages.value = JSON.parse(saved)
+      // Create a default session
+      const id = generateId()
+      sessions.value = [{ id, title: '新对话', messages: [], updated: Date.now() }]
+      currentSessionId.value = id
     }
   } catch {
-    // Fallback to localStorage if server unavailable
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY)
-      if (saved) messages.value = JSON.parse(saved)
-    } catch { /* ignore */ }
+    const id = generateId()
+    sessions.value = [{ id, title: '新对话', messages: [], updated: Date.now() }]
+    currentSessionId.value = id
   }
 })
 
-// Save to both localStorage and server
+function currentSession(): Session | undefined {
+  return sessions.value.find(s => s.id === currentSessionId.value)
+}
+
 function syncHistory() {
-  const toSave = messages.value.filter(m => m.content)
-  // Save locally
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave)) } catch {}
+  const session = currentSession()
+  if (!session) return
+  // Update current session's messages and title
+  session.messages = messages.value.filter(m => m.content)
+  const firstUser = session.messages.find(m => m.role === 'user')
+  if (firstUser) session.title = (firstUser.content || '').slice(0, 30) || '新对话'
+  session.updated = Date.now()
   // Debounce server sync
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = setTimeout(() => {
-    const session = {
-      id: 'current',
-      title: toSave.length > 0 ? (toSave[0].content || '').slice(0, 50) : '新对话',
-      messages: toSave.map(m => ({ role: m.role, content: m.content, thinkingSteps: m.thinkingSteps })),
-      updated: Date.now(),
-    }
-    api.chatHistorySave(username.value, [session]).catch(() => {})
+    const toSave = sessions.value.map(s => ({
+      id: s.id,
+      title: s.title,
+      messages: s.messages.map(m => ({ role: m.role, content: m.content, thinkingSteps: m.thinkingSteps, tokenUsage: m.tokenUsage })),
+      updated: s.updated,
+    }))
+    api.chatHistorySave(username.value, toSave).catch(() => {})
   }, 2000)
 }
 
 watch(messages, () => syncHistory(), { deep: true })
+
+function newSession() {
+  // Save current messages first
+  syncHistory()
+  const id = generateId()
+  sessions.value.push({ id, title: '新对话', messages: [], updated: Date.now() })
+  currentSessionId.value = id
+  messages.value = []
+}
+
+function switchSession(id: string) {
+  if (id === currentSessionId.value) return
+  // Save current to session
+  const cur = currentSession()
+  if (cur) cur.messages = [...messages.value]
+  // Switch
+  currentSessionId.value = id
+  const target = sessions.value.find(s => s.id === id)
+  messages.value = target ? [...target.messages] : []
+}
+
+function deleteSession(id: string) {
+  if (sessions.value.length <= 1) return
+  sessions.value = sessions.value.filter(s => s.id !== id)
+  if (currentSessionId.value === id) {
+    const last = sessions.value[sessions.value.length - 1]
+    currentSessionId.value = last.id
+    messages.value = [...last.messages]
+  }
+  // Sync deletion to server
+  api.chatHistoryClear(username.value, id).catch(() => {})
+  syncHistory()
+}
 
 const suggestionGroups: { title: string; icon: any; items: { label: string; text: string }[] }[] = []
 
@@ -400,35 +486,114 @@ function sendSuggestion(text: string) {
 
 function clearChat() {
   messages.value = []
-  localStorage.removeItem(STORAGE_KEY)
-  api.chatHistoryClear(username.value).catch(() => {})
+  const session = currentSession()
+  if (session) {
+    session.messages = []
+    session.title = '新对话'
+  }
+  syncHistory()
 }
 
 async function onUsernameChange() {
   localStorage.setItem(USERNAME_KEY, username.value)
-  // Load this user's history from server
   try {
     const resp = await api.chatHistoryLoad(username.value)
     if (resp && resp.sessions && resp.sessions.length > 0) {
-      const latest = resp.sessions[resp.sessions.length - 1]
-      messages.value = latest.messages || []
+      sessions.value = resp.sessions.map((s: any) => ({
+        id: s.id || generateId(),
+        title: s.title || '新对话',
+        messages: s.messages || [],
+        updated: s.updated || Date.now(),
+      }))
+      const latest = sessions.value[sessions.value.length - 1]
+      currentSessionId.value = latest.id
+      messages.value = [...latest.messages]
     } else {
+      const id = generateId()
+      sessions.value = [{ id, title: '新对话', messages: [], updated: Date.now() }]
+      currentSessionId.value = id
       messages.value = []
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.value))
   } catch {
+    const id = generateId()
+    sessions.value = [{ id, title: '新对话', messages: [], updated: Date.now() }]
+    currentSessionId.value = id
     messages.value = []
   }
 }
 </script>
 
 <style scoped>
+.chat-layout {
+  display: flex;
+  height: calc(100vh - 120px);
+  gap: 0;
+}
+.session-sidebar {
+  width: 200px;
+  min-width: 200px;
+  border-right: 1px solid #e8e8e8;
+  display: flex;
+  flex-direction: column;
+  background: #fafbfc;
+}
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 8px;
+  border-bottom: 1px solid #eee;
+}
+.sidebar-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #333;
+}
+.session-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-bottom: 2px;
+  transition: background 0.15s;
+}
+.session-item:hover {
+  background: #e8f0fe;
+}
+.session-item.active {
+  background: #e0ecff;
+  font-weight: 500;
+}
+.session-title {
+  font-size: 12px;
+  color: #333;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.session-delete {
+  opacity: 0;
+  font-size: 12px;
+  color: #999;
+  padding: 0 4px;
+}
+.session-item:hover .session-delete {
+  opacity: 1;
+}
 .chat-view {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 120px);
+  flex: 1;
+  min-width: 0;
   max-width: 900px;
-  margin: 0 auto;
   color: #333;
 }
 
