@@ -253,6 +253,12 @@ const router = createRouter({
       component: () => import('@/views/OpsStorageHealthView.vue'),
       meta: { title: '运维管理 — 全流量存储' },
     },
+    {
+      path: '/ops/token-usage',
+      name: 'ops-token-usage',
+      component: () => import('@/views/OpsTokenUsageView.vue'),
+      meta: { title: '运维管理 — Token 用量' },
+    },
 
     // ── 9. AI 分析 ──────────────────────────────────────────────────
     {

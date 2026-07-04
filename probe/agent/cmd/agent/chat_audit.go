@@ -25,11 +25,11 @@ type AuditEntry struct {
 
 // AuditStats aggregates token usage over time.
 type AuditStats struct {
-	TotalRequests    int          `json:"total_requests"`
-	TotalPrompt      int          `json:"total_prompt_tokens"`
-	TotalCompletion  int          `json:"total_completion_tokens"`
-	TotalTokens      int          `json:"total_tokens"`
-	Entries          []AuditEntry `json:"entries"`
+	TotalRequests   int          `json:"total_requests"`
+	TotalPrompt     int          `json:"total_prompt_tokens"`
+	TotalCompletion int          `json:"total_completion_tokens"`
+	TotalTokens     int          `json:"total_tokens"`
+	Entries         []AuditEntry `json:"entries"`
 }
 
 var (
@@ -91,16 +91,31 @@ func RecordTokenUsage(username, question string, rounds, promptTokens, completio
 }
 
 // handleChatAudit serves GET /api/chat/audit — returns token usage stats.
+// Optional query: ?user=xxx to filter by username.
 func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
+	filterUser := r.URL.Query().Get("user")
+
 	auditMu.Lock()
-	entries := make([]AuditEntry, len(auditEntries))
-	copy(entries, auditEntries)
+	all := make([]AuditEntry, len(auditEntries))
+	copy(all, auditEntries)
 	auditMu.Unlock()
+
+	// Filter by user if specified
+	var entries []AuditEntry
+	if filterUser != "" {
+		for _, e := range all {
+			if e.Username == filterUser {
+				entries = append(entries, e)
+			}
+		}
+	} else {
+		entries = all
+	}
 
 	// Compute aggregates
 	stats := AuditStats{

@@ -115,6 +115,7 @@
           <el-menu-item index="/ops/uplink">Server 对接</el-menu-item>
           <el-menu-item index="/ops/database">数据库健康</el-menu-item>
           <el-menu-item index="/ops/storage">全流量存储</el-menu-item>
+          <el-menu-item index="/ops/token-usage">Token 用量</el-menu-item>
         </el-sub-menu>
 
         <!-- 9. 技术文档 -->
