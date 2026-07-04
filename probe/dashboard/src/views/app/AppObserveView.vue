@@ -149,6 +149,9 @@
                   <div class="ep-item"><span class="ep-label">TCP 建连</span>
                     <span class="mono" :style="{ color: latencyColor(row.tcp_connect_ms || 0) }">{{ row.tcp_connect_ms ? row.tcp_connect_ms.toFixed(1) + ' ms' : '—' }}</span>
                   </div>
+                  <div class="ep-item"><span class="ep-label">页面加载</span>
+                    <span class="mono" :style="{ color: latencyColor(getRowMetrics(row)!.pageLoadMs) }">{{ getRowMetrics(row)!.pageLoadTime }}</span>
+                  </div>
                   <div class="ep-item"><span class="ep-label">速率</span><span class="mono">{{ getRowMetrics(row)!.throughput }}</span></div>
                   <div class="ep-item"><span class="ep-label">包大小</span><span class="mono">{{ getRowMetrics(row)!.avgPktSize }} B (avg)</span></div>
                   <div class="ep-item"><span class="ep-label">同域名</span><span class="mono">{{ getRowMetrics(row)!.sameHostFlows }} 次连接</span></div>
@@ -379,7 +382,12 @@ function flowCatKey(f: Flow): string | null {
 // ── 分类过滤 ──
 const currentFlows = computed(() => {
   if (!currentCat.value) return []
-  return allFlows.value.filter(f => flowCatKey(f) === currentCat.value!.key)
+  let flows = allFlows.value.filter(f => flowCatKey(f) === currentCat.value!.key)
+  // 网页浏览分类：仅保留有域名的流（无域名的纯 IP 连接不算网页访问）
+  if (currentCat.value.key === 'web') {
+    flows = flows.filter(f => !!f.host)
+  }
+  return flows
 })
 
 function appFlowCount(appName: string): number {
@@ -572,6 +580,7 @@ interface WebMetrics {
   isTls: boolean; protoVersion: string; tlsVersion: string; riskLevel: 'safe' | 'low' | 'high'
   cdn: string; throughput: string; avgPktSize: number; contentType: string
   trafficPattern: string; connPattern: string; sameHostFlows: number
+  pageLoadTime: string; pageLoadMs: number
 }
 
 function getRowMetrics(f: Flow): WebMetrics | null {
@@ -625,7 +634,19 @@ function getRowMetrics(f: Flow): WebMetrics | null {
     ? currentFlows.value.filter(ff => ff.host === f.host).length
     : 0
 
-  return { isTls, protoVersion, tlsVersion, riskLevel, cdn, throughput, avgPktSize, contentType, trafficPattern, connPattern, sameHostFlows }
+  // 页面加载时间估算：TCP建连 + TLS握手(约2×RTT) + 首字节等待 + 内容传输
+  // 近似: tcp_connect_ms(1 RTT) + TLS(2 RTT) + server processing(~1 RTT) + transfer
+  const rtt = f.tcp_connect_ms || 0
+  const tlsHandshake = isTls ? rtt * 2 : 0 // TLS 1.2 = 2RTT, TLS 1.3 = 1RTT (conservative)
+  const serverWait = rtt // 至少 1 RTT 等服务器响应
+  const transferTime = f.duration_ms > 0 ? Math.min(f.duration_ms, f.duration_ms - rtt * 3) : 0
+  const pageLoadMs = rtt > 0 ? Math.max(rtt + tlsHandshake + serverWait, f.duration_ms || 0) : (f.duration_ms || 0)
+  let pageLoadTime = '—'
+  if (pageLoadMs > 0) {
+    pageLoadTime = pageLoadMs < 1000 ? `${Math.round(pageLoadMs)} ms` : `${(pageLoadMs / 1000).toFixed(2)} s`
+  }
+
+  return { isTls, protoVersion, tlsVersion, riskLevel, cdn, throughput, avgPktSize, contentType, trafficPattern, connPattern, sameHostFlows, pageLoadTime, pageLoadMs }
 }
 </script>
 
