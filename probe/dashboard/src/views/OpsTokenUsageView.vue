@@ -30,9 +30,8 @@
     <div class="section pricing-section" v-if="stats.pricing">
       <h3>定价信息</h3>
       <div class="pricing-row">
-        <span class="pricing-item">输入: <b>¥{{ stats.pricing.input_price_per_million }}/百万</b></span>
-        <span class="pricing-item">输出: <b>¥{{ stats.pricing.output_price_per_million }}/百万</b></span>
-        <span class="pricing-item">倍率: <b>{{ stats.pricing.multiplier_vs_deepseek }}×</b> DeepSeek</span>
+        <span class="pricing-item">输入: <b>¥{{ stats.pricing.input_price_per_million }}/百万tokens</b></span>
+        <span class="pricing-item">输出: <b>¥{{ stats.pricing.output_price_per_million }}/百万tokens</b></span>
         <span class="pricing-item">币种: <b>{{ stats.pricing.currency }}</b></span>
       </div>
     </div>
