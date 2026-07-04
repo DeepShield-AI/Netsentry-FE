@@ -286,6 +286,11 @@ const APP_LABELS: Record<string, string> = {
   ALIPAY: '支付宝', WECHAT_PAY: '微信支付', PAYPAL: 'PayPal', STRIPE: 'Stripe',
   SQUARE: 'Square', APPLE_PAY: 'Apple Pay', GOOGLE_PAY: 'Google Pay',
   UNIONPAY: '银联', VISA: 'Visa', MASTERCARD: '万事达', BANKING: '网银', STOCK_TRADING: '股票交易',
+  // AI 大模型
+  OPENAI: 'OpenAI', CHATGPT: 'ChatGPT', CLAUDE: 'Claude', ANTHROPIC: 'Anthropic',
+  GEMINI: 'Gemini', DEEPSEEK: 'DeepSeek', QWEN: '通义千问', ZHIPU: '智谱AI',
+  BAICHUAN: '百川', MOONSHOT: 'Moonshot/Kimi', MINIMAX: 'MiniMax', COHERE: 'Cohere',
+  MISTRAL: 'Mistral', LLAMA: 'LLaMA', HUGGINGFACE: 'HuggingFace', REPLICATE: 'Replicate', TOGETHER_AI: 'Together AI',
 }
 
 function appLabel(name: string): string {
@@ -322,6 +327,7 @@ const APP_CATEGORIES: AppCategory[] = [
   { key: 'iot', label: '物联网/工控', icon: Connection, apps: ['MQTT', 'COAP', 'MODBUS', 'OPCUA', 'BACNET', 'DNP3_SCADA', 'ZIGBEE', 'ZWAVE', 'HOMEKIT', 'TUYA'] },
   { key: 'ads', label: '广告追踪', icon: Promotion, apps: ['GOOGLE_ADS', 'FACEBOOK_ADS', 'DOUBLECLICK', 'ADSENSE', 'CRITEO', 'APPSFLYER', 'ADJUST', 'UMENG', 'BAIDU_ANALYTICS', 'GOOGLE_ANALYTICS'] },
   { key: 'finance', label: '金融支付', icon: DataLine, apps: ['ALIPAY', 'WECHAT_PAY', 'PAYPAL', 'STRIPE', 'SQUARE', 'APPLE_PAY', 'GOOGLE_PAY', 'UNIONPAY', 'VISA', 'MASTERCARD', 'BANKING', 'STOCK_TRADING'] },
+  { key: 'ai_llm', label: 'AI 大模型', icon: Promotion, apps: ['OPENAI', 'CHATGPT', 'CLAUDE', 'ANTHROPIC', 'GEMINI', 'DEEPSEEK', 'QWEN', 'ZHIPU', 'BAICHUAN', 'MOONSHOT', 'MINIMAX', 'COHERE', 'MISTRAL', 'LLAMA', 'HUGGINGFACE', 'REPLICATE', 'TOGETHER_AI'] },
 ]
 
 const catMap = Object.fromEntries(APP_CATEGORIES.map(c => [c.key, c]))
@@ -355,6 +361,28 @@ const appToCatKey = computed(() => {
   return map
 })
 
+// AI 大模型域名匹配
+const AI_HOST_PATTERNS: RegExp[] = [
+  /openai\.com/i, /api\.openai/i, /chatgpt\.com/i,
+  /anthropic\.com/i, /claude\.ai/i,
+  /deepseek\.com/i, /api\.deepseek/i,
+  /generativelanguage\.googleapis/i, /gemini/i,
+  /dashscope\.aliyuncs/i, /qwen/i, /tongyi/i,
+  /bigmodel\.cn/i, /zhipuai\.cn/i, /chatglm/i,
+  /baichuan-ai\.com/i,
+  /moonshot\.cn/i, /kimi\.ai/i, /kimi\.moonshot/i,
+  /minimax\.chat/i, /api\.minimax/i,
+  /cohere\.ai/i, /cohere\.com/i,
+  /mistral\.ai/i,
+  /huggingface\.co/i, /api-inference\.huggingface/i,
+  /replicate\.com/i,
+  /together\.xyz/i, /api\.together/i,
+  /groq\.com/i,
+  /perplexity\.ai/i,
+  /01\.ai/i, /lingyiwanwu/i,
+  /volcengine.*maas/i, /ark\.cn-beijing/i,
+]
+
 function flowCatKey(f: Flow): string | null {
   const appName = getFlowAppName(f)
   if (appName) {
@@ -375,8 +403,12 @@ function flowCatKey(f: Flow): string | null {
     case 'IOT_SCADA': return 'iot'
     case 'ADVERTISMENT': return 'ads'
     case 'FINANCE': case 'PAYMENT': case 'BANKING': return 'finance'
-    default: return null
+    case 'ARTIFICIAL_INTELLIGENCE': case 'AI': case 'LLM': return 'ai_llm'
   }
+  // 通过域名匹配 AI 大模型
+  const host = (f.host || '').toLowerCase()
+  if (host && AI_HOST_PATTERNS.some(p => p.test(host))) return 'ai_llm'
+  return null
 }
 
 // ── 分类过滤 ──

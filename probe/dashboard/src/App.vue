@@ -63,6 +63,7 @@
           <el-menu-item index="/app/cat/iot">物联网/工控</el-menu-item>
           <el-menu-item index="/app/cat/ads">广告追踪</el-menu-item>
           <el-menu-item index="/app/cat/finance">金融支付</el-menu-item>
+          <el-menu-item index="/app/cat/ai_llm">AI 大模型</el-menu-item>
         </el-sub-menu>
 
         <!-- 5. VPN 检测 -->
