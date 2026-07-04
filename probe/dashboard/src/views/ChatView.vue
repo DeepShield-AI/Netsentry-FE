@@ -61,6 +61,11 @@
           <div v-if="msg.charts && msg.charts.length > 0" class="chart-container">
             <div v-for="(chart, ci) in msg.charts" :key="ci" class="chart-item" :ref="el => mountChart(el as HTMLElement, chart)"></div>
           </div>
+          <!-- Token usage -->
+          <div v-if="msg.tokenUsage" class="token-usage">
+            <span class="token-badge">Tokens: {{ msg.tokenUsage.total_tokens.toLocaleString() }}</span>
+            <span class="token-detail">输入 {{ msg.tokenUsage.prompt_tokens.toLocaleString() }} · 输出 {{ msg.tokenUsage.completion_tokens.toLocaleString() }}</span>
+          </div>
         </div>
       </div>
 
@@ -124,6 +129,12 @@ interface ChartConfig {
   y_label?: string
 }
 
+interface TokenUsage {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+}
+
 interface Message {
   role: 'user' | 'assistant'
   content: string
@@ -132,6 +143,7 @@ interface Message {
   thinkingExpanded?: boolean
   thinkingLive?: boolean
   charts?: ChartConfig[]
+  tokenUsage?: TokenUsage
 }
 
 const STORAGE_KEY = 'sg-chat-history'
@@ -351,6 +363,13 @@ async function send() {
         case 'done':
           msg.thinkingLive = false
           msg.toolStatus = ''
+          if (ev.total_tokens) {
+            msg.tokenUsage = {
+              prompt_tokens: ev.prompt_tokens || 0,
+              completion_tokens: ev.completion_tokens || 0,
+              total_tokens: ev.total_tokens || 0,
+            }
+          }
           break
         case 'error':
           msg.thinkingLive = false
@@ -748,5 +767,27 @@ async function onUsernameChange() {
 }
 :deep(.markdown-body strong) {
   font-weight: 600;
+}
+.token-usage {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #e8e8e8;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: #999;
+}
+.token-badge {
+  background: #f0f7ff;
+  color: #4a90d9;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 500;
+  font-size: 11px;
+}
+.token-detail {
+  color: #aaa;
+  font-size: 11px;
 }
 </style>

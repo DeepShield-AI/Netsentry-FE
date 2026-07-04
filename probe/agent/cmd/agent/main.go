@@ -562,7 +562,9 @@ func main() {
 		}
 		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig, pcapCfg))
 		mux.HandleFunc("/api/chat/history", handleChatHistory)
+		mux.HandleFunc("/api/chat/audit", handleChatAudit)
 		SetChatHistoryDir(filepath.Join(filepath.Dir(*configPath), "chat-history"))
+		SetAuditDir(filepath.Join(filepath.Dir(*configPath), "chat-audit"))
 	}
 
 	// ─── ZeroTrace uplink control ────────────────────────────────────────

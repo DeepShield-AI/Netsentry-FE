@@ -852,6 +852,21 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 
 	sendSSE(map[string]string{"type": "thinking", "content": "正在分析问题..."})
 
+	// Token usage tracking
+	var totalPrompt, totalCompletion, totalTokens int
+	// Extract username from first user message for audit
+	auditQuestion := ""
+	auditUser := "anonymous"
+	if len(userMessages) > 0 {
+		auditQuestion = userMessages[len(userMessages)-1].Content
+		if len(auditQuestion) > 200 {
+			auditQuestion = auditQuestion[:200]
+		}
+	}
+	if r.URL.Query().Get("user") != "" {
+		auditUser = r.URL.Query().Get("user")
+	}
+
 	const maxRounds = 8
 	for round := 0; round < maxRounds; round++ {
 		resp, err := llm.Call(cfg, messages, llm.Schemas())
@@ -864,13 +879,24 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 			return
 		}
 
+		// Accumulate token usage
+		totalPrompt += resp.Usage.PromptTokens
+		totalCompletion += resp.Usage.CompletionTokens
+		totalTokens += resp.Usage.TotalTokens
+
 		assistantMsg := resp.Choices[0].Message
 		messages = append(messages, assistantMsg)
 
 		if len(assistantMsg.ToolCalls) == 0 {
 			sendSSE(map[string]string{"type": "thinking", "content": "正在生成回答..."})
 			streamContent(w, flusher, assistantMsg.Content)
-			sendSSE(map[string]string{"type": "done"})
+			sendSSE(map[string]any{
+				"type":              "done",
+				"prompt_tokens":     totalPrompt,
+				"completion_tokens": totalCompletion,
+				"total_tokens":      totalTokens,
+			})
+			RecordTokenUsage(auditUser, auditQuestion, round+1, totalPrompt, totalCompletion, totalTokens)
 			return
 		}
 
@@ -910,9 +936,18 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 	})
 	resp, err := llm.Call(cfg, messages, nil)
 	if err == nil && len(resp.Choices) > 0 {
+		totalPrompt += resp.Usage.PromptTokens
+		totalCompletion += resp.Usage.CompletionTokens
+		totalTokens += resp.Usage.TotalTokens
 		streamContent(w, flusher, resp.Choices[0].Message.Content)
 	}
-	sendSSE(map[string]string{"type": "done"})
+	sendSSE(map[string]any{
+		"type":              "done",
+		"prompt_tokens":     totalPrompt,
+		"completion_tokens": totalCompletion,
+		"total_tokens":      totalTokens,
+	})
+	RecordTokenUsage(auditUser, auditQuestion, maxRounds, totalPrompt, totalCompletion, totalTokens)
 }
 
 // describeToolCall returns a human-readable description of a tool invocation.

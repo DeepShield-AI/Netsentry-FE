@@ -367,6 +367,9 @@ export const api = {
       method: 'DELETE',
     }),
 
+  chatAudit: () =>
+    getJSON<{ total_requests: number; total_prompt_tokens: number; total_completion_tokens: number; total_tokens: number; entries: any[] }>('/api/chat/audit'),
+
   chatStream: (messages: { role: string; content: string }[], onEvent: (ev: ChatStreamEvent) => void): Promise<void> => {
     return fetch(`${BASE}/api/chat`, {
       method: 'POST',
@@ -407,7 +410,7 @@ export type ChatStreamEvent =
   | { type: 'tool_done'; tool: string; result_len: number; preview?: string; duration_ms?: number }
   | { type: 'chart'; config: string }
   | { type: 'delta'; content: string }
-  | { type: 'done' }
+  | { type: 'done'; prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
   | { type: 'error'; message: string }
 
 export type Api = typeof api
