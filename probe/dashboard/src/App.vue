@@ -43,10 +43,6 @@
           <el-menu-item index="/protocol/application">应用层</el-menu-item>
           <el-menu-item index="/protocol/session/dns">DNS 会话</el-menu-item>
           <el-menu-item index="/protocol/session/http">HTTP 会话</el-menu-item>
-          <el-menu-item index="/protocol/session/tls">HTTPS/TLS 会话</el-menu-item>
-          <el-menu-item index="/protocol/session/ssh">SSH 会话</el-menu-item>
-          <el-menu-item index="/protocol/session/mail">邮件协议会话</el-menu-item>
-          <el-menu-item index="/protocol/session/database">数据库协议会话</el-menu-item>
         </el-sub-menu>
 
         <!-- 3. 应用观测 -->

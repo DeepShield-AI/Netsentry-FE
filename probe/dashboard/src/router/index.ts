@@ -49,30 +49,6 @@ const router = createRouter({
       component: () => import('@/views/protocol/ApplicationLayerView.vue'),
       meta: { title: '协议会话 — HTTP', tab: 'http' },
     },
-    {
-      path: '/protocol/session/tls',
-      name: 'session-tls',
-      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
-      meta: { title: '协议会话 — HTTPS/TLS', tab: 'tls' },
-    },
-    {
-      path: '/protocol/session/ssh',
-      name: 'session-ssh',
-      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
-      meta: { title: '协议会话 — SSH', tab: 'ssh' },
-    },
-    {
-      path: '/protocol/session/mail',
-      name: 'session-mail',
-      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
-      meta: { title: '协议会话 — 邮件协议', tab: 'smtp' },
-    },
-    {
-      path: '/protocol/session/database',
-      name: 'session-database',
-      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
-      meta: { title: '协议会话 — 数据库', tab: 'mysql' },
-    },
 
     // ── 3. 事务查看（应用级事务）─────────────────────────────────────
     {
@@ -126,10 +102,10 @@ const router = createRouter({
     // Legacy: old /tx/* paths → new /protocol/session/* paths
     { path: '/tx/dns', redirect: '/protocol/session/dns' },
     { path: '/tx/http', redirect: '/protocol/session/http' },
-    { path: '/tx/https', redirect: '/protocol/session/tls' },
-    { path: '/tx/ssh', redirect: '/protocol/session/ssh' },
-    { path: '/tx/mail', redirect: '/protocol/session/mail' },
-    { path: '/tx/database', redirect: '/protocol/session/database' },
+    { path: '/tx/https', redirect: '/protocol/application' },
+    { path: '/tx/ssh', redirect: '/protocol/application' },
+    { path: '/tx/mail', redirect: '/protocol/application' },
+    { path: '/tx/database', redirect: '/protocol/application' },
 
     // ── 4. VPN 检测 ──────────────────────────────────────────────────
     {
