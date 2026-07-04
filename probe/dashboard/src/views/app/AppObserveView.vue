@@ -29,12 +29,7 @@
           <template #header><div class="section-header"><el-icon><PieChart /></el-icon><span>应用分布</span></div></template>
           <div class="cat-chart-canvas">
             <div v-if="chartData.length === 0" class="muted small" style="text-align:center;padding-top:80px">暂无数据</div>
-            <div v-else style="width:100%;height:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px">
-              <div v-for="(d, i) in chartData" :key="d.name" style="font-size:12px">
-                <el-tag size="small" :type="i === 0 ? 'success' : 'info'" disable-transitions>{{ appLabel(d.name) }}</el-tag>
-                <span class="muted" style="margin-left:3px">{{ d.value }}流</span>
-              </div>
-            </div>
+            <div v-else ref="pieChartEl" style="width:100%;height:100%"></div>
           </div>
         </el-card>
       </el-col>
@@ -201,8 +196,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import * as echarts from 'echarts/core'
+import { PieChart as EChartsPie } from 'echarts/charts'
+import { TooltipComponent, LegendComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import {
   ChromeFilled, Connection, DataLine, Headset, Histogram,
   Lock, Monitor, PieChart, Promotion, Refresh, Search, VideoCamera,
@@ -213,6 +212,8 @@ import { useProbeStore } from '@/stores/probe'
 import { api } from '@/api/client'
 import type { Flow } from '@/api/types'
 import { ellipsis, formatBytes, formatDurationMs, formatNumber, formatTime, prettyIP } from '@/utils/format'
+
+echarts.use([EChartsPie, TooltipComponent, LegendComponent, CanvasRenderer])
 
 const route = useRoute()
 const store = useProbeStore()
@@ -436,6 +437,66 @@ const barData = computed<[string, number][]>(() => {
   }
   return [...sums.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
 })
+
+// ── 饼图 ──
+const pieChartEl = ref<HTMLElement | null>(null)
+let pieChart: echarts.ECharts | null = null
+
+const PIE_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6', '#06b6d4', '#ec4899', '#f97316', '#14b8a6', '#6366f1', '#84cc16']
+
+function updatePieChart() {
+  if (!pieChartEl.value) return
+  if (!pieChart) {
+    pieChart = echarts.init(pieChartEl.value)
+  }
+  const data = chartData.value.map((d, i) => ({
+    name: appLabel(d.name),
+    value: d.value,
+    itemStyle: { color: PIE_COLORS[i % PIE_COLORS.length] },
+  }))
+  pieChart.setOption({
+    tooltip: {
+      trigger: 'item',
+      formatter: (p: any) => `${p.name}: ${p.value} 流 (${p.percent}%)`,
+    },
+    legend: {
+      orient: 'vertical',
+      right: 10,
+      top: 'center',
+      textStyle: { fontSize: 11 },
+      type: 'scroll',
+    },
+    series: [{
+      type: 'pie',
+      radius: ['35%', '65%'],
+      center: ['35%', '50%'],
+      avoidLabelOverlap: true,
+      label: { show: false },
+      emphasis: {
+        label: { show: true, fontSize: 12, fontWeight: 'bold' },
+      },
+      data,
+    }],
+  }, true)
+}
+
+watch(chartData, () => { nextTick(updatePieChart) }, { deep: true })
+
+function handleResize() {
+  pieChart?.resize()
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleResize)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', handleResize)
+  pieChart?.dispose()
+  pieChart = null
+})
+
+// 初始化：当 pieChartEl 有值时渲染
+watch(pieChartEl, (el) => { if (el) nextTick(updatePieChart) })
 
 // ── 选中应用的 KPI ──
 interface AppKPI {
