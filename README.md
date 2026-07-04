@@ -1,6 +1,6 @@
 # SiteGuard
 
-高性能网络流量探针，实时抓包、协议解析、告警检测、流特征提取，配套本地仪表盘。
+高性能网络流量探针，实时抓包、协议解析、告警检测、流特征提取，配套本地仪表盘与 AI 安全分析。
 
 ## 代码结构
 
@@ -10,12 +10,16 @@ SiteGuard/
 │   └── config.yaml            # 统一配置文件（Single Source of Truth）
 │
 ├── probe/                     # 探针主体
-│   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别
+│   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别，IPC 背压自适应
 │   ├── agent/                 # Go  — L7 解析、告警、ClickHouse 入库、REST API、Dashboard 托管
 │   │   └── internal/
 │   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
 │   │       ├── correlate/     #   事务关联（DNS/HTTP 配对、TCP 连接追踪、TLS 握手）
-│   │       └── alert/         #   告警引擎（规则告警 + IP/MAC 异常）
+│   │       ├── alert/         #   告警引擎（规则告警 + IP/MAC 异常）
+│   │       ├── uplink/        #   ZeroTrace Server 数据上传（WAL 断线重传 + 配置同步）
+│   │       ├── causal/        #   因果链分析（攻击链路自动关联）
+│   │       ├── ipc/           #   POSIX SHM ring buffer 消费端
+│   │       └── ml/            #   ML 推理 (gRPC)
 │   ├── watchdog/              # Go  — 独立守护进程：进程监控、健康数据写入、自动重启、告警
 │   ├── shared/                # Go  — 公共库：统一配置加载、日志（每日轮转）
 │   ├── dashboard/             # Vue 3 + Element Plus + ECharts — 本地仪表盘 (agent 内置 /ui/ 路由)
@@ -37,7 +41,7 @@ SiteGuard/
 ├── docs/                      # 项目文档 (MkDocs Material 站点)
 │   ├── index.md               #   文档首页
 │   ├── getting-started/       #   快速入门
-│   ├── architecture/          #   架构设计 (数据流、存储、告警)
+│   ├── architecture/          #   架构设计 (数据流、存储、告警、AI 智能体)
 │   ├── design/                #   设计专题 (PCAP存储、事务链、研究课题)
 │   ├── operation/             #   运维指南
 │   ├── development/           #   开发指南
@@ -93,6 +97,40 @@ sudo bash install.sh --yes --cn     # 自动使用国内镜像 (Go/Rust/npm/GitH
 
 完成后访问 **http://\<IP\>:7080/ui/**
 
+### 硬件感知自动调优
+
+安装后运行 `--tune` 自动检测本机硬件并生成匹配的配置参数，避免 IPC 速率不匹配导致丢包：
+
+```bash
+# 检测硬件，打印推荐配置
+agent --config config/config.yaml --tune
+
+# 检测并直接写入配置文件
+agent --config config/config.yaml --tune --apply
+
+# JSON 输出（适合脚本集成）
+agent --config config/config.yaml --tune --tune-json
+```
+
+自动调优检测项与对应策略：
+
+| 检测项 | 数据来源 | 调优参数 |
+|--------|----------|----------|
+| NIC 链路速率 | `/sys/class/net/<iface>/speed` + `ethtool` | `ring_capacity`, `block_count`, `ipc_backpressure_threshold` |
+| RSS 队列数 | `ethtool -l` + sysfs | `workers` |
+| CPU 核数 | `runtime.NumCPU()` | `workers` |
+| SHM 可用空间 | `statfs(/dev/shm)` | `ring_capacity` 上限约束 |
+| 数据盘可用空间 | `statfs(pcap.dir)` | `pcap.max_disk_mb` |
+
+各速率档位推荐值示例：
+
+| 网卡速率 | ring_capacity | SHM/worker | block_count | flow_table |
+|----------|---------------|------------|-------------|------------|
+| 1 Gbps | 16K–32K | 32–64 MB | 32 | 16K |
+| 10 Gbps | 131K | 256 MB | 160 | 256K |
+| 25 Gbps | 262K | 512 MB | 400 | 512K |
+| 40 Gbps | 131K (32w) | 256 MB | 512 | 512K |
+
 ### 常用命令
 
 ```bash
@@ -124,15 +162,17 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 # config/config.yaml 主要 section：
 global:       # tenant_id, probe_id, log_level, log_dir
 network:      # iface, agent_listen(:7080), watchdog_listen(:7090)
-capture:      # AF_PACKET 参数、worker、流表
-ipc:          # SHM 目录、ring 容量
-pcap:         # 全流量存储开关、目录、段轮转
+capture:      # AF_PACKET 参数、worker、流表、背压阈值
+ipc:          # SHM 目录、ring 容量、ring 槽大小
+pcap:         # 全流量存储开关、目录、段轮转、保留策略
 clickhouse:   # 端点、库名、批量写入、行数保留
-agent:        # 内存环大小、告警 TTL
+agent:        # 内存环大小、告警 TTL、流过滤
 flowfeat:     # 流特征抽取（数值向量 → ML）
 zeek:         # 深度协议分析（conn/dns/http/ssl/files → 审计）
 watchdog:     # 进程监控、重启策略、系统告警阈值
 dashboard:    # 前端构建产物目录
+zerotrace:    # 数据上传 (Server 对接、断线重传、配置同步)
+llm:          # AI 智能体 (LLM 端点 / uplink 代理模式)
 ```
 
 通过 Dashboard `/config` 页面修改配置后会自动重启生效。
@@ -156,36 +196,272 @@ log/
 
 ### Agent (:7080)
 
+#### 实时数据
+
 | 端点 | 说明 |
 |------|------|
-| `GET /stats` | 实时流量统计 |
+| `GET /health` | 健康检查 |
+| `GET /version` | 版本信息 |
+| `GET /stats` | 实时流量统计 (pps, bps, 流数, 协议分布) |
+| `GET /ndpi/named` | nDPI 协议分布 (按名称) |
 | `GET /recent/dns?n=20` | 最近 DNS 解析 |
+| `GET /recent/http?n=20` | 最近 HTTP 请求 |
+| `GET /recent/tls?n=20` | 最近 TLS 握手 |
+| `GET /recent/icmp?n=20` | 最近 ICMP 报文 |
 | `GET /recent/alerts?n=50` | 最近告警 |
-| `GET /ndpi/named` | nDPI 协议分布 |
-| `GET /history/flow-features?limit=50` | 流特征历史 |
-| `GET /ops/health` | 探针健康快照 |
-| `GET /ops/database` | 数据库健康 |
-| `GET /ops/storage` | 全流量存储状态 |
+| `GET /recent/flows?n=50` | 最近流记录 |
+| `GET /recent/l2events?n=50` | 最近 L2 事件 |
+| `GET /recent/dns_transactions?n=20` | 最近 DNS 事务 |
+| `GET /recent/http_transactions?n=20` | 最近 HTTP 事务 |
+
+#### 历史查询 (ClickHouse)
+
+| 端点 | 说明 |
+|------|------|
+| `GET /history/flows` | 历史流量查询 (时间范围 + 分页) |
+| `GET /history/hunt` | 多字段过滤会话检索 (IP/端口/协议/应用/分类/进程) |
+| `GET /history/dns` | DNS 会话历史 |
+| `GET /history/http` | HTTP 会话历史 |
+| `GET /history/tls` | TLS 会话历史 |
+| `GET /history/icmp` | ICMP 会话历史 |
+| `GET /history/alerts` | 告警历史 |
+| `GET /history/flow-features` | 流特征历史 |
+| `GET /history/dns_transactions` | DNS 事务历史 |
+| `GET /history/http_transactions` | HTTP 事务历史 |
+| `GET /history/l2frames` | L2 帧历史 |
+| `GET /history/l2stats` | L2 统计 |
+| `GET /history/l2timeseries` | L2 时间序列 |
+| `GET /history/l2conversations` | L2 会话关系 |
+| `GET /insights/overview` | 概览统计聚合 |
+| `GET /insights/transactions` | 事务洞察 |
+
+#### PCAP 全流量存储
+
+| 端点 | 说明 |
+|------|------|
+| `GET /pcap/stats` | 存储状态 (文件数, 磁盘用量) |
+| `GET /pcap/files` | 段文件列表 |
+| `GET /pcap/extract` | 按 IP/时间范围提取 PCAP 下载 |
+| `GET /pcap/session` | 按会话五元组提取 PCAP |
+| `GET /pcap/sessions` | 批量会话 PCAP 提取 |
+| `GET /pcap/session-by-id` | 按 session ID 提取 |
+| `GET /pcap/session-federated` | 多机联合 PCAP 提取 |
+| `GET /pcap/manifest` | PCAP 段索引清单 |
+| `GET /pcap/session-index` | 会话 → 段映射索引 |
+
+#### 配置与运维
+
+| 端点 | 说明 |
+|------|------|
 | `GET /api/config` | 当前配置 |
 | `POST /api/config` | 更新配置 (自动重启) |
-| `GET /api/causal/chains` | 因果链分析 |
-| `GET /api/alert/rules` | 告警规则管理 |
-| `GET /api/pcap/session/:id` | 按 ID 提取 PCAP 会话 |
-| `GET /history/hunt` | 多字段过滤会话检索 (支持 IP/端口/协议/应用/分类/进程) |
-| `GET /history/flows` | 历史流量查询 (时间范围 + 分页) |
-| `GET /history/dns-sessions` | DNS 会话历史 |
-| `GET /history/http-sessions` | HTTP 会话历史 |
-| `GET /history/tls-sessions` | TLS 会话历史 |
-| `GET /history/icmp-sessions` | ICMP 会话历史 |
-| `GET /history/alerts` | 告警历史查询 |
-| `POST /api/chat` | AI 智能体对话（LLM Function Calling）|
-| `GET /ui/` | Dashboard 页面 |
+| `GET /api/config/yaml` | 原始 YAML 配置 |
+| `PUT /api/config/yaml` | 写入 YAML 配置 |
+| `GET /ops/health` | 探针健康快照 |
+| `GET /ops/health/history` | 健康历史趋势 |
+| `GET /ops/database` | 数据库健康 |
+| `GET /ops/storage` | 全流量存储状态 |
+| `GET /store/stats` | 存储引擎统计 |
+
+#### 威胁分析
+
+| 端点 | 说明 |
+|------|------|
+| `GET /alert/rules` | 告警规则列表 |
+| `POST /alert/rules` | 告警规则管理 (增删改) |
+| `GET /causal/chain` | 因果链查询 |
+| `GET /causal/patterns` | 攻击模式库 |
+| `GET /causal/match` | 模式匹配 |
+
+#### AI 智能体
+
+| 端点 | 说明 |
+|------|------|
+| `POST /api/chat` | AI 对话 (SSE 流式, LLM Function Calling) |
+| `GET /api/chat/history` | 聊天历史 (多会话, 按用户) |
+| `POST /api/chat/history` | 保存聊天历史 |
+| `DELETE /api/chat/history` | 清除聊天历史 |
+| `GET /api/chat/audit` | Token 用量审计 (按用户/API Key 统计) |
+
+#### ZeroTrace Uplink
+
+| 端点 | 说明 |
+|------|------|
+| `GET /api/uplink/status` | 上传连接状态 |
+| `POST /api/uplink/connect` | 连接到 ZeroTrace Server |
+| `POST /api/uplink/disconnect` | 断开连接 |
+| `GET /api/config/sync/status` | 配置同步状态 |
+| `POST /api/config/sync/trigger` | 手动触发配置同步 |
+| `POST /api/query` | 透传查询 (Server → Probe 拉取) |
 
 ### Watchdog (:7090)
 
 | 端点 | 说明 |
 |------|------|
 | `GET /status` | 进程存活 + 系统资源 JSON |
+
+## Dashboard
+
+Dashboard 为 Vue 3 + Element Plus SPA，通过 agent 内置的 `/ui/` 路由托管。
+
+### 页面结构
+
+| 模块 | 页面 | 功能 |
+|------|------|------|
+| **概览** | 系统概览 | 流量速率、协议分布、Top IP/端口、AI 建议卡片 |
+| **流量分析** | 会话列表 | 五元组会话表，行展开详情 |
+| | 全流量取证 | Arkime 风格多 Tab (统计/SPI视图/SPI图/连接图/Hunt) |
+| **协议分层** | 链路层/网络层/传输层/应用层 | 各层协议解析详情 |
+| **事务关联** | DNS/HTTP/TLS/ICMP/SSH | 事务配对、响应延迟、重传分析 |
+| | 邮件/数据库/金融/游戏/... | 14 类应用事务深度分析 |
+| **Zeek 分析** | 概览/连接/DNS/HTTP/SSL/文件 | Zeek 离线分析结果展示 |
+| **应用观测** | 按应用分类浏览 | Web/流媒体/社交/文件传输/... |
+| **威胁告警** | 告警列表 | 规则告警 + 异常检测 |
+| | 因果链 | 攻击路径可视化 |
+| **流特征** | 特征向量 | ML 特征展示、FFT 频谱 |
+| **运维管理** | Server 对接 | ZeroTrace 上传状态、连接/断开 |
+| | 数据库健康 | ClickHouse 表大小、行数、插入速率 |
+| | 全流量存储 | PCAP 段文件、磁盘用量、保留策略 |
+| | Token 用量 | LLM Token 消耗统计（按用户、API Key 分组） |
+| | 配置管理 | YAML 编辑器、热重载 |
+| **AI 分析** | 智能助手 | 多会话聊天、可折叠侧边栏、思考过程展示、图表渲染 |
+
+### 取证分析
+
+`/ui/#/traffic/forensics` 参考 Arkime 设计风格：
+
+| Tab | 功能 |
+|------|------|
+| **统计** | 协议分布、Top IP/端口、流量趋势、告警概览 |
+| **SPI 视图** | 单字段值的时间分布柱状图 |
+| **SPI 图** | per-value sparkline：每个字段值独立一行，显示会话数/字节数 + 时间直方图 |
+| **连接** | 力导向图可视化源-目的连接关系，节点按角色着色，支持拖拽和缩放 |
+| **Hunt** | 多字段过滤会话检索，支持 PCAP 提取 |
+
+SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程）、Top N 调节、时间范围预设（1h/6h/24h/7d/30d）。
+
+### AI 分析助手
+
+多会话对话界面，支持：
+
+- **多对话管理** — 创建、切换、删除独立对话，历史按用户持久化
+- **可折叠侧边栏** — 对话列表折叠后聊天区域自动扩展
+- **实时思考过程** — SSE 流式展示工具调用进度（调用中/结果预览）
+- **内联图表渲染** — LLM 通过 `render_chart` 工具生成 ECharts 可视化
+- **Token 用量追踪** — 每条消息显示 token 消耗，运维页面按用户/API Key 统计
+
+## 技术栈
+
+| 组件 | 技术 | 说明 |
+|------|------|------|
+| **capture** | Rust + AF_PACKET v3 + mmap | 零拷贝抓包，多线程 worker，IPC 背压自适应 |
+| **agent** | Go + net/http | L7 解析、告警引擎、REST API、自动调优 |
+| **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、健康数据写入 ClickHouse、告警 |
+| **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管，51 个视图组件 |
+| **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
+| **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
+| **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
+| **因果链分析** | Go | 攻击链路自动关联（横向移动检测） |
+| **异常检测** | Go | 端口扫描检测、流量基线突增检测（可解释规则，非黑盒 ML） |
+| **事务关联** | Go | DNS/HTTP 请求-响应配对、TCP 连接追踪、TLS 握手时延关联 |
+| **ML 推理** | Go + gRPC | 流特征异常检测，在线推理 |
+| **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
+| **存储** | ClickHouse | 列式存储，行数保留策略，流量日志 + 流特征 + Zeek 日志 + 告警 |
+| **IPC** | POSIX SHM + SPSC ring buffer | capture → agent 零拷贝传输，背压降级 + 热恢复 |
+| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：15 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析）|
+| **Uplink** | Go + WAL + gzip | 探针 → ZeroTrace Server 数据上传，断线重传，配置同步 |
+| **PCAP 联邦** | Go | 多机 PCAP 提取：协调节点扇出到对等探针，合并下载 |
+| **自动调优** | Go | 硬件感知配置生成（NIC速率/CPU/SHM/磁盘 → 最优参数） |
+
+## AI 智能体 (LLM Agent)
+
+内置安全分析智能体，通过 LLM Function Calling 自动调用 **15 个工具函数**（三层架构）：
+
+| 层次 | 工具 | 说明 |
+|------|------|------|
+| 快捷查询 | `query_sessions` | 按 IP/端口/协议/进程过滤网络会话 |
+| 快捷查询 | `query_dns` / `query_http` | DNS/HTTP 会话历史 |
+| 快捷查询 | `query_alerts` | 安全告警查询 |
+| 快捷查询 | `get_top_talkers` | 流量 Top N 排名 |
+| 快捷查询 | `get_protocol_stats` | nDPI 协议分布 |
+| 快捷查询 | `get_traffic_stats` | 实时流量统计 |
+| 快捷查询 | `get_risk_flows` | nDPI 风险流量 |
+| **SQL 自由查询** | `query_clickhouse` | **LLM 自写只读 SQL，覆盖任意分析需求** |
+| SQL 自由查询 | `list_tables` | ClickHouse 表结构（供 LLM 参考写 SQL）|
+| SQL 自由查询 | `list_pcap_segments` | PCAP 段文件列表 |
+| PCAP 深度 | `analyze_pcap_tshark` | tshark 包级协议解析 |
+| PCAP 深度 | `analyze_pcap_flowfeat` | PcapPlusPlus 流特征提取 |
+| PCAP 深度 | `analyze_pcap_zeek` | Zeek 协议语义分析 |
+| 可视化 | `render_chart` | 生成 ECharts 图表（前端内联渲染） |
+
+**核心设计**：`query_clickhouse` 让 LLM 直接写 SQL 查 ClickHouse，一个工具覆盖无限查询场景（如按国家分组、时间段统计、多表 JOIN 等），无需为每种需求单独开发工具。
+
+智能体自动选择工具层次和组合，最多 8 轮工具调用后输出 Markdown 格式分析报告。
+
+**对话功能**：
+
+- SSE 流式输出，实时展示思考过程和工具调用进度
+- 多会话管理 — 独立对话线程，服务端 JSON 持久化
+- Token 消耗审计 — 按用户和 API Key 分组统计
+- 支持 **直连模式** (agent 直调 LLM API) 和 **Uplink 代理模式** (经 Server 路由)
+
+配置：
+```yaml
+# config/config.yaml
+llm:
+  # 直连模式
+  endpoint: http://127.0.0.1:8080/v1
+  model: chat/smart/fast
+  api_key: ""
+  # 或 Uplink 代理模式（仅需一行）
+  # uplink_mode: true
+```
+
+详见 [AI 智能体文档](docs/architecture/ai-agent.md)。
+
+## ZeroTrace Uplink (Server 对接)
+
+探针支持与 ZeroTrace Server (DeepShield 中心平台) 对接，实现：
+
+- **数据上传** — 按表配置上传策略 (`full` / `summary` / `sample_N` / `none`)，gzip 压缩
+- **断线重传** — 磁盘 WAL 缓冲，失败批次自动指数退避重试
+- **心跳注册** — 探针自动向 Server 注册，定期心跳
+- **配置同步** — Server 推送配置变更，探针热更新
+- **数据拉取** — Server 可反向查询探针数据 (`/api/query`)
+- **Dashboard 管控** — 运维页面一键连接/断开，状态实时监控
+
+```yaml
+# config/config.yaml
+zerotrace:
+  enabled: true
+  server_url: http://172.19.108.186:30417
+  api_key: sk-sg-probe-001
+  upload_policy:
+    alert_logs: full
+    session_flows: summary
+    l2_frames: none
+```
+
+## IPC 背压与高速网卡
+
+capture 与 agent 通过 POSIX SHM SPSC ring buffer 通信。针对高速网卡 (10G+) 的优化：
+
+- **自适应背压** — IPC 连续丢帧超过阈值时切换到 first-packet-only 采样模式，丢帧恢复后自动还原
+- **内层心跳** — worker 在帧处理内循环每 8192 帧更新一次心跳，消除高流量场景下的假卡死误报
+- **Watchdog** — supervisor 线程每 2 秒检测 worker 心跳，卡死自动重启（最多 N 次）
+- **崩溃恢复** — ring 的 `drop_count` 在崩溃后保留（累计 gauge），`write_idx/read_idx` 重置
+- **自动调优** — `--tune` 根据 NIC 速率自动计算 ring 容量、block_count 等参数
+
+## PCAP 全流量存储
+
+capture 将完整数据包写入 PCAP 段文件，支持：
+
+- **段轮转** — 按大小 (`segment_mb`) 或时间 (`segment_seconds`) 自动轮转
+- **磁盘保护** — 总大小超过 `max_disk_mb` 时按最旧优先删除
+- **保留策略** — 按天自动清理过期段文件 (`pcap.retention_days`，默认 3 天)
+- **压缩归档** — 封口后可选 zstd 压缩
+- **会话提取** — 按五元组 + 时间范围提取对应包，支持下载
+- **多机联邦** — 跨探针 PCAP 提取，协调节点扇出到对等探针合并
 
 ## 测试工具
 
@@ -226,76 +502,6 @@ curl -X POST http://localhost:8900/api/suite/l7    # L7 全套测试
 curl -X POST http://localhost:8900/api/suite/app   # 应用层全套测试
 ```
 
-## 技术栈
-
-| 组件 | 技术 | 说明 |
-|------|------|------|
-| **capture** | Rust + AF_PACKET v3 + mmap | 零拷贝抓包，多线程 worker |
-| **agent** | Go + net/http | L7 解析、告警引擎、REST API |
-| **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、健康数据写入 ClickHouse、告警 |
-| **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管 |
-| **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
-| **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
-| **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
-| **因果链分析** | Go | 攻击链路自动关联（横向移动检测） |
-| **异常检测** | Go | 端口扫描检测、流量基线突增检测（可解释规则，非黑盒 ML） |
-| **事务关联** | Go | DNS/HTTP 请求-响应配对、TCP 连接追踪、TLS 握手时延关联 |
-| **ML 推理** | Go + gRPC | 流特征异常检测，在线推理 |
-| **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
-| **存储** | ClickHouse | 列式存储，流量日志 + 流特征 + Zeek 日志 + 告警 |
-| **IPC** | POSIX SHM + ring buffer | capture → agent 零拷贝传输 |
-| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：14 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析）|
-| **Uplink** | Go + WAL | 探针 → Server 数据上传，断线重传，配置同步 |
-
-## AI 智能体 (LLM Agent)
-
-内置安全分析智能体，通过 LLM Function Calling 自动调用 **14 个工具函数**（三层架构）：
-
-| 层次 | 工具 | 说明 |
-|------|------|------|
-| 快捷查询 | `query_sessions` | 按 IP/端口/协议/进程过滤网络会话 |
-| 快捷查询 | `query_dns` / `query_http` | DNS/HTTP 会话历史 |
-| 快捷查询 | `query_alerts` | 安全告警查询 |
-| 快捷查询 | `get_top_talkers` | 流量 Top N 排名 |
-| 快捷查询 | `get_protocol_stats` | nDPI 协议分布 |
-| 快捷查询 | `get_traffic_stats` | 实时流量统计 |
-| 快捷查询 | `get_risk_flows` | nDPI 风险流量 |
-| **SQL 自由查询** | `query_clickhouse` | **LLM 自写只读 SQL，覆盖任意分析需求** |
-| SQL 自由查询 | `list_tables` | ClickHouse 表结构（供 LLM 参考写 SQL）|
-| SQL 自由查询 | `list_pcap_segments` | PCAP 段文件列表 |
-| PCAP 深度 | `analyze_pcap_tshark` | tshark 包级协议解析 |
-| PCAP 深度 | `analyze_pcap_flowfeat` | PcapPlusPlus 流特征提取 |
-| PCAP 深度 | `analyze_pcap_zeek` | Zeek 协议语义分析 |
-
-**核心设计**：`query_clickhouse` 让 LLM 直接写 SQL 查 ClickHouse，一个工具覆盖无限查询场景（如按国家分组、时间段统计、多表 JOIN 等），无需为每种需求单独开发工具。
-
-智能体自动选择工具层次和组合，最多 5 轮工具调用后输出 Markdown 格式分析报告。
-
-配置：
-```yaml
-# config/config.yaml
-llm:
-  endpoint: http://127.0.0.1:8080/v1
-  model: chat/smart/fast
-  api_key: ""
-```
-
-详见 [AI 智能体文档](docs/architecture/ai-agent.md)。
-
-## Dashboard 取证分析
-
-Dashboard 提供多 Tab 取证分析界面（`/ui/#/traffic/forensics`），参考 Arkime 设计风格：
-
-| Tab | 功能 |
-|------|------|
-| **统计** | 协议分布、Top IP/端口、流量趋势、告警概览 |
-| **SPI 视图** | 单字段值的时间分布柱状图 |
-| **SPI 图** | Arkime 风格 per-value sparkline：每个字段值独立一行，显示会话数/字节数 + 时间直方图 |
-| **连接** | 力导向图可视化源-目的连接关系，节点按角色着色（源/目的/双向），支持拖拽和缩放 |
-| **Hunt** | 多字段过滤会话检索，支持 PCAP 提取 |
-
-SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程）、Top N 调节、时间范围预设（1h/6h/24h/7d/30d）。
-
 ## 文档
 
 项目使用 [MkDocs Material](https://squidfunk.github.io/mkdocs-material/) 构建文档站点。
@@ -314,7 +520,7 @@ mkdocs build                          # 输出到 site/
 | 章节 | 内容 |
 |------|------|
 | [快速入门](docs/getting-started/) | 安装、配置、首次使用 |
-| [架构设计](docs/architecture/) | 数据流、存储方案、告警引擎 |
+| [架构设计](docs/architecture/) | 数据流、存储方案、告警引擎、AI 智能体 |
 | [设计专题](docs/design/) | PCAP 全流量存储、事务链索引、研究课题 |
 | [运维指南](docs/operation/) | 部署、监控、故障排查 |
 | [开发指南](docs/development/) | 编译、测试、代码规范 |
