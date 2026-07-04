@@ -38,56 +38,15 @@ const router = createRouter({
       meta: { title: '协议解析 — 应用层' },
     },
 
-    // ── 3. 事务查看（应用级事务）─────────────────────────────────────
-    {
-      path: '/tx/video',
-      name: 'tx-video',
-      component: () => import('@/views/tx/VideoTxView.vue'),
-      meta: { title: '事务 — 视频' },
-    },
-    {
-      path: '/tx/social',
-      name: 'tx-social',
-      component: () => import('@/views/tx/SocialTxView.vue'),
-      meta: { title: '事务 — 社交通讯' },
-    },
-    {
-      path: '/tx/email',
-      name: 'tx-email',
-      component: () => import('@/views/tx/EmailTxView.vue'),
-      meta: { title: '事务 — 邮件收发' },
-    },
-    {
-      path: '/tx/file',
-      name: 'tx-file',
-      component: () => import('@/views/tx/FileDownloadTxView.vue'),
-      meta: { title: '事务 — 文件下载' },
-    },
-    {
-      path: '/tx/shopping',
-      name: 'tx-shopping',
-      component: () => import('@/views/tx/ShoppingTxView.vue'),
-      meta: { title: '事务 — 网购电商' },
-    },
-    {
-      path: '/tx/game',
-      name: 'tx-game',
-      component: () => import('@/views/tx/GameTxView.vue'),
-      meta: { title: '事务 — 游戏' },
-    },
-    {
-      path: '/tx/cloud',
-      name: 'tx-cloud',
-      component: () => import('@/views/tx/CloudStorageTxView.vue'),
-      meta: { title: '事务 — 云存储' },
-    },
-    {
-      path: '/tx/finance',
-      name: 'tx-finance',
-      component: () => import('@/views/tx/FinanceTxView.vue'),
-      meta: { title: '事务 — 金融支付' },
-    },
-    // Legacy: old /tx/* paths
+    // ── 3. 事务查看 → 已合并到应用分析，保留重定向 ──────────────────
+    { path: '/tx/video', redirect: '/app/cat/streaming' },
+    { path: '/tx/social', redirect: '/app/cat/social' },
+    { path: '/tx/email', redirect: '/app/cat/email' },
+    { path: '/tx/file', redirect: '/app/cat/file_transfer' },
+    { path: '/tx/shopping', redirect: '/app/cat/web' },
+    { path: '/tx/game', redirect: '/app/cat/game' },
+    { path: '/tx/cloud', redirect: '/app/cat/cloud' },
+    { path: '/tx/finance', redirect: '/app/cat/finance' },
     { path: '/tx/dns', redirect: '/protocol/application' },
     { path: '/tx/http', redirect: '/protocol/application' },
     { path: '/tx/https', redirect: '/protocol/application' },
@@ -162,12 +121,12 @@ const router = createRouter({
     { path: '/traffic/hunt', redirect: '/traffic/forensics' },
     { path: '/traffic/storage', redirect: { path: '/traffic/forensics', query: { tab: 'storage' } } },
 
-    // ── 5. 应用观测 ──────────────────────────────────────────────────
+    // ── 5. 应用分析（合并原应用观测+事务查看）────────────────────────
     {
       path: '/app/cat/:catKey',
       name: 'app-cat',
       component: () => import('@/views/app/AppObserveView.vue'),
-      meta: { title: '应用观测' },
+      meta: { title: '应用分析' },
     },
     { path: '/app/observe', redirect: '/app/cat/web' },
     { path: '/app/file-transfer', redirect: '/app/cat/file_transfer' },

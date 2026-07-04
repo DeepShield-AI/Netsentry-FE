@@ -146,10 +146,10 @@ async function loadAllFlows() {
 
 onMounted(() => { void loadAllFlows() })
 
-// ── 分类定义（13 类）──
+// ── 分类定义（14 类）──
 interface AppCategory { key: string; label: string; icon: any; apps: string[] }
 const APP_CATEGORIES: AppCategory[] = [
-  { key: 'web', label: '网页浏览', icon: ChromeFilled, apps: ['GOOGLE', 'BAIDU', 'BING', 'YAHOO', 'YANDEX', 'DUCKDUCKGO', 'WIKIPEDIA', 'ALIBABA', 'TAOBAO', 'JD', 'AMAZON', 'EBAY', 'SHOPEE', 'PINDUODUO', 'MEITUAN', 'ALIPAY', 'WECHAT_PAY', 'PAYPAL'] },
+  { key: 'web', label: '网页浏览', icon: ChromeFilled, apps: ['GOOGLE', 'BAIDU', 'BING', 'YAHOO', 'YANDEX', 'DUCKDUCKGO', 'WIKIPEDIA', 'ALIBABA', 'TAOBAO', 'JD', 'AMAZON', 'EBAY', 'SHOPEE', 'PINDUODUO', 'MEITUAN'] },
   { key: 'streaming', label: '流媒体', icon: VideoCamera, apps: ['YOUTUBE', 'NETFLIX', 'TIKTOK', 'BILIBILI', 'IQIYI', 'YOUKU', 'HULU', 'DISNEY_PLUS', 'TWITCH', 'VIMEO', 'DAILYMOTION', 'PRIME_VIDEO', 'SPOTIFY', 'APPLE_MUSIC', 'NETEASE_MUSIC', 'QQ_MUSIC', 'KUGOU', 'SOUNDCLOUD', 'DOUYU', 'HUYA', 'KICK'] },
   { key: 'social', label: '社交通讯', icon: Promotion, apps: ['FACEBOOK', 'TWITTER', 'INSTAGRAM', 'LINKEDIN', 'PINTEREST', 'REDDIT', 'WEIBO', 'SNAPCHAT', 'WECHAT', 'WHATSAPP', 'TELEGRAM', 'DISCORD', 'SLACK', 'TEAMS', 'SIGNAL', 'LINE', 'VIBER', 'QQ', 'DINGTALK'] },
   { key: 'voip', label: '语音视频', icon: Headset, apps: ['ZOOM', 'SKYPE', 'WEBEX', 'GOOGLE_MEET', 'FACETIME', 'SIP', 'RTP', 'STUN', 'TURN'] },
@@ -162,6 +162,7 @@ const APP_CATEGORIES: AppCategory[] = [
   { key: 'devops', label: '开发运维', icon: Connection, apps: ['GITHUB', 'GITLAB', 'BITBUCKET', 'DOCKER_HUB', 'NPM', 'PYPI', 'MAVEN', 'JENKINS', 'GRAFANA', 'SENTRY', 'MYSQL', 'POSTGRESQL', 'MONGODB', 'REDIS', 'ELASTICSEARCH', 'CLICKHOUSE', 'KAFKA'] },
   { key: 'iot', label: '物联网/工控', icon: Connection, apps: ['MQTT', 'COAP', 'MODBUS', 'OPCUA', 'BACNET', 'DNP3_SCADA', 'ZIGBEE', 'ZWAVE', 'HOMEKIT', 'TUYA'] },
   { key: 'ads', label: '广告追踪', icon: Promotion, apps: ['GOOGLE_ADS', 'FACEBOOK_ADS', 'DOUBLECLICK', 'ADSENSE', 'CRITEO', 'APPSFLYER', 'ADJUST', 'UMENG', 'BAIDU_ANALYTICS', 'GOOGLE_ANALYTICS'] },
+  { key: 'finance', label: '金融支付', icon: DataLine, apps: ['ALIPAY', 'WECHAT_PAY', 'PAYPAL', 'STRIPE', 'SQUARE', 'APPLE_PAY', 'GOOGLE_PAY', 'UNIONPAY', 'VISA', 'MASTERCARD', 'BANKING', 'STOCK_TRADING'] },
 ]
 
 const catMap = Object.fromEntries(APP_CATEGORIES.map(c => [c.key, c]))
@@ -214,6 +215,7 @@ function flowCatKey(f: Flow): string | null {
     case 'GAME': return 'game'
     case 'IOT_SCADA': return 'iot'
     case 'ADVERTISMENT': return 'ads'
+    case 'FINANCE': case 'PAYMENT': case 'BANKING': return 'finance'
     default: return null
   }
 }

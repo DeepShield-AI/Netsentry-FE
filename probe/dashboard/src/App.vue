@@ -43,11 +43,11 @@
           <el-menu-item index="/protocol/application">应用层</el-menu-item>
         </el-sub-menu>
 
-        <!-- 3. 应用观测 -->
+        <!-- 3. 应用分析（合并原"应用观测"+"事务查看"） -->
         <el-sub-menu index="app">
           <template #title>
             <el-icon><Monitor /></el-icon>
-            <span>应用观测</span>
+            <span>应用分析</span>
           </template>
           <el-menu-item index="/app/cat/web">网页浏览</el-menu-item>
           <el-menu-item index="/app/cat/streaming">流媒体</el-menu-item>
@@ -62,22 +62,7 @@
           <el-menu-item index="/app/cat/devops">开发运维</el-menu-item>
           <el-menu-item index="/app/cat/iot">物联网/工控</el-menu-item>
           <el-menu-item index="/app/cat/ads">广告追踪</el-menu-item>
-        </el-sub-menu>
-
-        <!-- 4. 事务查看（应用级事务） -->
-        <el-sub-menu index="tx">
-          <template #title>
-            <el-icon><Notebook /></el-icon>
-            <span>事务查看</span>
-          </template>
-          <el-menu-item index="/tx/video">视频</el-menu-item>
-          <el-menu-item index="/tx/social">社交通讯</el-menu-item>
-          <el-menu-item index="/tx/email">邮件收发</el-menu-item>
-          <el-menu-item index="/tx/file">文件下载</el-menu-item>
-          <el-menu-item index="/tx/shopping">网购电商</el-menu-item>
-          <el-menu-item index="/tx/game">游戏</el-menu-item>
-          <el-menu-item index="/tx/cloud">云存储</el-menu-item>
-          <el-menu-item index="/tx/finance">金融支付</el-menu-item>
+          <el-menu-item index="/app/cat/finance">金融支付</el-menu-item>
         </el-sub-menu>
 
         <!-- 5. VPN 检测 -->
@@ -170,7 +155,7 @@ const openedMenus = computed(() => {
   const opened: string[] = []
   if (p.startsWith('/protocol')) opened.push('protocol')
   if (p.startsWith('/app')) opened.push('app')
-  if (p.startsWith('/tx')) opened.push('tx')
+  if (p.startsWith('/tx')) opened.push('app') // legacy tx paths now redirect to app
   if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
   return opened
 })
