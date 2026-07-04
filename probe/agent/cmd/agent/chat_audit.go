@@ -13,12 +13,12 @@ import (
 
 // ───── Token Usage Audit ─────────────────────────────────────────────────────
 
-// Token pricing — configurable via config.yaml llm.pricing section.
-// Default: 100x DeepSeek base rate (input ¥100/M, output ¥200/M).
+// Token pricing — pushed from DeepShield-Server via heartbeat.
+// Default: 10x DeepSeek base rate (input ¥10/M, output ¥20/M).
 var (
-	priceInputPerToken  = 0.0001 // ¥ per input token
-	priceOutputPerToken = 0.0002 // ¥ per output token
-	pricingMultiplier   = 100
+	priceInputPerToken  = 0.00001 // ¥ per input token
+	priceOutputPerToken = 0.00002 // ¥ per output token
+	pricingMultiplier   = 10
 	pricingBaseInputM   = 1.0
 	pricingBaseOutputM  = 2.0
 	pricingBaseCacheM   = 0.1
