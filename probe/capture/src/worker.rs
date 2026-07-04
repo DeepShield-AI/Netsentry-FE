@@ -114,6 +114,8 @@ pub fn run(
     let backpressure_threshold = cfg.resilience.ipc_backpressure_threshold;
     let mut backpressure_active = false;
     let mut pcap_paused = false;
+    let mut inner_frame_count: u64 = 0;
+    const HEARTBEAT_EVERY: u64 = 8192;
     let mut last_disk_check = Instant::now();
     let disk_check_interval = Duration::from_secs(5);
     let pcap_disk_min_free = cfg.resilience.pcap_disk_min_free_mb * 1024 * 1024;
@@ -128,6 +130,13 @@ pub fn run(
 
         if has_data {
             while let Some(frame) = src.next_frame() {
+                // Periodic heartbeat inside inner loop to prevent false watchdog stalls
+                // on high-traffic interfaces where the inner loop runs for many seconds.
+                inner_frame_count += 1;
+                if inner_frame_count % HEARTBEAT_EVERY == 0 {
+                    watchdog.heartbeat(worker_id, now_ns());
+                }
+
                 let ts_ns = frame.ts_ns;
                 let orig_len = frame.orig_len;
                 let frame_data = frame.data;

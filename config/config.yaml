@@ -29,7 +29,7 @@ capture:
   max_worker_restarts: 5
 ipc:
   shm_dir: /dev/shm/siteguard
-  ring_capacity: 4096
+  ring_capacity: 65536
   ring_slot_size: 2048
   poll_idle_us: 100
   rescan_interval_s: 5
