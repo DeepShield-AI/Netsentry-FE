@@ -12,6 +12,7 @@ Run:
 import argparse
 import json
 import os
+import shutil
 import socket
 import time
 from datetime import datetime
@@ -20,7 +21,7 @@ from threading import Lock
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
 
-from generators import l2, l3, l7, app as appgen, agent_verify
+from generators import l2, l3, l7, app as appgen, agent_verify, pcap_replay
 
 app = Flask(__name__)
 CORS(app)
@@ -97,6 +98,11 @@ def api_info():
             "HTTP-Video", "HTTP-Video-Response",
             "Kerberos", "LDAP",
         ],
+        "pcap_replay": {
+            "available": bool(shutil.which("tcpreplay")),
+            "pcap_dir": str(pcap_replay.PCAP_DIR),
+            "files_count": len(pcap_replay.list_pcaps()),
+        },
     })
 
 
@@ -629,6 +635,81 @@ def dispatch_generate(proto: str, iface: str, count: int, params: dict):
         raise ValueError(f"Unknown protocol: {proto}")
 
 
+# ─── PCAP Replay ──────────────────────────────────────────────────────────
+
+
+@app.route("/api/pcap/list")
+def api_pcap_list():
+    """List available PCAP files in the pcaps/ directory."""
+    return jsonify({"files": pcap_replay.list_pcaps(), "pcap_dir": str(pcap_replay.PCAP_DIR)})
+
+
+@app.route("/api/pcap/upload", methods=["POST"])
+def api_pcap_upload():
+    """Upload a PCAP file. Multipart form: file=<pcap>."""
+    if "file" not in request.files:
+        return jsonify({"error": "no file field in request"}), 400
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"error": "empty filename"}), 400
+    # Sanitize filename
+    safe_name = "".join(c for c in f.filename if c.isalnum() or c in ".-_ ").strip()
+    if not safe_name.lower().endswith(('.pcap', '.pcapng', '.cap')):
+        safe_name += '.pcap'
+    dest = pcap_replay.PCAP_DIR / safe_name
+    f.save(str(dest))
+    return jsonify({"ok": True, "filename": safe_name, "size": dest.stat().st_size})
+
+
+@app.route("/api/pcap/replay", methods=["POST"])
+def api_pcap_replay():
+    """
+    Replay a PCAP file.
+    Body: {filename, iface?, speed?, topspeed?, loop?, limit?}
+    """
+    data = request.get_json(force=True)
+    filename = data.get("filename", "")
+    if not filename:
+        return jsonify({"error": "filename required"}), 400
+
+    iface = data.get("iface", DEFAULT_IFACE)
+    speed = float(data.get("speed", 1.0))
+    topspeed = bool(data.get("topspeed", False))
+    loop = int(data.get("loop", 1))
+    limit = int(data.get("limit", 0))
+
+    result = pcap_replay.replay_pcap(
+        filename=filename,
+        iface=iface,
+        speed=speed,
+        topspeed=topspeed,
+        loop=loop,
+        limit=limit,
+    )
+
+    entry = add_history(result, "PCAP")
+    entry["filename"] = result.filename
+    entry["file_size"] = result.file_size
+
+    if result.errors:
+        return jsonify({"ok": False, "result": entry, "errors": result.errors}), 500
+    return jsonify({"ok": True, "result": entry})
+
+
+@app.route("/api/pcap/delete", methods=["POST"])
+def api_pcap_delete():
+    """Delete a PCAP file. Body: {filename}."""
+    data = request.get_json(force=True)
+    filename = data.get("filename", "")
+    if not filename:
+        return jsonify({"error": "filename required"}), 400
+    filepath = pcap_replay.PCAP_DIR / filename
+    if not filepath.exists():
+        return jsonify({"error": "file not found"}), 404
+    filepath.unlink()
+    return jsonify({"ok": True, "deleted": filename})
+
+
 # ─── Main ──────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
@@ -645,4 +726,5 @@ if __name__ == "__main__":
     print(f"   L3 protocols: 30")
     print(f"   L7 protocols: {len(L7_PROTOS)}")
     print(f"   APP protocols: {len(APP_PROTOS)}")
+    print(f"   PCAP directory: {pcap_replay.PCAP_DIR}")
     app.run(host=args.host, port=args.port, debug=False)
