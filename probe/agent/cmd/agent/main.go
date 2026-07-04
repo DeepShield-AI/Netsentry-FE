@@ -35,6 +35,7 @@ import (
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
 	"siteguard/probe/agent/internal/uplink"
+	"siteguard/probe/agent/internal/vpndetect"
 	"siteguard/probe/agent/pkg/model"
 	"siteguard/tool/llm"
 )
@@ -350,6 +351,14 @@ func main() {
 	ja3Store.Update(ja3.DefaultKnownBad)
 	dispatcher.SetJA3Store(ja3Store)
 	slog.Info("JA3 threat intel enabled", "known_bad", ja3Store.Count())
+
+	// VPN/Proxy/Anonymizer detection engine (multi-signal).
+	globalVPNDetector = vpndetect.New(vpndetect.Config{
+		MaxDetections:    2000,
+		EnableBehavioral: true,
+	})
+	dispatcher.SetVPNDetector(globalVPNDetector)
+	slog.Info("VPN detection engine enabled", "behavioral", true)
 	slog.Info("flow filter", "enabled", cfg.FlowFilter.Enabled, "tcp_min_packets", cfg.FlowFilter.TCPMinPackets, "tcp_min_bytes", cfg.FlowFilter.TCPMinBytes, "ignore_ports", cfg.FlowFilter.IgnorePorts)
 
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
@@ -534,6 +543,8 @@ func main() {
 	))
 	mux.HandleFunc("/ndpi", ndpiHandler(stats))
 	mux.HandleFunc("/ndpi/named", ndpiNamedHandler(stats))
+	mux.HandleFunc("/api/vpn/detections", vpnDetectionsHandler())
+	mux.HandleFunc("/api/vpn/stats", vpnStatsHandler())
 	mux.HandleFunc("/alert/limiter", alertLimiterHandler(limiter))
 	mux.HandleFunc("/alert/rules", alertRulesHandler(ruleStore))
 	mux.HandleFunc("/causal/chain", causalChainHandler(chQuery.Conn(), cfg.Agent.TenantID, cfg.Agent.ProbeID))

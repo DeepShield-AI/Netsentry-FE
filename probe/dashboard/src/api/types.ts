@@ -586,3 +586,33 @@ export interface CausalChain {
   nodes: CausalChainNode[]
   edges: CausalChainEdge[]
 }
+
+// ── VPN Detection ──────────────────────────────────────────────────
+
+export interface VpnDetection {
+  timestamp: string
+  flow_hash: number
+  src_ip: string
+  dst_ip: string
+  src_port: number
+  dst_port: number
+  protocol: string
+  proto_name: string
+  type: 'vpn' | 'anon' | 'proxy'
+  confidence: 'high' | 'medium' | 'low'
+  signals: string[]
+  host?: string
+  bytes_count: number
+  packet_count: number
+  duration_ms: number
+}
+
+export interface VpnDetectionStats {
+  total_detections: number
+  vpn_flows: number
+  anon_flows: number
+  proxy_flows: number
+  high_conf: number
+  medium_conf: number
+  low_conf: number
+}

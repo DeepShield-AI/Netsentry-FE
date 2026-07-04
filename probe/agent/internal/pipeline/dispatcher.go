@@ -34,6 +34,7 @@ import (
 	"siteguard/probe/agent/internal/procattr"
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
+	"siteguard/probe/agent/internal/vpndetect"
 	"siteguard/probe/agent/pkg/model"
 )
 
@@ -255,6 +256,10 @@ type Dispatcher struct {
 	// Both nil-safe; nil disables the corresponding check.
 	portScan       *anomaly.PortScanDetector
 	volumeBaseline *anomaly.VolumeBaseline
+
+	// vpnDetector provides multi-signal VPN/proxy/anonymizer detection.
+	// Nil-safe; nil disables VPN detection.
+	vpnDetector *vpndetect.Detector
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -301,6 +306,12 @@ func (d *Dispatcher) SetAnomalyDetectors(ps *anomaly.PortScanDetector, vb *anoma
 	d.volumeBaseline = vb
 }
 
+// SetVPNDetector sets the VPN/proxy/anonymizer detector. When set, every
+// flow snapshot is analyzed for VPN signals and detections are recorded.
+func (d *Dispatcher) SetVPNDetector(det *vpndetect.Detector) {
+	d.vpnDetector = det
+}
+
 // SweepDetectors is meant to be called periodically (e.g. once a second,
 // alongside SweepCorrelators) to age out stale tracker state and flush
 // volume-baseline ticks. Cheap when detectors are nil/empty.
@@ -318,6 +329,9 @@ func (d *Dispatcher) SweepDetectors(now time.Time) {
 		for _, spike := range d.volumeBaseline.Tick(now) {
 			d.emitVolumeSpikeAlert(spike)
 		}
+	}
+	if d.vpnDetector != nil {
+		d.vpnDetector.Sweep()
 	}
 }
 
@@ -775,6 +789,39 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	}
 	if d.volumeBaseline != nil {
 		d.volumeBaseline.AddBytes(ft.SrcIP, f.Bytes)
+	}
+
+	// VPN/proxy/anonymizer detection: analyze every flow for tunnel signals.
+	if d.vpnDetector != nil {
+		vpnInput := &vpndetect.FlowInput{
+			Timestamp:   now,
+			FlowHash:    f.FlowHash,
+			SrcIP:       ft.SrcIP,
+			DstIP:       ft.DstIP,
+			SrcPort:     ft.SrcPort,
+			DstPort:     ft.DstPort,
+			L4Protocol:  ft.Protocol,
+			MasterProto: master,
+			AppProto:    app,
+			Category:    cat,
+			Host:        f.Host,
+			BytesCount:  f.Bytes,
+			PacketCount: f.Packets,
+			DurationMs:  durMs,
+			NdpiRisk:    f.NdpiRisk,
+		}
+		if det := d.vpnDetector.Analyze(vpnInput); det != nil {
+			d.emitAlert(&model.Alert{
+				Timestamp:  now,
+				RuleID:     9500, // VPN detection rule range
+				RuleName:   "VPN/Proxy Detected: " + det.ProtoName,
+				RuleType:   "vpn_detect",
+				AlertLevel: "warning",
+				FiveTuple:  ft,
+				FlowHash:   f.FlowHash,
+				Details:    fmt.Sprintf("type=%s confidence=%s proto=%s signals=%v", det.Type, det.Confidence, det.ProtoName, det.Signals),
+			})
+		}
 	}
 
 	// Fan out one alert per set risk bit, suppressing duplicates within

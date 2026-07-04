@@ -39,6 +39,8 @@ import type {
   OverviewStats,
   UplinkStatus,
   UplinkConnectRequest,
+  VpnDetection,
+  VpnDetectionStats,
 } from './types'
 
 // historyQS serialises a HistoryQuery into a `?k=v&...` string. Empty /
@@ -339,6 +341,16 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     }),
+
+  // ── VPN Detection API ──────────────────────────────────────────
+  vpnDetections: (n = 100, type?: string, confidence?: string) => {
+    const u = new URLSearchParams()
+    u.set('n', String(n))
+    if (type) u.set('type', type)
+    if (confidence) u.set('confidence', confidence)
+    return getJSON<{ count: number; detections: VpnDetection[] }>(`/api/vpn/detections?${u.toString()}`)
+  },
+  vpnStats: () => getJSON<VpnDetectionStats>('/api/vpn/stats'),
 
   // ── Causal Chain API ────────────────────────────────────────────
   causalChain: (txId: number, depth = 10) =>
