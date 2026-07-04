@@ -607,7 +607,6 @@ async function onUsernameChange() {
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  max-width: 900px;
   color: #333;
 }
 
