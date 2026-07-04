@@ -69,39 +69,7 @@
             </div>
           </template>
           <el-row :gutter="14">
-            <!-- DNS -->
-            <el-col :xs="24" :sm="12" :md="6" class="proto-col">
-              <div class="proto-card proto-card-dns" @click="goTab('dns')">
-                <div class="proto-card-head">
-                  <el-icon class="proto-ico"><Search /></el-icon>
-                  <span class="proto-card-title">DNS</span>
-                  <el-tag size="small" type="success" disable-transitions>{{ formatNumber(stats?.dns_parsed ?? 0) }} 解析</el-tag>
-                </div>
-                <div class="proto-card-body">
-                  <div class="proto-metric"><span class="pm-label">独立域名</span><span class="pm-value">{{ dnsStatsComputed.uniqueDomains }}</span></div>
-                  <div class="proto-metric"><span class="pm-label">平均延迟</span><span class="pm-value">{{ dnsStatsComputed.avgLatency }}</span></div>
-                  <div class="proto-metric"><span class="pm-label">NXDOMAIN</span><span class="pm-value" :class="{ 'text-warn': dnsStatsComputed.nxdomain > 0 }">{{ dnsStatsComputed.nxdomain }}</span></div>
-                  <div class="proto-metric"><span class="pm-label">超时</span><span class="pm-value" :class="{ 'text-warn': dnsStatsComputed.timeouts > 0 }">{{ dnsStatsComputed.timeouts }}</span></div>
-                </div>
-              </div>
-            </el-col>
-            <!-- HTTP -->
-            <el-col :xs="24" :sm="12" :md="6" class="proto-col">
-              <div class="proto-card proto-card-http" @click="goTab('http')">
-                <div class="proto-card-head">
-                  <el-icon class="proto-ico"><ChromeFilled /></el-icon>
-                  <span class="proto-card-title">HTTP</span>
-                  <el-tag size="small" type="primary" disable-transitions>{{ formatNumber(stats?.http_parsed ?? 0) }} 请求</el-tag>
-                </div>
-                <div class="proto-card-body">
-                  <div class="proto-metric"><span class="pm-label">独立 Host</span><span class="pm-value">{{ httpStatsComputed.uniqueHosts }}</span></div>
-                  <div class="proto-metric"><span class="pm-label">平均延迟</span><span class="pm-value">{{ httpStatsComputed.avgLatency }}</span></div>
-                  <div class="proto-metric"><span class="pm-label">4xx/5xx 错误</span><span class="pm-value" :class="{ 'text-warn': httpStatsComputed.errors > 0 }">{{ httpStatsComputed.errors }}</span></div>
-                  <div class="proto-metric"><span class="pm-label">最活跃 Host</span><span class="pm-value mono xs">{{ httpStatsComputed.topHost }}</span></div>
-                </div>
-              </div>
-            </el-col>
-            <!-- 其他协议（基于 PROTO_TABS 定义，始终展示） -->
+            <!-- 协议卡片（基于 PROTO_TABS 定义） -->
             <el-col v-for="p in protoOverviewCards" :key="p.key" :xs="24" :sm="12" :md="6" class="proto-col">
               <div class="proto-card proto-card-other" :class="{ 'proto-card-empty': p.flows === 0 }" @click="goTab(p.key)">
                 <div class="proto-card-head">
@@ -121,173 +89,6 @@
         </el-card>
       </el-tab-pane>
 
-      <!-- ═══════ DNS ═══════ -->
-      <el-tab-pane name="dns">
-        <template #label><span></span></template>
-        <el-row :gutter="12" class="cat-stats-row">
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ formatNumber(dnsRows.length) }}</div><div class="cat-stat-label">事务数</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ dnsStatsComputed.uniqueDomains }}</div><div class="cat-stat-label">独立域名</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ dnsStatsComputed.avgLatency }}</div><div class="cat-stat-label">平均延迟</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ dnsStatsComputed.timeouts }}</div><div class="cat-stat-label">超时数</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ dnsStatsComputed.nxdomain }}</div><div class="cat-stat-label">NXDOMAIN</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ dnsStatsComputed.servers }}</div><div class="cat-stat-label">DNS 服务器</div></div></el-col>
-        </el-row>
-        <div class="tab-toolbar">
-          <el-radio-group v-model="dnsMode" size="small" @change="reloadDns">
-            <el-radio-button value="live">实时</el-radio-button>
-            <el-radio-button value="history" :disabled="chDisabled">历史</el-radio-button>
-          </el-radio-group>
-          <el-date-picker v-if="dnsMode === 'history'" v-model="dnsRange" type="datetimerange" size="small"
-            range-separator="至" start-placeholder="开始" end-placeholder="结束" :shortcuts="rangeShortcuts"
-            value-format="YYYY-MM-DDTHH:mm:ss.SSSZ" @change="reloadDns" style="width: 360px" />
-          <el-input v-model="dnsSearch" placeholder="搜索域名 / IP…" clearable :prefix-icon="Search" size="small" style="width: 200px" />
-          <el-button size="small" :icon="Refresh" @click="reloadDns">刷新</el-button>
-        </div>
-        <el-table :data="dnsTableRows" v-loading="dnsLoading" size="small" stripe :max-height="520"
-                  @row-click="openDnsDetail"
-                  :default-sort="{ prop: 'query_ts', order: 'descending' }" empty-text="暂无 DNS 事务数据">
-          <el-table-column prop="query_ts" label="查询时间" width="170" sortable>
-            <template #default="{ row }"><span class="mono xs">{{ formatTime(row.query_ts) }}</span></template>
-          </el-table-column>
-          <el-table-column label="响应时间" width="170">
-            <template #default="{ row }"><span v-if="row.response_ts" class="mono xs">{{ formatTime(row.response_ts) }}</span><span v-else-if="row.timeout" class="muted small">超时</span><span v-else class="muted small">—</span></template>
-          </el-table-column>
-          <el-table-column label="客户端 IP" min-width="130">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.client_ip) }}</span></template>
-          </el-table-column>
-          <el-table-column label="客户端端口" width="90" align="center">
-            <template #default="{ row }"><span class="mono xs">{{ row.client_port ?? '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="服务端 IP" min-width="130">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.server_ip) }}</span></template>
-          </el-table-column>
-          <el-table-column label="服务端端口" width="90" align="center">
-            <template #default="{ row }"><span class="mono xs">{{ row.server_port ?? '—' }}</span></template>
-          </el-table-column>
-          <el-table-column prop="domain" label="查询域名" min-width="200">
-            <template #default="{ row }"><span class="mono xs host-cell">{{ row.domain }}</span></template>
-          </el-table-column>
-          <el-table-column prop="query_type" label="类型" width="65" align="center">
-            <template #default="{ row }"><el-tag size="small" disable-transitions>{{ row.query_type }}</el-tag></template>
-          </el-table-column>
-          <el-table-column label="响应码" width="90" align="center">
-            <template #default="{ row }">
-              <el-tag v-if="row.rcode_text" size="small"
-                :type="row.rcode_text === 'NOERROR' ? 'success' : row.rcode_text === 'NXDOMAIN' ? 'danger' : 'warning'"
-                disable-transitions>{{ row.rcode_text }}</el-tag>
-              <span v-else-if="row.timeout" class="muted small">超时</span>
-              <span v-else class="muted small">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="响应 IP" min-width="150">
-            <template #default="{ row }">
-              <span v-if="row.response_ips?.length" class="mono xs">{{ row.response_ips.join(', ') }}</span>
-              <span v-else class="muted small">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="latency_ms" label="延迟" width="85" align="right" sortable>
-            <template #default="{ row }">
-              <span v-if="row.latency_ms != null" :class="row.latency_ms > 200 ? 'text-warn' : ''">{{ row.latency_ms.toFixed(1) }} ms</span>
-              <span v-else class="muted small">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="方向" width="60" align="center">
-            <template #default="{ row }"><span :class="'dir dir-' + (row.direction || 'unknown')">{{ dirLabel(row.direction) }}</span></template>
-          </el-table-column>
-        </el-table>
-        <div v-if="dnsMode === 'history'" class="pager">
-          <el-pagination size="small" layout="total, sizes, prev, pager, next, jumper"
-            :total="dnsTotalH" :page-sizes="[50, 100, 200]" :page-size="dnsPageSize" :current-page="dnsPage"
-            @size-change="s => { dnsPageSize = s; dnsPage = 1; reloadDns() }"
-            @current-change="p => { dnsPage = p; reloadDns() }" />
-        </div>
-      </el-tab-pane>
-
-      <!-- ═══════ HTTP ═══════ -->
-      <el-tab-pane name="http">
-        <template #label><span></span></template>
-        <el-row :gutter="12" class="cat-stats-row">
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ formatNumber(httpRows.length) }}</div><div class="cat-stat-label">事务数</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ httpStatsComputed.uniqueHosts }}</div><div class="cat-stat-label">独立 Host</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ httpStatsComputed.avgLatency }}</div><div class="cat-stat-label">平均延迟</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ httpStatsComputed.errors }}</div><div class="cat-stat-label">4xx/5xx 错误</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ httpStatsComputed.methods }}</div><div class="cat-stat-label">请求方法</div></div></el-col>
-          <el-col :xs="12" :sm="6" :md="4"><div class="cat-stat-card"><div class="cat-stat-value">{{ httpStatsComputed.topHost || '—' }}</div><div class="cat-stat-label">最活跃 Host</div></div></el-col>
-        </el-row>
-        <div class="tab-toolbar">
-          <el-radio-group v-model="httpMode" size="small" @change="reloadHttp">
-            <el-radio-button value="live">实时</el-radio-button>
-            <el-radio-button value="history" :disabled="chDisabled">历史</el-radio-button>
-          </el-radio-group>
-          <el-date-picker v-if="httpMode === 'history'" v-model="httpRange" type="datetimerange" size="small"
-            range-separator="至" start-placeholder="开始" end-placeholder="结束" :shortcuts="rangeShortcuts"
-            value-format="YYYY-MM-DDTHH:mm:ss.SSSZ" @change="reloadHttp" style="width: 360px" />
-          <el-input v-model="httpSearch" placeholder="搜索 Host / Path / UA…" clearable :prefix-icon="Search" size="small" style="width: 200px" />
-          <el-button size="small" :icon="Refresh" @click="reloadHttp">刷新</el-button>
-        </div>
-        <el-table :data="httpTableRows" v-loading="httpLoading" size="small" stripe :max-height="520"
-                  @row-click="openHttpDetail"
-                  :default-sort="{ prop: 'request_ts', order: 'descending' }" empty-text="暂无 HTTP 事务数据">
-          <el-table-column prop="request_ts" label="请求时间" width="170" sortable>
-            <template #default="{ row }"><span class="mono xs">{{ formatTime(row.request_ts) }}</span></template>
-          </el-table-column>
-          <el-table-column label="响应时间" width="170">
-            <template #default="{ row }"><span v-if="row.response_ts" class="mono xs">{{ formatTime(row.response_ts) }}</span><span v-else-if="row.timeout" class="muted small">超时</span><span v-else class="muted small">—</span></template>
-          </el-table-column>
-          <el-table-column label="客户端 IP" min-width="120">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.client_ip) }}</span></template>
-          </el-table-column>
-          <el-table-column label="客户端端口" width="90" align="center">
-            <template #default="{ row }"><span class="mono xs">{{ row.client_port ?? '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="服务端 IP" min-width="120">
-            <template #default="{ row }"><span class="mono xs">{{ prettyIP(row.server_ip) }}</span></template>
-          </el-table-column>
-          <el-table-column label="服务端端口" width="90" align="center">
-            <template #default="{ row }"><span class="mono xs">{{ row.server_port ?? '—' }}</span></template>
-          </el-table-column>
-          <el-table-column prop="method" label="方法" width="70" align="center">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.method === 'GET' ? '' : row.method === 'POST' ? 'warning' : 'info'" disable-transitions>{{ row.method }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="host" label="Host" min-width="150">
-            <template #default="{ row }"><span class="mono xs host-cell">{{ row.host || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column prop="path" label="Path" min-width="200">
-            <template #default="{ row }"><span class="mono xs host-cell" :title="row.path">{{ ellipsis(row.path, 60) || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column prop="status_code" label="状态码" width="75" align="center" sortable>
-            <template #default="{ row }">
-              <el-tag v-if="row.status_code" size="small"
-                :type="row.status_code < 300 ? 'success' : row.status_code < 400 ? 'info' : row.status_code < 500 ? 'warning' : 'danger'"
-                disable-transitions>{{ row.status_code }}</el-tag>
-              <span v-else class="muted small">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="response_content_type" label="Content-Type" width="140">
-            <template #default="{ row }"><span class="mono xs">{{ row.response_content_type || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column prop="latency_ms" label="延迟" width="85" align="right" sortable>
-            <template #default="{ row }">
-              <span v-if="row.latency_ms != null" :class="row.latency_ms > 500 ? 'text-warn' : ''">{{ row.latency_ms.toFixed(1) }} ms</span>
-              <span v-else class="muted small">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="User-Agent" min-width="160">
-            <template #default="{ row }"><span class="mono xs" :title="row.user_agent">{{ ellipsis(row.user_agent, 30) || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="方向" width="60" align="center">
-            <template #default="{ row }"><span :class="'dir dir-' + (row.direction || 'unknown')">{{ dirLabel(row.direction) }}</span></template>
-          </el-table-column>
-        </el-table>
-        <div v-if="httpMode === 'history'" class="pager">
-          <el-pagination size="small" layout="total, sizes, prev, pager, next, jumper"
-            :total="httpTotalH" :page-sizes="[50, 100, 200]" :page-size="httpPageSize" :current-page="httpPage"
-            @size-change="s => { httpPageSize = s; httpPage = 1; reloadHttp() }"
-            @current-change="p => { httpPage = p; reloadHttp() }" />
-        </div>
-      </el-tab-pane>
 
 
       <!-- ═══════ 端口级协议 Tab（通用模板）═══════ -->
@@ -373,7 +174,7 @@ import {
 import StatCard from '@/components/StatCard.vue'
 import { useProbeStore } from '@/stores/probe'
 import { api } from '@/api/client'
-import type { DNSTransaction, Flow, HistoryQuery, HTTPTransaction } from '@/api/types'
+import type { Flow } from '@/api/types'
 import { ellipsis, formatBytes, formatDurationMs, formatNumber, formatTime, prettyIP } from '@/utils/format'
 
 echarts.use([PieChartComponent, BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
@@ -381,19 +182,6 @@ echarts.use([PieChartComponent, BarChart, GridComponent, LegendComponent, Toolti
 const route = useRoute()
 const store = useProbeStore()
 const stats = computed(() => store.stats)
-const chDisabled = ref(false)
-
-// ── 通用 ──
-type Mode = 'live' | 'history'
-const rangeShortcuts = [
-  { text: '最近 1 小时', value: () => rangeFromMin(60) },
-  { text: '最近 24 小时', value: () => rangeFromMin(60 * 24) },
-  { text: '最近 7 天', value: () => rangeFromMin(60 * 24 * 7) },
-]
-function rangeFromMin(min: number): [Date, Date] {
-  const end = new Date()
-  return [new Date(end.getTime() - min * 60 * 1000), end]
-}
 function dirLabel(dir?: string): string {
   if (dir === 'inbound') return '↓ 入'
   if (dir === 'outbound') return '↑ 出'
@@ -416,8 +204,6 @@ watch(() => [route.meta.tab, route.query.tab, route.path], () => {
 
 function onTabChange() {
   if (activeTab.value === 'overview') { nextTick(() => { rebuildPie(); rebuildBar() }) }
-  if (activeTab.value === 'dns' && dnsRows.value.length === 0) reloadDns()
-  if (activeTab.value === 'http' && httpRows.value.length === 0) reloadHttp()
   // 端口级协议 Tab
   const protoKeys = PROTO_TABS.map(p => p.key)
   if (protoKeys.includes(activeTab.value)) {
@@ -433,8 +219,6 @@ function goTab(tab: string) {
 
 async function preloadOverview() {
   void loadAllFlows()
-  if (dnsRows.value.length === 0) void reloadDns()
-  if (httpRows.value.length === 0) void reloadHttp()
 }
 
 // ── 总览：nDPI 统计 ──
@@ -504,102 +288,6 @@ const uniqueSrcIps = computed(() => {
   return ips.size
 })
 
-// ── DNS 数据 ──
-const dnsMode = ref<Mode>('live')
-const dnsRange = ref<[string, string] | null>(null)
-const dnsSearch = ref('')
-const dnsRows = ref<DNSTransaction[]>([])
-const dnsLoading = ref(false)
-const dnsPage = ref(1)
-const dnsPageSize = ref(100)
-const dnsTotalH = ref(0)
-const dnsTableRows = computed(() => {
-  const q = dnsSearch.value.toLowerCase().trim()
-  if (!q) return dnsRows.value
-  return dnsRows.value.filter(r => [r.domain, r.client_ip, r.server_ip, r.rcode_text, r.query_type].filter(Boolean).join(' ').toLowerCase().includes(q))
-})
-async function reloadDns() {
-  dnsLoading.value = true
-  try {
-    if (dnsMode.value === 'history') {
-      if (!dnsRange.value) { const [s, e] = rangeFromMin(60 * 24); dnsRange.value = [s.toISOString(), e.toISOString()] }
-      const params: HistoryQuery = { since: dnsRange.value[0], until: dnsRange.value[1], q: dnsSearch.value.trim() || undefined, limit: dnsPageSize.value, offset: (dnsPage.value - 1) * dnsPageSize.value }
-      const env = await api.historyDNSTransactions(params)
-      if (env.disabled) { chDisabled.value = true; dnsMode.value = 'live'; reloadDns(); return }
-      dnsRows.value = env.items; dnsTotalH.value = env.total
-    } else {
-      dnsRows.value = await api.recentDNSTransactions(200)
-    }
-  } catch { dnsRows.value = [] } finally { dnsLoading.value = false }
-}
-const dnsStatsComputed = computed(() => {
-  const rows = dnsRows.value
-  const domains = new Set<string>(); const servers = new Set<string>()
-  let latSum = 0, latCount = 0, timeouts = 0, nxdomain = 0
-  for (const r of rows) {
-    if (r.domain) domains.add(r.domain)
-    if (r.server_ip) servers.add(r.server_ip)
-    if (r.latency_ms != null) { latSum += r.latency_ms; latCount++ }
-    if (r.timeout) timeouts++
-    if (r.rcode_text === 'NXDOMAIN') nxdomain++
-  }
-  return {
-    uniqueDomains: domains.size,
-    servers: servers.size,
-    avgLatency: latCount > 0 ? (latSum / latCount).toFixed(1) + ' ms' : '—',
-    timeouts,
-    nxdomain,
-  }
-})
-
-// ── HTTP 数据 ──
-const httpMode = ref<Mode>('live')
-const httpRange = ref<[string, string] | null>(null)
-const httpSearch = ref('')
-const httpRows = ref<HTTPTransaction[]>([])
-const httpLoading = ref(false)
-const httpPage = ref(1)
-const httpPageSize = ref(100)
-const httpTotalH = ref(0)
-const httpTableRows = computed(() => {
-  const q = httpSearch.value.toLowerCase().trim()
-  if (!q) return httpRows.value
-  return httpRows.value.filter(r => [r.host, r.path, r.method, r.user_agent, r.client_ip, r.server_ip, r.response_content_type].filter(Boolean).join(' ').toLowerCase().includes(q))
-})
-async function reloadHttp() {
-  httpLoading.value = true
-  try {
-    if (httpMode.value === 'history') {
-      if (!httpRange.value) { const [s, e] = rangeFromMin(60 * 24); httpRange.value = [s.toISOString(), e.toISOString()] }
-      const params: HistoryQuery = { since: httpRange.value[0], until: httpRange.value[1], q: httpSearch.value.trim() || undefined, limit: httpPageSize.value, offset: (httpPage.value - 1) * httpPageSize.value }
-      const env = await api.historyHTTPTransactions(params)
-      if (env.disabled) { chDisabled.value = true; httpMode.value = 'live'; reloadHttp(); return }
-      httpRows.value = env.items; httpTotalH.value = env.total
-    } else {
-      httpRows.value = await api.recentHTTPTransactions(200)
-    }
-  } catch { httpRows.value = [] } finally { httpLoading.value = false }
-}
-const httpStatsComputed = computed(() => {
-  const rows = httpRows.value
-  const hosts = new Map<string, number>(); const methods = new Set<string>()
-  let latSum = 0, latCount = 0, errors = 0
-  for (const r of rows) {
-    if (r.host) hosts.set(r.host, (hosts.get(r.host) ?? 0) + 1)
-    if (r.method) methods.add(r.method)
-    if (r.latency_ms != null) { latSum += r.latency_ms; latCount++ }
-    if (r.status_code && r.status_code >= 400) errors++
-  }
-  let topHost = '', topCount = 0
-  for (const [h, c] of hosts) { if (c > topCount) { topHost = h; topCount = c } }
-  return {
-    uniqueHosts: hosts.size,
-    methods: methods.size,
-    avgLatency: latCount > 0 ? (latSum / latCount).toFixed(1) + ' ms' : '—',
-    errors,
-    topHost: ellipsis(topHost, 20),
-  }
-})
 
 
 // ── 端口级协议 Tab 定义 ──
@@ -724,50 +412,6 @@ const detailVisible = ref(false)
 const detailTitle = ref('')
 const detailItems = ref<DetailItem[]>([])
 
-function openDnsDetail(row: DNSTransaction) {
-  detailTitle.value = 'DNS 事务详情'
-  detailItems.value = [
-    { label: '查询域名', value: row.domain || '—', span: 2, mono: true },
-    { label: '查询类型', value: row.query_type || '—', tag: true },
-    { label: '事务 ID', value: String(row.txid ?? '—'), mono: true },
-    { label: '查询时间', value: formatTime(row.query_ts), mono: true },
-    { label: '响应时间', value: row.response_ts ? formatTime(row.response_ts) : row.timeout ? '超时' : '—', mono: true },
-    { label: '延迟', value: row.latency_ms != null ? row.latency_ms.toFixed(2) + ' ms' : '—', class: row.latency_ms != null && row.latency_ms > 200 ? 'text-warn' : '' },
-    { label: '客户端 IP', value: prettyIP(row.client_ip), mono: true },
-    { label: '客户端端口', value: String(row.client_port ?? '—'), mono: true },
-    { label: '服务端 IP', value: prettyIP(row.server_ip), mono: true },
-    { label: '服务端端口', value: String(row.server_port ?? '—'), mono: true },
-    { label: '响应码', value: row.rcode_text || (row.timeout ? '超时' : '—'), tag: true, tagType: row.rcode_text === 'NOERROR' ? 'success' : row.rcode_text === 'NXDOMAIN' ? 'danger' : 'warning' },
-    { label: '方向', value: dirLabel(row.direction), class: 'dir dir-' + (row.direction || 'unknown') },
-    { label: '响应 IP', value: row.response_ips?.length ? row.response_ips.join(', ') : '—', span: 2, mono: true },
-    { label: '进程', value: row.process_name || '—', span: 2 },
-  ]
-  detailVisible.value = true
-}
-
-function openHttpDetail(row: HTTPTransaction) {
-  detailTitle.value = 'HTTP 事务详情'
-  detailItems.value = [
-    { label: '方法', value: row.method || '—', tag: true, tagType: row.method === 'GET' ? '' : row.method === 'POST' ? 'warning' : 'info' },
-    { label: '状态码', value: row.status_code ? String(row.status_code) : row.timeout ? '超时' : '—', tag: true, tagType: row.status_code && row.status_code < 300 ? 'success' : row.status_code && row.status_code < 400 ? 'info' : row.status_code && row.status_code < 500 ? 'warning' : 'danger' },
-    { label: 'Host', value: row.host || '—', span: 2, mono: true },
-    { label: 'Path', value: row.path || '—', span: 2, mono: true },
-    { label: '请求时间', value: formatTime(row.request_ts), mono: true },
-    { label: '响应时间', value: row.response_ts ? formatTime(row.response_ts) : row.timeout ? '超时' : '—', mono: true },
-    { label: '延迟', value: row.latency_ms != null ? row.latency_ms.toFixed(2) + ' ms' : '—', class: row.latency_ms != null && row.latency_ms > 500 ? 'text-warn' : '' },
-    { label: 'Content-Type', value: row.response_content_type || '—', mono: true },
-    { label: '客户端 IP', value: prettyIP(row.client_ip), mono: true },
-    { label: '客户端端口', value: String(row.client_port ?? '—'), mono: true },
-    { label: '服务端 IP', value: prettyIP(row.server_ip), mono: true },
-    { label: '服务端端口', value: String(row.server_port ?? '—'), mono: true },
-    { label: '请求大小', value: formatBytes(row.request_size ?? 0), mono: true },
-    { label: '响应大小', value: formatBytes(row.response_size ?? 0), mono: true },
-    { label: 'User-Agent', value: row.user_agent || '—', span: 2, mono: true },
-    { label: '方向', value: dirLabel(row.direction), class: 'dir dir-' + (row.direction || 'unknown') },
-    { label: '进程', value: row.process_name || '—' },
-  ]
-  detailVisible.value = true
-}
 
 
 function openProtoDetail(row: Flow) {

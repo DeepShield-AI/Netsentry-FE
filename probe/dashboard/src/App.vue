@@ -41,8 +41,6 @@
           <el-menu-item index="/protocol/network">网络层</el-menu-item>
           <el-menu-item index="/protocol/transport">传输层</el-menu-item>
           <el-menu-item index="/protocol/application">应用层</el-menu-item>
-          <el-menu-item index="/protocol/session/dns">DNS 会话</el-menu-item>
-          <el-menu-item index="/protocol/session/http">HTTP 会话</el-menu-item>
         </el-sub-menu>
 
         <!-- 3. 应用观测 -->

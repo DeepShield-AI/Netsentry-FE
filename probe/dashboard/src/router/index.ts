@@ -37,18 +37,6 @@ const router = createRouter({
       component: () => import('@/views/protocol/ApplicationLayerView.vue'),
       meta: { title: '协议解析 — 应用层' },
     },
-    {
-      path: '/protocol/session/dns',
-      name: 'session-dns',
-      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
-      meta: { title: '协议会话 — DNS', tab: 'dns' },
-    },
-    {
-      path: '/protocol/session/http',
-      name: 'session-http',
-      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
-      meta: { title: '协议会话 — HTTP', tab: 'http' },
-    },
 
     // ── 3. 事务查看（应用级事务）─────────────────────────────────────
     {
@@ -99,9 +87,9 @@ const router = createRouter({
       component: () => import('@/views/tx/FinanceTxView.vue'),
       meta: { title: '事务 — 金融支付' },
     },
-    // Legacy: old /tx/* paths → new /protocol/session/* paths
-    { path: '/tx/dns', redirect: '/protocol/session/dns' },
-    { path: '/tx/http', redirect: '/protocol/session/http' },
+    // Legacy: old /tx/* paths
+    { path: '/tx/dns', redirect: '/protocol/application' },
+    { path: '/tx/http', redirect: '/protocol/application' },
     { path: '/tx/https', redirect: '/protocol/application' },
     { path: '/tx/ssh', redirect: '/protocol/application' },
     { path: '/tx/mail', redirect: '/protocol/application' },
