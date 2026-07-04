@@ -3,7 +3,9 @@ package uplink
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -435,6 +437,53 @@ func (m *Manager) SetOnPricing(fn func(PricingConfig)) {
 	}
 	// Store for future heartbeats on reconnect
 	m.onPricing = fn
+}
+
+// FetchPricing makes an on-demand HTTP GET to the server's /api/v1/pricing
+// endpoint and returns the current pricing. This allows the agent to serve
+// fresh pricing on dashboard page refresh without waiting for the next heartbeat.
+func (m *Manager) FetchPricing() (*PricingConfig, error) {
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	if client == nil {
+		return nil, fmt.Errorf("not connected")
+	}
+
+	url := client.cfg.ServerURL + "/api/v1/pricing"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Api-Key", client.cfg.APIKey)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("server returned %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Multiplier       int     `json:"multiplier"`
+		BaseInputPerM    float64 `json:"base_input_per_m"`
+		BaseOutputPerM   float64 `json:"base_output_per_m"`
+		BaseCacheHitPerM float64 `json:"base_cache_hit_per_m"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+	return &PricingConfig{
+		Multiplier:       result.Multiplier,
+		BaseInputPerM:    result.BaseInputPerM,
+		BaseOutputPerM:   result.BaseOutputPerM,
+		BaseCacheHitPerM: result.BaseCacheHitPerM,
+	}, nil
 }
 
 // heartbeatWatcher monitors the heartbeat goroutine and records last success.

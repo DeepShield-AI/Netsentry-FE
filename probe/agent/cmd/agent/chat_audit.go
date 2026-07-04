@@ -174,6 +174,22 @@ func RecordTokenUsage(username, apiKey, question string, rounds, promptTokens, c
 	slog.Info("token audit", "user", username, "key", entry.APIKeyPrefix, "prompt", promptTokens, "completion", completionTokens, "total", totalTokens, "rounds", rounds)
 }
 
+// refreshPricingFromServer fetches the latest pricing from DeepShield-Server
+// so the dashboard always shows current pricing on page refresh.
+func refreshPricingFromServer() {
+	if uplinkManager == nil {
+		return
+	}
+	p, err := uplinkManager.FetchPricing()
+	if err != nil {
+		// Non-fatal: fall back to cached pricing from last heartbeat.
+		return
+	}
+	if p.Multiplier > 0 {
+		SetPricing(p.Multiplier, p.BaseInputPerM, p.BaseOutputPerM, p.BaseCacheHitPerM)
+	}
+}
+
 // handleChatAudit serves GET /api/chat/audit — returns token usage stats.
 // Optional query: ?user=xxx to filter by username.
 func handleChatAudit(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +197,8 @@ func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Pull fresh pricing from server so admin changes are immediately visible.
+	refreshPricingFromServer()
 
 	filterUser := r.URL.Query().Get("user")
 
@@ -251,6 +269,8 @@ func handleChatPricing(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Pull fresh pricing from server.
+	refreshPricingFromServer()
 	inputPerM := pricingBaseInputM * float64(pricingMultiplier)
 	outputPerM := pricingBaseOutputM * float64(pricingMultiplier)
 	pricing := map[string]any{
