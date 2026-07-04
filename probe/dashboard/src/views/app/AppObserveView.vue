@@ -103,10 +103,72 @@
       <el-button size="small" :icon="Refresh" @click="loadAllFlows">刷新</el-button>
     </div>
 
-    <!-- ── 流表格 ── -->
-    <el-table :data="tableRows" v-loading="loading" size="small" stripe :max-height="480"
+    <!-- ── 流表格（可展开行） ── -->
+    <el-table :data="tableRows" v-loading="loading" size="small" stripe :max-height="580"
               :default-sort="{ prop: 'timestamp', order: 'descending' }" empty-text="暂无数据 — 当网络中有对应应用流量时将自动显示"
-              @row-click="onRowClick" highlight-current-row row-class-name="clickable-row">
+              @row-click="onRowClick" highlight-current-row row-class-name="clickable-row"
+              :expand-row-keys="expandedRows" row-key="flow_hash" @expand-change="onExpandChange">
+      <el-table-column type="expand">
+        <template #default="{ row }">
+          <div class="expand-panel" v-if="getRowMetrics(row)">
+            <el-row :gutter="12">
+              <!-- 连接概况 -->
+              <el-col :xs="24" :md="8">
+                <div class="ep-section">
+                  <div class="ep-title">连接概况</div>
+                  <div class="ep-item"><span class="ep-label">域名</span><span class="mono break">{{ row.host || '—' }}</span></div>
+                  <div class="ep-item"><span class="ep-label">协议</span>
+                    <el-tag size="small" :type="getRowMetrics(row)!.isTls ? 'success' : 'danger'" effect="plain">{{ getRowMetrics(row)!.protoVersion }}</el-tag>
+                  </div>
+                  <div class="ep-item"><span class="ep-label">目标</span><span class="mono">{{ row.five_tuple.dst_ip }}:{{ row.five_tuple.dst_port }}</span></div>
+                  <div class="ep-item"><span class="ep-label">源端</span><span class="mono">{{ row.five_tuple.src_ip }}:{{ row.five_tuple.src_port }}</span></div>
+                </div>
+              </el-col>
+              <!-- 安全特征 -->
+              <el-col :xs="24" :md="8">
+                <div class="ep-section">
+                  <div class="ep-title">安全特征</div>
+                  <div class="ep-item"><span class="ep-label">加密</span>
+                    <el-tag :type="getRowMetrics(row)!.isTls ? 'success' : 'danger'" size="small" effect="dark">
+                      {{ getRowMetrics(row)!.isTls ? '✓ HTTPS' : '✗ 明文' }}
+                    </el-tag>
+                  </div>
+                  <div class="ep-item" v-if="getRowMetrics(row)!.isTls"><span class="ep-label">TLS</span>
+                    <span class="mono">{{ getRowMetrics(row)!.tlsVersion }}</span>
+                  </div>
+                  <div class="ep-item"><span class="ep-label">风险</span>
+                    <span v-if="getRowMetrics(row)!.riskLevel === 'safe'" style="color:#67c23a;font-weight:600">✓ 无风险</span>
+                    <span v-else-if="getRowMetrics(row)!.riskLevel === 'low'" style="color:#e6a23c;font-weight:600">⚠ 低风险</span>
+                    <span v-else style="color:#f56c6c;font-weight:600">✗ 高风险</span>
+                  </div>
+                  <div class="ep-item"><span class="ep-label">CDN</span>
+                    <el-tag v-if="getRowMetrics(row)!.cdn" type="info" size="small">{{ getRowMetrics(row)!.cdn }}</el-tag>
+                    <span v-else class="muted">—</span>
+                  </div>
+                </div>
+              </el-col>
+              <!-- 性能指标 -->
+              <el-col :xs="24" :md="8">
+                <div class="ep-section">
+                  <div class="ep-title">性能指标</div>
+                  <div class="ep-item"><span class="ep-label">TCP 建连</span>
+                    <span class="mono" :style="{ color: latencyColor(row.tcp_connect_ms || 0) }">{{ row.tcp_connect_ms ? row.tcp_connect_ms.toFixed(1) + ' ms' : '—' }}</span>
+                  </div>
+                  <div class="ep-item"><span class="ep-label">速率</span><span class="mono">{{ getRowMetrics(row)!.throughput }}</span></div>
+                  <div class="ep-item"><span class="ep-label">包大小</span><span class="mono">{{ getRowMetrics(row)!.avgPktSize }} B (avg)</span></div>
+                  <div class="ep-item"><span class="ep-label">同域名</span><span class="mono">{{ getRowMetrics(row)!.sameHostFlows }} 次连接</span></div>
+                </div>
+              </el-col>
+            </el-row>
+            <!-- 行为分析（底部一行） -->
+            <div class="ep-behavior">
+              <el-tag size="small" effect="plain">{{ getRowMetrics(row)!.contentType }}</el-tag>
+              <el-tag size="small" effect="plain" type="info">{{ getRowMetrics(row)!.trafficPattern }}</el-tag>
+              <el-tag size="small" effect="plain" type="warning">{{ getRowMetrics(row)!.connPattern }}</el-tag>
+            </div>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column prop="timestamp" label="时间" width="170" sortable>
         <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
       </el-table-column>
@@ -135,129 +197,6 @@
         <template #default="{ row }"><span :class="'dir dir-' + (row.direction || 'unknown')">{{ dirLabel(row.direction) }}</span></template>
       </el-table-column>
     </el-table>
-
-    <!-- ── 流详情抽屉 ── -->
-    <FlowDetail v-model="drawerOpen" :flow="selectedFlow" />
-
-    <!-- ── Web 特性分析面板 ── -->
-    <el-drawer v-model="webAnalysisOpen" title="网页访问分析" direction="rtl" size="560px" :destroy-on-close="false">
-      <div v-if="selectedFlow && webMetrics" class="web-analysis">
-        <!-- 连接概况 -->
-        <section>
-          <div class="wa-title">连接概况</div>
-          <el-descriptions :column="2" size="small" border>
-            <el-descriptions-item label="域名"><span class="mono break">{{ selectedFlow.host || '—' }}</span></el-descriptions-item>
-            <el-descriptions-item label="协议版本">
-              <el-tag size="small" :type="webMetrics.isTls ? 'success' : 'danger'" effect="plain">
-                {{ webMetrics.protoVersion }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="目标 IP"><span class="mono">{{ selectedFlow.five_tuple.dst_ip }}</span></el-descriptions-item>
-            <el-descriptions-item label="端口">
-              <span class="mono">{{ selectedFlow.five_tuple.dst_port }}</span>
-              <el-tag v-if="selectedFlow.five_tuple.dst_port === 443" type="success" size="small" style="margin-left:4px">加密</el-tag>
-              <el-tag v-else-if="selectedFlow.five_tuple.dst_port === 80" type="danger" size="small" style="margin-left:4px">明文</el-tag>
-            </el-descriptions-item>
-          </el-descriptions>
-        </section>
-
-        <!-- 安全特征 -->
-        <section>
-          <div class="wa-title">安全特征</div>
-          <el-descriptions :column="1" size="small" border>
-            <el-descriptions-item label="加密状态">
-              <el-tag :type="webMetrics.isTls ? 'success' : 'danger'" size="small" effect="dark">
-                {{ webMetrics.isTls ? '✓ 已加密 (TLS/HTTPS)' : '✗ 未加密 (HTTP 明文)' }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="TLS 版本" v-if="webMetrics.isTls">
-              <span class="mono">{{ webMetrics.tlsVersion }}</span>
-              <el-tag v-if="webMetrics.tlsVersion === 'TLS 1.3'" type="success" size="small" style="margin-left:4px">最新</el-tag>
-              <el-tag v-else-if="webMetrics.tlsVersion === 'TLS 1.2'" type="warning" size="small" style="margin-left:4px">可接受</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="nDPI 风险">
-              <span v-if="webMetrics.riskLevel === 'safe'" style="color:#67c23a;font-weight:600">✓ 无风险</span>
-              <span v-else-if="webMetrics.riskLevel === 'low'" style="color:#e6a23c;font-weight:600">⚠ 低风险</span>
-              <span v-else style="color:#f56c6c;font-weight:600">✗ 高风险 (bitmap: 0x{{ (selectedFlow.ndpi_risk ?? 0).toString(16) }})</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="CDN 检测">
-              <el-tag v-if="webMetrics.cdn" type="info" size="small">{{ webMetrics.cdn }}</el-tag>
-              <span v-else class="muted">未检测到</span>
-            </el-descriptions-item>
-          </el-descriptions>
-        </section>
-
-        <!-- 性能指标 -->
-        <section>
-          <div class="wa-title">性能指标</div>
-          <el-row :gutter="8" class="perf-grid">
-            <el-col :span="8">
-              <div class="perf-card">
-                <div class="perf-val" :style="{ color: latencyColor(selectedFlow.tcp_connect_ms || 0) }">
-                  {{ selectedFlow.tcp_connect_ms ? selectedFlow.tcp_connect_ms.toFixed(1) + ' ms' : '—' }}
-                </div>
-                <div class="perf-label">TCP 建连</div>
-              </div>
-            </el-col>
-            <el-col :span="8">
-              <div class="perf-card">
-                <div class="perf-val">{{ webMetrics.throughput }}</div>
-                <div class="perf-label">传输速率</div>
-              </div>
-            </el-col>
-            <el-col :span="8">
-              <div class="perf-card">
-                <div class="perf-val">{{ formatDurationMs(selectedFlow.duration_ms) }}</div>
-                <div class="perf-label">会话时长</div>
-              </div>
-            </el-col>
-            <el-col :span="8">
-              <div class="perf-card">
-                <div class="perf-val">{{ formatBytes(selectedFlow.bytes_count) }}</div>
-                <div class="perf-label">总传输量</div>
-              </div>
-            </el-col>
-            <el-col :span="8">
-              <div class="perf-card">
-                <div class="perf-val">{{ selectedFlow.packet_count }}</div>
-                <div class="perf-label">总包数</div>
-              </div>
-            </el-col>
-            <el-col :span="8">
-              <div class="perf-card">
-                <div class="perf-val">{{ webMetrics.avgPktSize }} B</div>
-                <div class="perf-label">平均包大小</div>
-              </div>
-            </el-col>
-          </el-row>
-        </section>
-
-        <!-- 行为分析 -->
-        <section>
-          <div class="wa-title">行为分析</div>
-          <el-descriptions :column="1" size="small" border>
-            <el-descriptions-item label="内容类型推断">
-              <el-tag size="small" effect="plain">{{ webMetrics.contentType }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="流量方向特征">
-              <span>{{ webMetrics.trafficPattern }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="连接模式">
-              <span>{{ webMetrics.connPattern }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="同域名近期连接">
-              <span class="mono">{{ webMetrics.sameHostFlows }} 次</span>
-            </el-descriptions-item>
-          </el-descriptions>
-        </section>
-
-        <!-- 操作 -->
-        <section class="wa-actions">
-          <el-button type="primary" size="small" @click="drawerOpen = true; webAnalysisOpen = false">查看完整流详情</el-button>
-          <el-button size="small" @click="webAnalysisOpen = false">关闭</el-button>
-        </section>
-      </div>
-    </el-drawer>
   </div>
 </template>
 
@@ -270,7 +209,6 @@ import {
 } from '@element-plus/icons-vue'
 
 import StatCard from '@/components/StatCard.vue'
-import FlowDetail from '@/components/FlowDetail.vue'
 import { useProbeStore } from '@/stores/probe'
 import { api } from '@/api/client'
 import type { Flow } from '@/api/types'
@@ -537,14 +475,21 @@ function formatRelative(ts: number): string {
   return `${Math.floor(diff / 86400000)}天前`
 }
 
-// ── 流详情 & Web 分析面板 ──
-const selectedFlow = ref<Flow | null>(null)
-const drawerOpen = ref(false)
-const webAnalysisOpen = ref(false)
+// ── 行展开 ──
+const expandedRows = ref<(string | number)[]>([])
 
 function onRowClick(row: Flow) {
-  selectedFlow.value = row
-  webAnalysisOpen.value = true
+  const key = row.flow_hash
+  const idx = expandedRows.value.indexOf(key)
+  if (idx >= 0) {
+    expandedRows.value.splice(idx, 1)
+  } else {
+    expandedRows.value = [key]
+  }
+}
+
+function onExpandChange(row: Flow, expanded: Flow[]) {
+  expandedRows.value = expanded.map(r => r.flow_hash)
 }
 
 function latencyColor(ms: number): string {
@@ -568,8 +513,7 @@ interface WebMetrics {
   trafficPattern: string; connPattern: string; sameHostFlows: number
 }
 
-const webMetrics = computed<WebMetrics | null>(() => {
-  const f = selectedFlow.value
+function getRowMetrics(f: Flow): WebMetrics | null {
   if (!f) return null
 
   const port = f.five_tuple.dst_port
@@ -621,7 +565,7 @@ const webMetrics = computed<WebMetrics | null>(() => {
     : 0
 
   return { isTls, protoVersion, tlsVersion, riskLevel, cdn, throughput, avgPktSize, contentType, trafficPattern, connPattern, sameHostFlows }
-})
+}
 </script>
 
 <style scoped>
@@ -658,12 +602,11 @@ const webMetrics = computed<WebMetrics | null>(() => {
 .app-detail-hosts { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--el-border-color-lighter); }
 .clickable-row { cursor: pointer; }
 .clickable-row:hover td { background: var(--el-fill-color-light) !important; }
-.web-analysis { display: flex; flex-direction: column; gap: 16px; padding: 0 4px; }
-.wa-title { font-weight: 600; font-size: 13px; margin-bottom: 8px; color: var(--el-text-color-primary); border-left: 3px solid var(--el-color-primary); padding-left: 8px; }
-.perf-grid { margin-top: 4px; }
-.perf-card { text-align: center; padding: 10px 4px; background: var(--el-fill-color-lighter); border-radius: 6px; margin-bottom: 8px; }
-.perf-val { font-size: 16px; font-weight: 700; line-height: 1.4; }
-.perf-label { font-size: 11px; color: var(--el-text-color-secondary); }
-.wa-actions { padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); display: flex; gap: 8px; }
+.expand-panel { padding: 12px 16px; background: var(--el-fill-color-lighter); border-radius: 6px; margin: 4px 0; }
+.ep-section { margin-bottom: 8px; }
+.ep-title { font-weight: 600; font-size: 12px; color: var(--el-color-primary); margin-bottom: 6px; border-left: 3px solid var(--el-color-primary); padding-left: 6px; }
+.ep-item { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 4px; }
+.ep-label { color: var(--el-text-color-secondary); min-width: 52px; flex-shrink: 0; }
+.ep-behavior { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--el-border-color-lighter); }
 .break { word-break: break-all; }
 </style>
