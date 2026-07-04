@@ -1,12 +1,15 @@
 <template>
   <div class="chat-layout">
     <!-- Session sidebar -->
-    <div class="session-sidebar">
+    <div class="session-sidebar" :class="{ collapsed: sidebarCollapsed }">
       <div class="sidebar-header">
-        <span class="sidebar-title">对话列表</span>
-        <el-button size="small" type="primary" text @click="newSession">+ 新对话</el-button>
+        <span v-if="!sidebarCollapsed" class="sidebar-title">对话列表</span>
+        <el-button v-if="!sidebarCollapsed" size="small" type="primary" text @click="newSession">+ 新对话</el-button>
+        <el-button class="collapse-btn" size="small" text @click="sidebarCollapsed = !sidebarCollapsed">
+          {{ sidebarCollapsed ? '▶' : '◀' }}
+        </el-button>
       </div>
-      <div class="session-list">
+      <div v-if="!sidebarCollapsed" class="session-list">
         <div
           v-for="s in sessions"
           :key="s.id"
@@ -192,6 +195,7 @@ const messagesContainer = ref<HTMLElement | null>(null)
 const username = ref(localStorage.getItem(USERNAME_KEY) || 'default')
 const sessions = ref<Session[]>([])
 const currentSessionId = ref('')
+const sidebarCollapsed = ref(false)
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 
 function generateId() {
@@ -536,6 +540,16 @@ async function onUsernameChange() {
   display: flex;
   flex-direction: column;
   background: #fafbfc;
+  transition: width 0.2s, min-width 0.2s;
+}
+.session-sidebar.collapsed {
+  width: 36px;
+  min-width: 36px;
+}
+.collapse-btn {
+  padding: 4px 6px !important;
+  font-size: 10px;
+  color: #999;
 }
 .sidebar-header {
   display: flex;
