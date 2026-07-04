@@ -143,7 +143,26 @@ type AgentConfig struct {
 		Endpoint   string `yaml:"endpoint"`    // direct mode only
 		Model      string `yaml:"model"`       // direct mode only
 		APIKey     string `yaml:"api_key"`     // direct mode only
+		AuthMode   string `yaml:"auth_mode"`   // "bearer" (default) or "apikey"
 		UplinkMode bool   `yaml:"uplink_mode"` // route through server proxy (no other fields needed)
+
+		// Chat hyperparameters
+		MaxRounds       int `yaml:"max_rounds"`        // max tool-call rounds per request (default 8)
+		MaxOutputChars  int `yaml:"max_output_chars"`  // max output chars from execute_code (default 16384)
+		CodeTimeoutS    int `yaml:"code_timeout_s"`    // max seconds for execute_code (default 30, cap 120)
+		SQLTimeoutS     int `yaml:"sql_timeout_s"`     // timeout for query_clickhouse (default 10)
+		ToolTimeoutS    int `yaml:"tool_timeout_s"`    // timeout for PCAP tool commands (default 60)
+		QueryTimeoutS   int `yaml:"query_timeout_s"`   // timeout for structured query tools (default 15)
+		MaxSQLRows      int `yaml:"max_sql_rows"`      // max rows returned by query_clickhouse (default 200)
+		StreamChunkSize int `yaml:"stream_chunk_size"` // chars per SSE chunk for streaming (default 80)
+
+		// Pricing (multiplier over DeepSeek base rate)
+		Pricing struct {
+			Multiplier       int     `yaml:"multiplier"`           // multiplier vs DeepSeek base (default 100)
+			BaseInputPerM    float64 `yaml:"base_input_per_m"`     // DeepSeek base input ¥/M tokens (default 1.0)
+			BaseOutputPerM   float64 `yaml:"base_output_per_m"`    // DeepSeek base output ¥/M tokens (default 2.0)
+			BaseCacheHitPerM float64 `yaml:"base_cache_hit_per_m"` // DeepSeek cache hit ¥/M (default 0.1)
+		} `yaml:"pricing"`
 	} `yaml:"llm"`
 
 	Store struct {
@@ -230,6 +249,20 @@ func DefaultAgentConfig() AgentConfig {
 	c.FlowFilter.Enabled = true
 	c.FlowFilter.TCPMinPackets = 3
 	c.FlowFilter.TCPMinBytes = 0
+
+	c.LLM.AuthMode = "bearer"
+	c.LLM.MaxRounds = 8
+	c.LLM.MaxOutputChars = 16384
+	c.LLM.CodeTimeoutS = 30
+	c.LLM.SQLTimeoutS = 10
+	c.LLM.ToolTimeoutS = 60
+	c.LLM.QueryTimeoutS = 15
+	c.LLM.MaxSQLRows = 200
+	c.LLM.StreamChunkSize = 80
+	c.LLM.Pricing.Multiplier = 100
+	c.LLM.Pricing.BaseInputPerM = 1.0
+	c.LLM.Pricing.BaseOutputPerM = 2.0
+	c.LLM.Pricing.BaseCacheHitPerM = 0.1
 
 	c.ZeroTrace.Enabled = false
 	c.ZeroTrace.ServerURL = ""

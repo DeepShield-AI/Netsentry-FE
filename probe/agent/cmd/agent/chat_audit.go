@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,17 +13,45 @@ import (
 
 // ───── Token Usage Audit ─────────────────────────────────────────────────────
 
-// Token pricing: 100x DeepSeek base rate.
-// DeepSeek-V3 base: input ¥1/M tokens, output ¥2/M tokens.
-// Our rate: input ¥100/M tokens (¥0.0001/token), output ¥200/M tokens (¥0.0002/token).
-const (
-	PriceInputPerToken  = 0.0001 // ¥0.0001 per input token (¥100/M)
-	PriceOutputPerToken = 0.0002 // ¥0.0002 per output token (¥200/M)
+// Token pricing — configurable via config.yaml llm.pricing section.
+// Default: 100x DeepSeek base rate (input ¥100/M, output ¥200/M).
+var (
+	priceInputPerToken  = 0.0001 // ¥ per input token
+	priceOutputPerToken = 0.0002 // ¥ per output token
+	pricingMultiplier   = 100
+	pricingBaseInputM   = 1.0
+	pricingBaseOutputM  = 2.0
+	pricingBaseCacheM   = 0.1
 )
+
+// SetPricing configures token pricing from the config file.
+// multiplier: how many times over the base rate (e.g. 100)
+// baseInputPerM / baseOutputPerM: provider base rate in ¥ per million tokens
+func SetPricing(multiplier int, baseInputPerM, baseOutputPerM, baseCacheHitPerM float64) {
+	if multiplier <= 0 {
+		multiplier = 100
+	}
+	if baseInputPerM <= 0 {
+		baseInputPerM = 1.0
+	}
+	if baseOutputPerM <= 0 {
+		baseOutputPerM = 2.0
+	}
+	if baseCacheHitPerM <= 0 {
+		baseCacheHitPerM = 0.1
+	}
+	pricingMultiplier = multiplier
+	pricingBaseInputM = baseInputPerM
+	pricingBaseOutputM = baseOutputPerM
+	pricingBaseCacheM = baseCacheHitPerM
+	// price per token = (base_per_M * multiplier) / 1_000_000
+	priceInputPerToken = (baseInputPerM * float64(multiplier)) / 1_000_000
+	priceOutputPerToken = (baseOutputPerM * float64(multiplier)) / 1_000_000
+}
 
 // CalcCost returns cost in ¥ for a given prompt/completion token count.
 func CalcCost(promptTokens, completionTokens int) float64 {
-	return float64(promptTokens)*PriceInputPerToken + float64(completionTokens)*PriceOutputPerToken
+	return float64(promptTokens)*priceInputPerToken + float64(completionTokens)*priceOutputPerToken
 }
 
 // AuditEntry records a single chat request's token consumption.
@@ -194,10 +223,10 @@ func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	stats.APIKeyDisplay = lastKey
 	stats.Pricing = PricingInfo{
-		InputPricePerMillion:  100,
-		OutputPricePerMillion: 200,
+		InputPricePerMillion:  pricingBaseInputM * float64(pricingMultiplier),
+		OutputPricePerMillion: pricingBaseOutputM * float64(pricingMultiplier),
 		Currency:              "CNY",
-		Multiplier:            100,
+		Multiplier:            pricingMultiplier,
 	}
 
 	// Return last 50 entries for display
@@ -216,25 +245,27 @@ func handleChatPricing(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	inputPerM := pricingBaseInputM * float64(pricingMultiplier)
+	outputPerM := pricingBaseOutputM * float64(pricingMultiplier)
 	pricing := map[string]any{
 		"pricing": PricingInfo{
-			InputPricePerMillion:  100,
-			OutputPricePerMillion: 200,
+			InputPricePerMillion:  inputPerM,
+			OutputPricePerMillion: outputPerM,
 			Currency:              "CNY",
-			Multiplier:            100,
+			Multiplier:            pricingMultiplier,
 		},
-		"description": "Token 定价 = DeepSeek 原始价格 × 100",
+		"description": fmt.Sprintf("Token 定价 = DeepSeek 原始价格 × %d", pricingMultiplier),
 		"base_reference": map[string]any{
 			"provider":              "DeepSeek-V3",
-			"input_per_million":     1.0,
-			"output_per_million":    2.0,
-			"cache_hit_per_million": 0.1,
+			"input_per_million":     pricingBaseInputM,
+			"output_per_million":    pricingBaseOutputM,
+			"cache_hit_per_million": pricingBaseCacheM,
 		},
 		"our_rate": map[string]any{
-			"input_per_million":  100.0,
-			"output_per_million": 200.0,
-			"input_per_token":    PriceInputPerToken,
-			"output_per_token":   PriceOutputPerToken,
+			"input_per_million":  inputPerM,
+			"output_per_million": outputPerM,
+			"input_per_token":    priceInputPerToken,
+			"output_per_token":   priceOutputPerToken,
 		},
 		"examples": []map[string]any{
 			{"scenario": "简单查询 (1轮, ~2K tokens)", "estimated_cost_yuan": CalcCost(1500, 500)},

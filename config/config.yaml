@@ -173,3 +173,19 @@ llm:
   endpoint: https://api.deepshields.com/v1
   model: deepseek/deepseek-chat
   api_key: sk-deepshield-server-token
+  auth_mode: bearer
+  # Chat hyperparameters
+  max_rounds: 8              # max tool-call rounds per request
+  max_output_chars: 16384    # max output from execute_code (bytes)
+  code_timeout_s: 30         # default timeout for Python code execution
+  sql_timeout_s: 10          # timeout for query_clickhouse
+  tool_timeout_s: 60         # timeout for PCAP analysis tools (tshark/flowfeat/zeek)
+  query_timeout_s: 15        # timeout for structured query tools
+  max_sql_rows: 200          # max rows returned by SQL queries
+  stream_chunk_size: 80      # chars per SSE streaming chunk
+  # Pricing
+  pricing:
+    multiplier: 100           # multiplier over DeepSeek base rate
+    base_input_per_m: 1.0     # DeepSeek base input ¥/M tokens
+    base_output_per_m: 2.0    # DeepSeek base output ¥/M tokens
+    base_cache_hit_per_m: 0.1 # DeepSeek cache hit ¥/M tokens

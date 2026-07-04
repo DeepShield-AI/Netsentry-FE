@@ -603,12 +603,23 @@ func main() {
 			ZeekBin:     cfg.Zeek.BinPath,
 			ZeekScripts: cfg.Zeek.ScriptsDir,
 		}
-		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig, pcapCfg))
+		chatP := chatParams{
+			MaxRounds:       cfg.LLM.MaxRounds,
+			MaxOutputChars:  cfg.LLM.MaxOutputChars,
+			CodeTimeoutS:    cfg.LLM.CodeTimeoutS,
+			SQLTimeoutS:     cfg.LLM.SQLTimeoutS,
+			ToolTimeoutS:    cfg.LLM.ToolTimeoutS,
+			QueryTimeoutS:   cfg.LLM.QueryTimeoutS,
+			MaxSQLRows:      cfg.LLM.MaxSQLRows,
+			StreamChunkSize: cfg.LLM.StreamChunkSize,
+		}
+		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig, pcapCfg, chatP))
 		mux.HandleFunc("/api/chat/history", handleChatHistory)
 		mux.HandleFunc("/api/chat/audit", handleChatAudit)
 		mux.HandleFunc("/api/chat/pricing", handleChatPricing)
 		SetChatHistoryDir(filepath.Join(filepath.Dir(*configPath), "chat-history"))
 		SetAuditDir(filepath.Join(filepath.Dir(*configPath), "chat-audit"))
+		SetPricing(cfg.LLM.Pricing.Multiplier, cfg.LLM.Pricing.BaseInputPerM, cfg.LLM.Pricing.BaseOutputPerM, cfg.LLM.Pricing.BaseCacheHitPerM)
 	}
 
 	// ─── ZeroTrace uplink control ────────────────────────────────────────

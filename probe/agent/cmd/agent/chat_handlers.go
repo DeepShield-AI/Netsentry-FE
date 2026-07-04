@@ -28,11 +28,24 @@ type pcapToolsConfig struct {
 	ZeekScripts string // default zeek scripts dir
 }
 
+// chatParams holds configurable hyperparameters for the AI chat system.
+type chatParams struct {
+	MaxRounds       int // max tool-call rounds per request
+	MaxOutputChars  int // max output bytes from execute_code
+	CodeTimeoutS    int // max seconds for execute_code (cap 120)
+	SQLTimeoutS     int // timeout for query_clickhouse
+	ToolTimeoutS    int // timeout for PCAP tool commands
+	QueryTimeoutS   int // timeout for structured query tools
+	MaxSQLRows      int // max rows from query_clickhouse
+	StreamChunkSize int // chars per SSE chunk
+}
+
 type toolExecutor struct {
 	chQuery *store.ClickHouse
 	stats   func() statsSnap
 	ndpi    func() []map[string]any
 	pcap    pcapToolsConfig
+	params  chatParams
 }
 
 func (te *toolExecutor) execute(name, argsJSON string) string {
@@ -120,7 +133,7 @@ func (te *toolExecutor) queryHunt(args map[string]any) string {
 	}
 	q.Limit = llm.IntArg(args, "limit", 20)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.QueryTimeoutS)*time.Second)
 	defer cancel()
 	flows, total, err := te.chQuery.HuntFlows(ctx, q)
 	if err != nil {
@@ -174,7 +187,7 @@ func (te *toolExecutor) queryHistory(args map[string]any, kind string) string {
 	}
 	q.Limit = llm.IntArg(args, "limit", 20)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.QueryTimeoutS)*time.Second)
 	defer cancel()
 
 	switch kind {
@@ -219,7 +232,7 @@ func (te *toolExecutor) queryAlerts(args map[string]any) string {
 	}
 	q.Limit = llm.IntArg(args, "limit", 20)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.QueryTimeoutS)*time.Second)
 	defer cancel()
 	alerts, total, err := te.chQuery.QueryAlerts(ctx, q)
 	if err != nil {
@@ -245,7 +258,7 @@ func (te *toolExecutor) getTopTalkers(args map[string]any) string {
 	}
 
 	// Use raw ClickHouse query for aggregation
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.QueryTimeoutS)*time.Second)
 	defer cancel()
 
 	col := field
@@ -371,8 +384,8 @@ func (te *toolExecutor) latestPcap() (string, error) {
 }
 
 // runToolCmd executes a command with timeout, captures combined output (capped).
-func runToolCmd(ctx context.Context, name string, cmdArgs []string, maxOutput int) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+func runToolCmd(ctx context.Context, name string, cmdArgs []string, maxOutput int, timeoutS int) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeoutS)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, cmdArgs...)
 	out, err := cmd.CombinedOutput()
@@ -416,7 +429,7 @@ func (te *toolExecutor) analyzeTshark(args map[string]any) string {
 	cmdArgs = append(cmdArgs, "-c", fmt.Sprintf("%d", maxPkt))
 
 	slog.Info("tshark tool", "cmd", te.pcap.TsharkBin, "args", cmdArgs)
-	out, err := runToolCmd(context.Background(), te.pcap.TsharkBin, cmdArgs, 32000)
+	out, err := runToolCmd(context.Background(), te.pcap.TsharkBin, cmdArgs, 32000, te.params.ToolTimeoutS)
 	if err != nil {
 		return fmt.Sprintf(`{"error":"tshark 执行失败: %s","partial_output":"%s"}`,
 			err.Error(), strings.ReplaceAll(out, `"`, `\"`))
@@ -460,7 +473,7 @@ func (te *toolExecutor) analyzeFlowfeat(args map[string]any) string {
 	}
 
 	slog.Info("flowfeat tool", "cmd", te.pcap.FlowfeatBin, "args", cmdArgs)
-	execOut, err := runToolCmd(context.Background(), te.pcap.FlowfeatBin, cmdArgs, 8000)
+	execOut, err := runToolCmd(context.Background(), te.pcap.FlowfeatBin, cmdArgs, 8000, te.params.ToolTimeoutS)
 	if err != nil {
 		return fmt.Sprintf(`{"error":"flowfeat 执行失败: %s","output":"%s"}`,
 			err.Error(), strings.ReplaceAll(execOut, `"`, `\"`))
@@ -603,11 +616,11 @@ func (te *toolExecutor) queryClickhouse(args map[string]any) string {
 		return `{"error":"sql 参数必填"}`
 	}
 	maxRows := llm.IntArg(args, "max_rows", 50)
-	if maxRows > 200 {
-		maxRows = 200
+	if maxRows > te.params.MaxSQLRows {
+		maxRows = te.params.MaxSQLRows
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.SQLTimeoutS)*time.Second)
 	defer cancel()
 
 	slog.Info("query_clickhouse tool", "sql", sql, "max_rows", maxRows)
@@ -634,7 +647,7 @@ func (te *toolExecutor) listTables(args map[string]any) string {
 	}
 	table := llm.StringArg(args, "table", "")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.SQLTimeoutS)*time.Second)
 	defer cancel()
 
 	if table != "" {
@@ -719,13 +732,21 @@ func (te *toolExecutor) executeCode(args map[string]any) string {
 		return `{"error":"code 参数不能为空"}`
 	}
 
-	// Timeout: default 30s, max 60s
-	timeout := llm.IntArg(args, "timeout", 30)
-	if timeout <= 0 {
-		timeout = 30
+	// Timeout: default from config, cap at config max (or 120s hard ceiling)
+	defaultTimeout := te.params.CodeTimeoutS
+	if defaultTimeout <= 0 {
+		defaultTimeout = 30
 	}
-	if timeout > 60 {
-		timeout = 60
+	maxTimeout := defaultTimeout * 2
+	if maxTimeout > 120 {
+		maxTimeout = 120
+	}
+	timeout := llm.IntArg(args, "timeout", defaultTimeout)
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	if timeout > maxTimeout {
+		timeout = maxTimeout
 	}
 
 	// Optional stdin input
@@ -766,10 +787,13 @@ func (te *toolExecutor) executeCode(args map[string]any) string {
 
 	out, err := cmd.CombinedOutput()
 
-	// Cap output at 16KB
-	const maxOutput = 16 * 1024
+	// Cap output
+	maxOutput := te.params.MaxOutputChars
+	if maxOutput <= 0 {
+		maxOutput = 16384
+	}
 	if len(out) > maxOutput {
-		out = append(out[:maxOutput], []byte("\n...(output truncated at 16KB)")...)
+		out = append(out[:maxOutput], []byte(fmt.Sprintf("\n...(output truncated at %dB)", maxOutput))...)
 	}
 
 	if err != nil {
@@ -795,12 +819,13 @@ func (te *toolExecutor) executeCode(args map[string]any) string {
 
 // ───── Chat HTTP handler ─────────────────────────────────────────────────
 
-func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiSnapper func() []map[string]any, getLLMConfig func() llm.Config, pcapCfg pcapToolsConfig) http.HandlerFunc {
+func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiSnapper func() []map[string]any, getLLMConfig func() llm.Config, pcapCfg pcapToolsConfig, params chatParams) http.HandlerFunc {
 	executor := &toolExecutor{
 		chQuery: chQuery,
 		stats:   statsSnapper,
 		ndpi:    ndpiSnapper,
 		pcap:    pcapCfg,
+		params:  params,
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -838,7 +863,7 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 		messages = append(messages, req.Messages...)
 
 		// Tool loop: call LLM → if tool_calls → execute → feed back → repeat
-		const maxRounds = 8
+		maxRounds := executor.params.MaxRounds
 		var finalContent string
 		for round := 0; round < maxRounds; round++ {
 			slog.Info("chat: LLM call", "round", round, "endpoint", cfg.Endpoint, "model", cfg.Model)
@@ -951,7 +976,7 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 		auditUser = r.URL.Query().Get("user")
 	}
 
-	const maxRounds = 8
+	maxRounds := executor.params.MaxRounds
 	for round := 0; round < maxRounds; round++ {
 		resp, err := llm.Call(cfg, messages, llm.Schemas())
 		if err != nil {
@@ -973,7 +998,7 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 
 		if len(assistantMsg.ToolCalls) == 0 {
 			sendSSE(map[string]string{"type": "thinking", "content": "正在生成回答..."})
-			streamContent(w, flusher, assistantMsg.Content)
+			streamContent(w, flusher, assistantMsg.Content, executor.params.StreamChunkSize)
 			sendSSE(map[string]any{
 				"type":              "done",
 				"prompt_tokens":     totalPrompt,
@@ -1023,7 +1048,7 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 		totalPrompt += resp.Usage.PromptTokens
 		totalCompletion += resp.Usage.CompletionTokens
 		totalTokens += resp.Usage.TotalTokens
-		streamContent(w, flusher, resp.Choices[0].Message.Content)
+		streamContent(w, flusher, resp.Choices[0].Message.Content, executor.params.StreamChunkSize)
 	}
 	sendSSE(map[string]any{
 		"type":              "done",
@@ -1105,12 +1130,13 @@ func describeToolCall(name, argsJSON string) string {
 
 // streamContent sends content in small chunks as SSE delta events for
 // progressive rendering in the browser.
-func streamContent(w http.ResponseWriter, flusher http.Flusher, content string) {
+func streamContent(w http.ResponseWriter, flusher http.Flusher, content string, chunkSize int) {
 	if content == "" {
 		return
 	}
-	// Send in ~80-char chunks to give progressive rendering feel
-	const chunkSize = 80
+	if chunkSize <= 0 {
+		chunkSize = 80
+	}
 	runes := []rune(content)
 	for i := 0; i < len(runes); i += chunkSize {
 		end := i + chunkSize
