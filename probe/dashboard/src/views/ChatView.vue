@@ -91,16 +91,7 @@
         </template>
       </el-input>
       <div class="input-hints">
-        <span class="hint-text">
-          <el-input
-            v-model="username"
-            size="small"
-            placeholder="用户名"
-            style="width: 100px; margin-right: 8px;"
-            @change="onUsernameChange"
-          />
-          <span>多轮对话已启用 · 历史自动同步</span>
-        </span>
+        <span class="hint-text">支持查询：流量会话 · DNS/HTTP 历史 · 安全告警 · Top 排名 · 协议分布 · 风险流量</span>
         <el-button v-if="messages.length > 0" text size="small" @click="clearChat">清空对话</el-button>
       </div>
     </div>
@@ -308,45 +299,35 @@ async function send() {
       streamStarted.value = true
       const msg = messages.value[assistantIdx]
       if (!msg.thinkingSteps) msg.thinkingSteps = []
-      const now = Date.now()
       switch (ev.type) {
-        case 'thinking': {
-          const elapsed = ev.elapsed_ms ? `${(ev.elapsed_ms / 1000).toFixed(1)}s` : ''
-          const prefix = elapsed ? `[${elapsed}] ` : ''
+        case 'thinking':
           msg.toolStatus = `💭 ${ev.content}`
-          msg.thinkingSteps.push({ text: `${prefix}${ev.content}`, type: 'thinking', timestamp: now, elapsed: ev.elapsed_ms })
+          msg.thinkingSteps.push({ text: ev.content, type: 'thinking' })
           scrollToBottom()
           break
-        }
         case 'thought':
-          msg.thinkingSteps.push({ text: ev.content, type: 'thought', timestamp: now })
+          msg.thinkingSteps.push({ text: ev.content, type: 'thought' })
           scrollToBottom()
           break
         case 'tool_start': {
-          const indexInfo = ev.index && ev.total ? `[${ev.index}/${ev.total}] ` : ''
           const desc = ev.desc || `调用 ${ev.tool}`
-          msg.toolStatus = `🔧 ${indexInfo}${desc}`
-          let detail = `${indexInfo}${desc}`
+          msg.toolStatus = `🔧 ${desc}`
+          let detail = desc
           if (ev.args && ev.args !== '{}' && ev.tool !== 'render_chart') {
             try {
               const parsed = JSON.parse(ev.args)
               if (parsed.sql) detail += `\n  SQL: ${parsed.sql}`
-              else if (parsed.limit || parsed.field || parsed.level) detail += `\n  参数: ${ev.args}`
             } catch { /* skip */ }
           }
-          msg.thinkingSteps.push({ text: detail, type: 'tool', timestamp: now })
+          msg.thinkingSteps.push({ text: detail, type: 'tool' })
           scrollToBottom()
           break
         }
         case 'tool_done': {
-          const dur = ev.duration_ms ? ` (${ev.duration_ms}ms)` : ''
-          msg.toolStatus = `✓ ${ev.tool} 完成${dur}`
-          const summaryLine = `✓ ${ev.tool} 完成${dur} → 返回 ${ev.result_len} 字节`
-          msg.thinkingSteps.push({ text: summaryLine, type: 'thinking', timestamp: now })
+          msg.toolStatus = `✓ ${ev.tool} 完成`
           if (ev.preview && ev.tool !== 'render_chart') {
-            // Show truncated preview
-            const shortPreview = ev.preview.length > 200 ? ev.preview.slice(0, 200) + '...' : ev.preview
-            msg.thinkingSteps.push({ text: `  ↳ ${shortPreview}`, type: 'thinking', timestamp: now })
+            const shortPreview = ev.preview.length > 300 ? ev.preview.slice(0, 300) + '...' : ev.preview
+            msg.thinkingSteps.push({ text: `返回结果: ${shortPreview}`, type: 'thinking' })
           }
           scrollToBottom()
           break

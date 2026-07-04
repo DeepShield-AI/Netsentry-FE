@@ -850,20 +850,11 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 	messages = append(messages, llm.Message{Role: "system", Content: llm.SystemPrompt})
 	messages = append(messages, userMessages...)
 
-	startTime := time.Now()
-	sendSSE(map[string]any{"type": "thinking", "content": "正在理解问题并规划分析步骤...", "round": 0, "elapsed_ms": 0})
+	sendSSE(map[string]string{"type": "thinking", "content": "正在分析问题..."})
 
 	const maxRounds = 8
 	for round := 0; round < maxRounds; round++ {
-		roundStart := time.Now()
-		if round == 0 {
-			sendSSE(map[string]any{"type": "thinking", "content": fmt.Sprintf("第 %d 轮推理：调用 LLM 分析问题...", round+1), "round": round + 1, "elapsed_ms": time.Since(startTime).Milliseconds()})
-		} else {
-			sendSSE(map[string]any{"type": "thinking", "content": fmt.Sprintf("第 %d 轮推理：根据工具返回结果继续分析...", round+1), "round": round + 1, "elapsed_ms": time.Since(startTime).Milliseconds()})
-		}
-
 		resp, err := llm.Call(cfg, messages, llm.Schemas())
-		llmDuration := time.Since(roundStart).Milliseconds()
 		if err != nil {
 			sendSSE(map[string]string{"type": "error", "message": "LLM 调用失败: " + err.Error()})
 			return
@@ -876,11 +867,8 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 		assistantMsg := resp.Choices[0].Message
 		messages = append(messages, assistantMsg)
 
-		sendSSE(map[string]any{"type": "thinking", "content": fmt.Sprintf("LLM 响应完成 (耗时 %dms)", llmDuration), "round": round + 1, "elapsed_ms": time.Since(startTime).Milliseconds()})
-
 		if len(assistantMsg.ToolCalls) == 0 {
-			// Final answer — stream content in chunks for progressive rendering
-			sendSSE(map[string]any{"type": "thinking", "content": fmt.Sprintf("分析完成，共 %d 轮推理，总耗时 %dms，正在生成回答...", round+1, time.Since(startTime).Milliseconds()), "round": round + 1, "elapsed_ms": time.Since(startTime).Milliseconds()})
+			sendSSE(map[string]string{"type": "thinking", "content": "正在生成回答..."})
 			streamContent(w, flusher, assistantMsg.Content)
 			sendSSE(map[string]string{"type": "done"})
 			return
@@ -888,24 +876,20 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 
 		// Send intermediate thinking if the assistant provided reasoning content
 		if assistantMsg.Content != "" {
-			sendSSE(map[string]any{"type": "thought", "content": assistantMsg.Content, "round": round + 1})
+			sendSSE(map[string]string{"type": "thought", "content": assistantMsg.Content})
 		}
 
-		sendSSE(map[string]any{"type": "thinking", "content": fmt.Sprintf("需要调用 %d 个工具获取数据...", len(assistantMsg.ToolCalls)), "round": round + 1, "elapsed_ms": time.Since(startTime).Milliseconds()})
-
 		// Execute tools with progress events
-		for ti, tc := range assistantMsg.ToolCalls {
+		for _, tc := range assistantMsg.ToolCalls {
 			toolDesc := describeToolCall(tc.Function.Name, tc.Function.Arguments)
-			sendSSE(map[string]any{"type": "tool_start", "tool": tc.Function.Name, "args": tc.Function.Arguments, "desc": toolDesc, "index": ti + 1, "total": len(assistantMsg.ToolCalls)})
-			toolStart := time.Now()
+			sendSSE(map[string]any{"type": "tool_start", "tool": tc.Function.Name, "args": tc.Function.Arguments, "desc": toolDesc})
 			result := executor.execute(tc.Function.Name, tc.Function.Arguments)
-			toolDuration := time.Since(toolStart).Milliseconds()
 			// Send truncated result preview for thinking display
 			preview := result
 			if len(preview) > 500 {
 				preview = preview[:500] + "..."
 			}
-			sendSSE(map[string]any{"type": "tool_done", "tool": tc.Function.Name, "result_len": len(result), "preview": preview, "duration_ms": toolDuration})
+			sendSSE(map[string]any{"type": "tool_done", "tool": tc.Function.Name, "result_len": len(result), "preview": preview})
 			// Emit chart event for render_chart tool
 			if tc.Function.Name == "render_chart" {
 				sendSSE(map[string]any{"type": "chart", "config": tc.Function.Arguments})
@@ -919,7 +903,7 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 	}
 
 	// Exhausted rounds — force final answer
-	sendSSE(map[string]any{"type": "thinking", "content": fmt.Sprintf("已完成 %d 轮分析，正在生成最终总结...", maxRounds), "round": maxRounds, "elapsed_ms": time.Since(startTime).Milliseconds()})
+	sendSSE(map[string]string{"type": "thinking", "content": "正在生成最终总结..."})
 	messages = append(messages, llm.Message{
 		Role:    "user",
 		Content: "请根据已收集的工具结果，直接给出最终分析总结。不要再调用工具。",
