@@ -293,6 +293,18 @@ func main() {
 			slog.Info("config sync: alert rules updated", "count", len(rules))
 			return nil
 		}
+		globalConfigSync.OnPricing = func(p uplink.PricingConfig) error {
+			SetPricing(p.Multiplier, p.BaseInputPerM, p.BaseOutputPerM, p.BaseCacheHitPerM)
+			slog.Info("config sync: pricing updated", "multiplier", p.Multiplier)
+			return nil
+		}
+	}
+
+	// Wire heartbeat pricing callback (pricing can also arrive via heartbeat response).
+	if uplinkManager != nil {
+		uplinkManager.SetOnPricing(func(p uplink.PricingConfig) {
+			SetPricing(p.Multiplier, p.BaseInputPerM, p.BaseOutputPerM, p.BaseCacheHitPerM)
+		})
 	}
 
 	dispatcher := pipeline.New(caches, stats, reasm, st, limiter)
@@ -619,7 +631,8 @@ func main() {
 		mux.HandleFunc("/api/chat/pricing", handleChatPricing)
 		SetChatHistoryDir(filepath.Join(filepath.Dir(*configPath), "chat-history"))
 		SetAuditDir(filepath.Join(filepath.Dir(*configPath), "chat-audit"))
-		SetPricing(cfg.LLM.Pricing.Multiplier, cfg.LLM.Pricing.BaseInputPerM, cfg.LLM.Pricing.BaseOutputPerM, cfg.LLM.Pricing.BaseCacheHitPerM)
+		// Pricing is pushed from DeepShield-Server via heartbeat/config_sync.
+		// Defaults (100x DeepSeek) apply until server pushes an update.
 	}
 
 	// ─── ZeroTrace uplink control ────────────────────────────────────────

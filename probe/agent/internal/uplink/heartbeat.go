@@ -38,6 +38,8 @@ type Heartbeat struct {
 	// configSync is called when the server signals ConfigChanged=true.
 	// If nil, the flag is logged but no action is taken.
 	configSync *ConfigSync
+	// OnPricing is called when the server pushes pricing config via heartbeat.
+	OnPricing func(PricingConfig)
 }
 
 // NewHeartbeat creates a heartbeat manager linked to the given uplink Client.
@@ -83,10 +85,19 @@ type heartbeatRequest struct {
 	State   int    `json:"state"`
 }
 
+// PricingConfig is the token pricing pushed from the server.
+type PricingConfig struct {
+	Multiplier       int     `json:"multiplier"`           // e.g. 100 (100x DeepSeek base)
+	BaseInputPerM    float64 `json:"base_input_per_m"`     // provider base input ¥/M tokens
+	BaseOutputPerM   float64 `json:"base_output_per_m"`    // provider base output ¥/M tokens
+	BaseCacheHitPerM float64 `json:"base_cache_hit_per_m"` // provider cache hit ¥/M tokens
+}
+
 type heartbeatResponse struct {
-	ServerTime    int64  `json:"server_time"`
-	ConfigChanged bool   `json:"config_changed"`
-	LLMEndpoint   string `json:"llm_endpoint,omitempty"`
+	ServerTime    int64          `json:"server_time"`
+	ConfigChanged bool           `json:"config_changed"`
+	LLMEndpoint   string         `json:"llm_endpoint,omitempty"`
+	Pricing       *PricingConfig `json:"pricing,omitempty"`
 }
 
 // Register performs the initial registration with the server. On success,
@@ -223,6 +234,20 @@ func (h *Heartbeat) sendHeartbeat(ctx context.Context) {
 				h.llmEndpoint = hbResp.LLMEndpoint
 			}
 			h.mu.Unlock()
+		}
+
+		// Apply server-pushed pricing
+		if hbResp.Pricing != nil && hbResp.Pricing.Multiplier > 0 {
+			h.mu.Lock()
+			cb := h.OnPricing
+			h.mu.Unlock()
+			if cb != nil {
+				slog.Info("uplink: pricing received from server",
+					"multiplier", hbResp.Pricing.Multiplier,
+					"input_per_m", hbResp.Pricing.BaseInputPerM,
+					"output_per_m", hbResp.Pricing.BaseOutputPerM)
+				cb(*hbResp.Pricing)
+			}
 		}
 
 		if hbResp.ConfigChanged {

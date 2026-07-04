@@ -155,14 +155,6 @@ type AgentConfig struct {
 		QueryTimeoutS   int `yaml:"query_timeout_s"`   // timeout for structured query tools (default 15)
 		MaxSQLRows      int `yaml:"max_sql_rows"`      // max rows returned by query_clickhouse (default 200)
 		StreamChunkSize int `yaml:"stream_chunk_size"` // chars per SSE chunk for streaming (default 80)
-
-		// Pricing (multiplier over DeepSeek base rate)
-		Pricing struct {
-			Multiplier       int     `yaml:"multiplier"`           // multiplier vs DeepSeek base (default 100)
-			BaseInputPerM    float64 `yaml:"base_input_per_m"`     // DeepSeek base input ¥/M tokens (default 1.0)
-			BaseOutputPerM   float64 `yaml:"base_output_per_m"`    // DeepSeek base output ¥/M tokens (default 2.0)
-			BaseCacheHitPerM float64 `yaml:"base_cache_hit_per_m"` // DeepSeek cache hit ¥/M (default 0.1)
-		} `yaml:"pricing"`
 	} `yaml:"llm"`
 
 	Store struct {
@@ -259,10 +251,6 @@ func DefaultAgentConfig() AgentConfig {
 	c.LLM.QueryTimeoutS = 15
 	c.LLM.MaxSQLRows = 200
 	c.LLM.StreamChunkSize = 80
-	c.LLM.Pricing.Multiplier = 100
-	c.LLM.Pricing.BaseInputPerM = 1.0
-	c.LLM.Pricing.BaseOutputPerM = 2.0
-	c.LLM.Pricing.BaseCacheHitPerM = 0.1
 
 	c.ZeroTrace.Enabled = false
 	c.ZeroTrace.ServerURL = ""

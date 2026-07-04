@@ -57,6 +57,9 @@ type Manager struct {
 
 	// Config sync for hot-update from server
 	configSync *ConfigSync
+
+	// Pricing callback (stored for reconnect)
+	onPricing func(PricingConfig)
 }
 
 // UplinkStatus is the JSON response for GET /api/uplink/status.
@@ -228,6 +231,10 @@ func (m *Manager) Connect(req ConnectRequest) error {
 	// Note: Connect already holds m.mu, so no additional lock needed.
 	if m.configSync != nil {
 		heartbeat.SetConfigSync(m.configSync)
+	}
+	// Wire pricing callback if set.
+	if m.onPricing != nil {
+		heartbeat.OnPricing = m.onPricing
 	}
 
 	// Build upload policy
@@ -415,6 +422,19 @@ func (m *Manager) LLMEndpoint() string {
 		return ""
 	}
 	return hb.LLMEndpoint()
+}
+
+// SetOnPricing registers a callback that fires when the server pushes pricing
+// config via heartbeat. The callback is forwarded to the active Heartbeat (and
+// future ones on reconnect).
+func (m *Manager) SetOnPricing(fn func(PricingConfig)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.heartbeat != nil {
+		m.heartbeat.OnPricing = fn
+	}
+	// Store for future heartbeats on reconnect
+	m.onPricing = fn
 }
 
 // heartbeatWatcher monitors the heartbeat goroutine and records last success.

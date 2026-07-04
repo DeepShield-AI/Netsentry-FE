@@ -28,24 +28,25 @@ import (
 
 // AgentConfig is the config payload received from the server.
 type AgentConfig struct {
-	AlertRules     []AlertRuleSpec   `json:"alert_rules,omitempty"`
-	UploadPolicy   map[string]string `json:"upload_policy,omitempty"`
-	CaptureFilter  string            `json:"capture_filter,omitempty"`
-	FlowfeatEnabled *bool            `json:"flowfeat_enabled,omitempty"`
-	Version        int64             `json:"version,omitempty"`
+	AlertRules      []AlertRuleSpec   `json:"alert_rules,omitempty"`
+	UploadPolicy    map[string]string `json:"upload_policy,omitempty"`
+	CaptureFilter   string            `json:"capture_filter,omitempty"`
+	FlowfeatEnabled *bool             `json:"flowfeat_enabled,omitempty"`
+	Pricing         *PricingConfig    `json:"pricing,omitempty"`
+	Version         int64             `json:"version,omitempty"`
 }
 
 // AlertRuleSpec defines an alert rule pushed from the server.
 type AlertRuleSpec struct {
-	ID              uint32  `json:"id"`
-	Name            string  `json:"name"`
-	RuleType        string  `json:"rule_type"`
-	ConditionField  string  `json:"condition_field"`
-	ConditionOp     string  `json:"condition_operator"`
-	ConditionValue  string  `json:"condition_value"`
-	AlertLevel      string  `json:"alert_level"`
-	TargetProbes    []int64 `json:"target_probes,omitempty"`
-	Enabled         bool    `json:"enabled"`
+	ID             uint32  `json:"id"`
+	Name           string  `json:"name"`
+	RuleType       string  `json:"rule_type"`
+	ConditionField string  `json:"condition_field"`
+	ConditionOp    string  `json:"condition_operator"`
+	ConditionValue string  `json:"condition_value"`
+	AlertLevel     string  `json:"alert_level"`
+	TargetProbes   []int64 `json:"target_probes,omitempty"`
+	Enabled        bool    `json:"enabled"`
 }
 
 // ConfigSyncConfig holds parameters for the config sync component.
@@ -58,13 +59,13 @@ type ConfigSyncConfig struct {
 // ConfigSync manages hot-updating agent config from the server.
 // It is triggered by the heartbeat's ConfigChanged flag.
 type ConfigSync struct {
-	cfg     ConfigSyncConfig
-	http    *http.Client
-	mu      sync.Mutex
-	version int64 // last applied config version
-	applied int   // count of successful applies
-	errors  int   // count of failed applies
-	lastErr string
+	cfg         ConfigSyncConfig
+	http        *http.Client
+	mu          sync.Mutex
+	version     int64 // last applied config version
+	applied     int   // count of successful applies
+	errors      int   // count of failed applies
+	lastErr     string
 	lastApplied time.Time
 
 	// Callbacks for applying config sections (set by the agent main).
@@ -72,6 +73,7 @@ type ConfigSync struct {
 	OnUploadPolicy   func(map[string]string) error
 	OnCaptureFilter  func(string) error
 	OnFlowfeatToggle func(bool) error
+	OnPricing        func(PricingConfig) error
 }
 
 // NewConfigSync creates a config sync component.
@@ -149,6 +151,12 @@ func (cs *ConfigSync) FetchAndApply(ctx context.Context, agentID uint32) error {
 	if cfg.FlowfeatEnabled != nil && cs.OnFlowfeatToggle != nil {
 		if err := cs.OnFlowfeatToggle(*cfg.FlowfeatEnabled); err != nil {
 			slog.Warn("config sync: apply flowfeat toggle failed", "err", err)
+		}
+	}
+
+	if cfg.Pricing != nil && cfg.Pricing.Multiplier > 0 && cs.OnPricing != nil {
+		if err := cs.OnPricing(*cfg.Pricing); err != nil {
+			slog.Warn("config sync: apply pricing failed", "err", err)
 		}
 	}
 

@@ -183,9 +183,5 @@ llm:
   query_timeout_s: 15        # timeout for structured query tools
   max_sql_rows: 200          # max rows returned by SQL queries
   stream_chunk_size: 80      # chars per SSE streaming chunk
-  # Pricing
-  pricing:
-    multiplier: 100           # multiplier over DeepSeek base rate
-    base_input_per_m: 1.0     # DeepSeek base input ¥/M tokens
-    base_output_per_m: 2.0    # DeepSeek base output ¥/M tokens
-    base_cache_hit_per_m: 0.1 # DeepSeek cache hit ¥/M tokens
+  # NOTE: Token pricing is managed by DeepShield-Server and pushed via heartbeat.
+  # Do NOT configure pricing here — it is set centrally on the server.
