@@ -26,8 +26,19 @@
     <div class="section">
       <h3>当前 API Key</h3>
       <div class="apikey-info">
-        <span class="key-mask">{{ maskedKey }}</span>
+        <span class="key-mask">{{ stats.api_key_display || '未配置' }}</span>
         <el-tag size="small" type="success">活跃</el-tag>
+      </div>
+    </div>
+
+    <!-- Per-user breakdown -->
+    <div class="section" v-if="stats.by_user && stats.by_user.length > 0">
+      <h3>用户用量分布</h3>
+      <div class="user-cards">
+        <div v-for="u in stats.by_user" :key="u.username" class="user-card">
+          <div class="user-name">{{ u.username }}</div>
+          <div class="user-stat">{{ u.requests }} 次请求 · {{ formatNumber(u.total_tokens) }} tokens</div>
+        </div>
       </div>
     </div>
 
@@ -45,6 +56,9 @@
           <template #default="{ row }">{{ formatTime(row.timestamp) }}</template>
         </el-table-column>
         <el-table-column prop="username" label="用户" width="100" />
+        <el-table-column prop="api_key_prefix" label="API Key" width="140">
+          <template #default="{ row }"><code class="key-cell">{{ row.api_key_prefix }}</code></template>
+        </el-table-column>
         <el-table-column prop="question" label="问题" min-width="200" show-overflow-tooltip />
         <el-table-column prop="rounds" label="轮次" width="60" align="center" />
         <el-table-column prop="prompt_tokens" label="输入" width="80" align="right">
@@ -81,10 +95,17 @@ echarts.use([BarChart, LineChart, TitleComponent, TooltipComponent, GridComponen
 interface AuditEntry {
   timestamp: string
   username: string
+  api_key_prefix: string
   question: string
   rounds: number
   prompt_tokens: number
   completion_tokens: number
+  total_tokens: number
+}
+
+interface UserSummary {
+  username: string
+  requests: number
   total_tokens: number
 }
 
@@ -93,6 +114,8 @@ interface AuditStats {
   total_prompt_tokens: number
   total_completion_tokens: number
   total_tokens: number
+  api_key_display: string
+  by_user: UserSummary[]
   entries: AuditEntry[]
 }
 
@@ -101,6 +124,8 @@ const stats = ref<AuditStats>({
   total_prompt_tokens: 0,
   total_completion_tokens: 0,
   total_tokens: 0,
+  api_key_display: '',
+  by_user: [],
   entries: [],
 })
 
@@ -108,8 +133,6 @@ const loading = ref(false)
 const lastUpdate = ref('')
 const chartEl = ref<HTMLElement | null>(null)
 let chartInstance: echarts.ECharts | null = null
-
-const maskedKey = ref('***')
 
 async function loadData() {
   loading.value = true
@@ -173,15 +196,6 @@ function renderChart() {
 
 onMounted(() => {
   loadData()
-  // Load masked API key from config endpoint
-  fetch('/api/config').then(r => r.json()).then(c => {
-    const key = c?.llm?.api_key || c?.zerotrace?.api_key || ''
-    if (key.length > 8) {
-      maskedKey.value = key.slice(0, 4) + '****' + key.slice(-4)
-    } else if (key) {
-      maskedKey.value = '****' + key.slice(-4)
-    }
-  }).catch(() => {})
 })
 </script>
 
@@ -260,5 +274,34 @@ h3 {
 .last-update {
   font-size: 12px;
   color: #999;
+}
+.user-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.user-card {
+  background: #f5f7fa;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  padding: 12px 18px;
+  min-width: 160px;
+}
+.user-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: #303133;
+  margin-bottom: 4px;
+}
+.user-stat {
+  font-size: 12px;
+  color: #909399;
+}
+.key-cell {
+  font-size: 11px;
+  color: #606266;
+  background: #f0f2f5;
+  padding: 2px 4px;
+  border-radius: 3px;
 }
 </style>

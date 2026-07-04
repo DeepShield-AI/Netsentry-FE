@@ -896,7 +896,7 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 				"completion_tokens": totalCompletion,
 				"total_tokens":      totalTokens,
 			})
-			RecordTokenUsage(auditUser, auditQuestion, round+1, totalPrompt, totalCompletion, totalTokens)
+			RecordTokenUsage(auditUser, cfg.APIKey, auditQuestion, round+1, totalPrompt, totalCompletion, totalTokens)
 			return
 		}
 
@@ -947,7 +947,7 @@ func handleChatStream(w http.ResponseWriter, r *http.Request, cfg llm.Config, us
 		"completion_tokens": totalCompletion,
 		"total_tokens":      totalTokens,
 	})
-	RecordTokenUsage(auditUser, auditQuestion, maxRounds, totalPrompt, totalCompletion, totalTokens)
+	RecordTokenUsage(auditUser, cfg.APIKey, auditQuestion, maxRounds, totalPrompt, totalCompletion, totalTokens)
 }
 
 // describeToolCall returns a human-readable description of a tool invocation.

@@ -16,6 +16,7 @@ import (
 type AuditEntry struct {
 	Timestamp        time.Time `json:"timestamp"`
 	Username         string    `json:"username"`
+	APIKeyPrefix     string    `json:"api_key_prefix"`
 	Question         string    `json:"question"`
 	Rounds           int       `json:"rounds"`
 	PromptTokens     int       `json:"prompt_tokens"`
@@ -23,13 +24,22 @@ type AuditEntry struct {
 	TotalTokens      int       `json:"total_tokens"`
 }
 
+// UserSummary aggregates token usage per user.
+type UserSummary struct {
+	Username    string `json:"username"`
+	Requests    int    `json:"requests"`
+	TotalTokens int    `json:"total_tokens"`
+}
+
 // AuditStats aggregates token usage over time.
 type AuditStats struct {
-	TotalRequests   int          `json:"total_requests"`
-	TotalPrompt     int          `json:"total_prompt_tokens"`
-	TotalCompletion int          `json:"total_completion_tokens"`
-	TotalTokens     int          `json:"total_tokens"`
-	Entries         []AuditEntry `json:"entries"`
+	TotalRequests   int           `json:"total_requests"`
+	TotalPrompt     int           `json:"total_prompt_tokens"`
+	TotalCompletion int           `json:"total_completion_tokens"`
+	TotalTokens     int           `json:"total_tokens"`
+	APIKeyDisplay   string        `json:"api_key_display"`
+	ByUser          []UserSummary `json:"by_user"`
+	Entries         []AuditEntry  `json:"entries"`
 }
 
 var (
@@ -68,11 +78,23 @@ func saveAuditEntries() {
 	os.WriteFile(path, data, 0644)
 }
 
+// maskAPIKey returns a display-safe version: show first 8 + last 4 chars.
+func maskAPIKey(key string) string {
+	if len(key) <= 12 {
+		if len(key) > 4 {
+			return key[:2] + "****" + key[len(key)-4:]
+		}
+		return "****"
+	}
+	return key[:8] + "****" + key[len(key)-4:]
+}
+
 // RecordTokenUsage appends a new audit entry.
-func RecordTokenUsage(username, question string, rounds, promptTokens, completionTokens, totalTokens int) {
+func RecordTokenUsage(username, apiKey, question string, rounds, promptTokens, completionTokens, totalTokens int) {
 	entry := AuditEntry{
 		Timestamp:        time.Now(),
 		Username:         username,
+		APIKeyPrefix:     maskAPIKey(apiKey),
 		Question:         question,
 		Rounds:           rounds,
 		PromptTokens:     promptTokens,
@@ -87,7 +109,7 @@ func RecordTokenUsage(username, question string, rounds, promptTokens, completio
 	}
 	auditMu.Unlock()
 	go saveAuditEntries()
-	slog.Info("token audit", "user", username, "prompt", promptTokens, "completion", completionTokens, "total", totalTokens, "rounds", rounds)
+	slog.Info("token audit", "user", username, "key", entry.APIKeyPrefix, "prompt", promptTokens, "completion", completionTokens, "total", totalTokens, "rounds", rounds)
 }
 
 // handleChatAudit serves GET /api/chat/audit — returns token usage stats.
@@ -117,15 +139,31 @@ func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 		entries = all
 	}
 
-	// Compute aggregates
+	// Compute aggregates and per-user breakdown
 	stats := AuditStats{
 		TotalRequests: len(entries),
 	}
+	userMap := make(map[string]*UserSummary)
+	var lastKey string
 	for _, e := range entries {
 		stats.TotalPrompt += e.PromptTokens
 		stats.TotalCompletion += e.CompletionTokens
 		stats.TotalTokens += e.TotalTokens
+		us, ok := userMap[e.Username]
+		if !ok {
+			us = &UserSummary{Username: e.Username}
+			userMap[e.Username] = us
+		}
+		us.Requests++
+		us.TotalTokens += e.TotalTokens
+		if e.APIKeyPrefix != "" {
+			lastKey = e.APIKeyPrefix
+		}
 	}
+	for _, us := range userMap {
+		stats.ByUser = append(stats.ByUser, *us)
+	}
+	stats.APIKeyDisplay = lastKey
 
 	// Return last 50 entries for display
 	if len(entries) > 50 {
