@@ -20,6 +20,21 @@
         <div class="card-value">{{ formatNumber(stats.total_completion_tokens) }}</div>
         <div class="card-label">输出 Tokens</div>
       </div>
+      <div class="card card-cost">
+        <div class="card-value cost-value">¥{{ formatCost(stats.total_cost_yuan) }}</div>
+        <div class="card-label">累计费用</div>
+      </div>
+    </div>
+
+    <!-- Pricing Info -->
+    <div class="section pricing-section" v-if="stats.pricing">
+      <h3>定价信息</h3>
+      <div class="pricing-row">
+        <span class="pricing-item">输入: <b>¥{{ stats.pricing.input_price_per_million }}/百万</b></span>
+        <span class="pricing-item">输出: <b>¥{{ stats.pricing.output_price_per_million }}/百万</b></span>
+        <span class="pricing-item">倍率: <b>{{ stats.pricing.multiplier_vs_deepseek }}×</b> DeepSeek</span>
+        <span class="pricing-item">币种: <b>{{ stats.pricing.currency }}</b></span>
+      </div>
     </div>
 
     <!-- API Key Info -->
@@ -38,6 +53,7 @@
         <div v-for="u in stats.by_user" :key="u.username" class="user-card">
           <div class="user-name">{{ u.username }}</div>
           <div class="user-stat">{{ u.requests }} 次请求 · {{ formatNumber(u.total_tokens) }} tokens</div>
+          <div class="user-cost">¥{{ formatCost(u.cost_yuan) }}</div>
         </div>
       </div>
     </div>
@@ -72,6 +88,9 @@
             <span class="token-total">{{ row.total_tokens.toLocaleString() }}</span>
           </template>
         </el-table-column>
+        <el-table-column prop="cost_yuan" label="费用(¥)" width="90" align="right">
+          <template #default="{ row }">{{ formatCost(row.cost_yuan) }}</template>
+        </el-table-column>
       </el-table>
     </div>
 
@@ -101,12 +120,21 @@ interface AuditEntry {
   prompt_tokens: number
   completion_tokens: number
   total_tokens: number
+  cost_yuan: number
 }
 
 interface UserSummary {
   username: string
   requests: number
   total_tokens: number
+  cost_yuan: number
+}
+
+interface PricingInfo {
+  input_price_per_million: number
+  output_price_per_million: number
+  currency: string
+  multiplier_vs_deepseek: number
 }
 
 interface AuditStats {
@@ -114,7 +142,9 @@ interface AuditStats {
   total_prompt_tokens: number
   total_completion_tokens: number
   total_tokens: number
+  total_cost_yuan: number
   api_key_display: string
+  pricing: PricingInfo | null
   by_user: UserSummary[]
   entries: AuditEntry[]
 }
@@ -124,7 +154,9 @@ const stats = ref<AuditStats>({
   total_prompt_tokens: 0,
   total_completion_tokens: 0,
   total_tokens: 0,
+  total_cost_yuan: 0,
   api_key_display: '',
+  pricing: null,
   by_user: [],
   entries: [],
 })
@@ -153,6 +185,13 @@ function formatNumber(n: number) {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M'
   if (n >= 1000) return (n / 1000).toFixed(1) + 'K'
   return n.toString()
+}
+
+function formatCost(n: number | undefined) {
+  if (!n) return '0.00'
+  if (n >= 1) return n.toFixed(2)
+  if (n >= 0.01) return n.toFixed(4)
+  return n.toFixed(6)
 }
 
 function formatTime(ts: string) {
@@ -217,7 +256,7 @@ h3 {
 }
 .summary-cards {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 16px;
   margin-bottom: 28px;
 }
@@ -303,5 +342,30 @@ h3 {
   background: #f0f2f5;
   padding: 2px 4px;
   border-radius: 3px;
+}
+.card-cost {
+  border-color: #f5a623;
+}
+.cost-value {
+  color: #f5a623 !important;
+}
+.pricing-section .pricing-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 12px 16px;
+  background: #f5f7fa;
+  border-radius: 6px;
+  font-size: 14px;
+  color: #606266;
+}
+.pricing-item b {
+  color: #303133;
+}
+.user-cost {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f5a623;
+  margin-top: 4px;
 }
 </style>
