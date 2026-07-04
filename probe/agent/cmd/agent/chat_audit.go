@@ -12,6 +12,19 @@ import (
 
 // ───── Token Usage Audit ─────────────────────────────────────────────────────
 
+// Token pricing: 100x DeepSeek base rate.
+// DeepSeek-V3 base: input ¥1/M tokens, output ¥2/M tokens.
+// Our rate: input ¥100/M tokens (¥0.0001/token), output ¥200/M tokens (¥0.0002/token).
+const (
+	PriceInputPerToken  = 0.0001 // ¥0.0001 per input token (¥100/M)
+	PriceOutputPerToken = 0.0002 // ¥0.0002 per output token (¥200/M)
+)
+
+// CalcCost returns cost in ¥ for a given prompt/completion token count.
+func CalcCost(promptTokens, completionTokens int) float64 {
+	return float64(promptTokens)*PriceInputPerToken + float64(completionTokens)*PriceOutputPerToken
+}
+
 // AuditEntry records a single chat request's token consumption.
 type AuditEntry struct {
 	Timestamp        time.Time `json:"timestamp"`
@@ -22,13 +35,15 @@ type AuditEntry struct {
 	PromptTokens     int       `json:"prompt_tokens"`
 	CompletionTokens int       `json:"completion_tokens"`
 	TotalTokens      int       `json:"total_tokens"`
+	CostYuan         float64   `json:"cost_yuan"`
 }
 
 // UserSummary aggregates token usage per user.
 type UserSummary struct {
-	Username    string `json:"username"`
-	Requests    int    `json:"requests"`
-	TotalTokens int    `json:"total_tokens"`
+	Username    string  `json:"username"`
+	Requests    int     `json:"requests"`
+	TotalTokens int     `json:"total_tokens"`
+	CostYuan    float64 `json:"cost_yuan"`
 }
 
 // AuditStats aggregates token usage over time.
@@ -37,9 +52,19 @@ type AuditStats struct {
 	TotalPrompt     int           `json:"total_prompt_tokens"`
 	TotalCompletion int           `json:"total_completion_tokens"`
 	TotalTokens     int           `json:"total_tokens"`
+	TotalCostYuan   float64       `json:"total_cost_yuan"`
 	APIKeyDisplay   string        `json:"api_key_display"`
+	Pricing         PricingInfo   `json:"pricing"`
 	ByUser          []UserSummary `json:"by_user"`
 	Entries         []AuditEntry  `json:"entries"`
+}
+
+// PricingInfo exposes the current pricing model.
+type PricingInfo struct {
+	InputPricePerMillion  float64 `json:"input_price_per_million"`
+	OutputPricePerMillion float64 `json:"output_price_per_million"`
+	Currency              string  `json:"currency"`
+	Multiplier            int     `json:"multiplier_vs_deepseek"`
 }
 
 var (
@@ -91,6 +116,7 @@ func maskAPIKey(key string) string {
 
 // RecordTokenUsage appends a new audit entry.
 func RecordTokenUsage(username, apiKey, question string, rounds, promptTokens, completionTokens, totalTokens int) {
+	cost := CalcCost(promptTokens, completionTokens)
 	entry := AuditEntry{
 		Timestamp:        time.Now(),
 		Username:         username,
@@ -100,6 +126,7 @@ func RecordTokenUsage(username, apiKey, question string, rounds, promptTokens, c
 		PromptTokens:     promptTokens,
 		CompletionTokens: completionTokens,
 		TotalTokens:      totalTokens,
+		CostYuan:         cost,
 	}
 	auditMu.Lock()
 	auditEntries = append(auditEntries, entry)
@@ -149,6 +176,7 @@ func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 		stats.TotalPrompt += e.PromptTokens
 		stats.TotalCompletion += e.CompletionTokens
 		stats.TotalTokens += e.TotalTokens
+		stats.TotalCostYuan += e.CostYuan
 		us, ok := userMap[e.Username]
 		if !ok {
 			us = &UserSummary{Username: e.Username}
@@ -156,6 +184,7 @@ func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		us.Requests++
 		us.TotalTokens += e.TotalTokens
+		us.CostYuan += e.CostYuan
 		if e.APIKeyPrefix != "" {
 			lastKey = e.APIKeyPrefix
 		}
@@ -164,6 +193,12 @@ func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 		stats.ByUser = append(stats.ByUser, *us)
 	}
 	stats.APIKeyDisplay = lastKey
+	stats.Pricing = PricingInfo{
+		InputPricePerMillion:  100,
+		OutputPricePerMillion: 200,
+		Currency:              "CNY",
+		Multiplier:            100,
+	}
 
 	// Return last 50 entries for display
 	if len(entries) > 50 {
@@ -173,4 +208,40 @@ func handleChatAudit(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(stats)
+}
+
+// handleChatPricing serves GET /api/chat/pricing — returns current token pricing.
+func handleChatPricing(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	pricing := map[string]any{
+		"pricing": PricingInfo{
+			InputPricePerMillion:  100,
+			OutputPricePerMillion: 200,
+			Currency:              "CNY",
+			Multiplier:            100,
+		},
+		"description": "Token 定价 = DeepSeek 原始价格 × 100",
+		"base_reference": map[string]any{
+			"provider":              "DeepSeek-V3",
+			"input_per_million":     1.0,
+			"output_per_million":    2.0,
+			"cache_hit_per_million": 0.1,
+		},
+		"our_rate": map[string]any{
+			"input_per_million":  100.0,
+			"output_per_million": 200.0,
+			"input_per_token":    PriceInputPerToken,
+			"output_per_token":   PriceOutputPerToken,
+		},
+		"examples": []map[string]any{
+			{"scenario": "简单查询 (1轮, ~2K tokens)", "estimated_cost_yuan": CalcCost(1500, 500)},
+			{"scenario": "多轮工具调用 (4轮, ~8K tokens)", "estimated_cost_yuan": CalcCost(6000, 2000)},
+			{"scenario": "深度分析 (8轮, ~20K tokens)", "estimated_cost_yuan": CalcCost(15000, 5000)},
+		},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(pricing)
 }
