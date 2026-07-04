@@ -6,7 +6,7 @@
         <StatCard label="分类流数" :value="formatNumber(currentStat.flows)" sub="当前分类" :icon="DataLine" tone="#3b82f6" />
       </el-col>
       <el-col :xs="12" :sm="8" :md="4">
-        <StatCard label="活跃应用" :value="formatNumber(currentStat.activeApps)" :sub="'Top: ' + (currentStat.topApp || '—')" :icon="Promotion" tone="#8b5cf6" />
+        <StatCard label="活跃应用" :value="formatNumber(currentStat.activeApps)" :sub="'Top: ' + appLabel(currentStat.topApp || '—')" :icon="Promotion" tone="#8b5cf6" />
       </el-col>
       <el-col :xs="12" :sm="8" :md="4">
         <StatCard label="总字节" :value="formatBytes(currentStat.bytes)" sub="当前分类" :icon="DataLine" tone="#22c55e" />
@@ -18,7 +18,7 @@
         <StatCard label="源 IP 数" :value="formatNumber(currentStat.srcIps)" sub="去重计数" :icon="Monitor" tone="#06b6d4" />
       </el-col>
       <el-col :xs="12" :sm="8" :md="4">
-        <StatCard label="最活跃" :value="currentStat.topApp || '—'" sub="应用名" :icon="ChromeFilled" tone="#64748b" />
+        <StatCard label="最活跃" :value="appLabel(currentStat.topApp || '—')" sub="应用名" :icon="ChromeFilled" tone="#64748b" />
       </el-col>
     </el-row>
 
@@ -31,7 +31,7 @@
             <div v-if="chartData.length === 0" class="muted small" style="text-align:center;padding-top:80px">暂无数据</div>
             <div v-else style="width:100%;height:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px">
               <div v-for="(d, i) in chartData" :key="d.name" style="font-size:12px">
-                <el-tag size="small" :type="i === 0 ? 'success' : 'info'" disable-transitions>{{ d.name }}</el-tag>
+                <el-tag size="small" :type="i === 0 ? 'success' : 'info'" disable-transitions>{{ appLabel(d.name) }}</el-tag>
                 <span class="muted" style="margin-left:3px">{{ d.value }}流</span>
               </div>
             </div>
@@ -45,7 +45,7 @@
             <div v-if="barData.length === 0" class="muted small" style="text-align:center;padding-top:80px">暂无数据</div>
             <div v-else style="width:100%;height:100%;overflow-y:auto;padding:8px 0">
               <div v-for="([name, bytes], i) in barData" :key="name" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-                <span style="width:100px;font-size:11px;text-align:right;flex-shrink:0" class="mono">{{ name }}</span>
+                <span style="width:100px;font-size:11px;text-align:right;flex-shrink:0" class="mono">{{ appLabel(name) }}</span>
                 <div style="flex:1;height:18px;background:var(--el-fill-color-light);border-radius:3px;overflow:hidden">
                   <div :style="{ width: (bytes / (barData[0]?.[1] || 1) * 100) + '%', height: '100%', background: i === 0 ? '#3b82f6' : '#93c5fd', borderRadius: '3px', transition: 'width 0.3s' }"></div>
                 </div>
@@ -64,10 +64,38 @@
       </el-tab-pane>
       <el-tab-pane v-for="appName in currentCat?.apps ?? []" :key="appName" :name="appName">
         <template #label>
-          <span class="tab-label">{{ appName }} <span class="muted small">({{ appFlowCount(appName) }})</span></span>
+          <span class="tab-label">{{ appLabel(appName) }} <span class="muted small">({{ appFlowCount(appName) }})</span></span>
         </template>
       </el-tab-pane>
     </el-tabs>
+
+    <!-- ── 选中具体应用时的 KPI 详情 ── -->
+    <div v-if="activeSubTab !== '__all__' && selectedAppKPI" class="app-detail-kpi">
+      <el-row :gutter="10">
+        <el-col :xs="12" :sm="8" :md="4">
+          <div class="mini-kpi"><div class="mini-val">{{ selectedAppKPI.flowCount }}</div><div class="mini-label">连接数</div></div>
+        </el-col>
+        <el-col :xs="12" :sm="8" :md="4">
+          <div class="mini-kpi"><div class="mini-val">{{ formatBytes(selectedAppKPI.totalBytes) }}</div><div class="mini-label">总流量</div></div>
+        </el-col>
+        <el-col :xs="12" :sm="8" :md="4">
+          <div class="mini-kpi"><div class="mini-val">{{ selectedAppKPI.avgDuration }}</div><div class="mini-label">平均时长</div></div>
+        </el-col>
+        <el-col :xs="12" :sm="8" :md="4">
+          <div class="mini-kpi"><div class="mini-val">{{ selectedAppKPI.uniqueDstIps }}</div><div class="mini-label">目标服务器</div></div>
+        </el-col>
+        <el-col :xs="12" :sm="8" :md="4">
+          <div class="mini-kpi"><div class="mini-val">{{ selectedAppKPI.uniqueSrcIps }}</div><div class="mini-label">访问客户端</div></div>
+        </el-col>
+        <el-col :xs="12" :sm="8" :md="4">
+          <div class="mini-kpi"><div class="mini-val">{{ selectedAppKPI.lastSeen }}</div><div class="mini-label">最近活跃</div></div>
+        </el-col>
+      </el-row>
+      <div v-if="selectedAppKPI.topHosts.length > 0" class="app-detail-hosts">
+        <span class="muted small">主要访问域名：</span>
+        <el-tag v-for="h in selectedAppKPI.topHosts" :key="h" size="small" type="info" style="margin:2px 4px">{{ h }}</el-tag>
+      </div>
+    </div>
 
     <!-- ── 工具栏 ── -->
     <div class="tab-toolbar">
@@ -82,7 +110,7 @@
         <template #default="{ row }"><span class="mono xs">{{ formatTime(row.timestamp) }}</span></template>
       </el-table-column>
       <el-table-column label="应用" width="110">
-        <template #default="{ row }"><el-tag size="small" type="success" disable-transitions>{{ getFlowAppName(row) || row.app_proto || '—' }}</el-tag></template>
+        <template #default="{ row }"><el-tag size="small" type="success" disable-transitions>{{ appLabel(getFlowAppName(row) || row.app_proto || '—') }}</el-tag></template>
       </el-table-column>
       <el-table-column label="传输" width="70" align="center">
         <template #default="{ row }"><span class="mono xs">{{ row.master_proto || row.five_tuple.protocol }}</span></template>
@@ -131,6 +159,70 @@ function dirLabel(dir?: string): string {
   if (dir === 'outbound') return '↑ 出'
   if (dir === 'internal') return '↔ 内'
   return '?'
+}
+
+// ── 应用名中文映射 ──
+const APP_LABELS: Record<string, string> = {
+  // 网页浏览
+  GOOGLE: '谷歌', BAIDU: '百度', BING: '必应', YAHOO: '雅虎', YANDEX: 'Yandex',
+  DUCKDUCKGO: 'DuckDuckGo', WIKIPEDIA: '维基百科', ALIBABA: '阿里巴巴', TAOBAO: '淘宝',
+  JD: '京东', AMAZON: '亚马逊', EBAY: 'eBay', SHOPEE: 'Shopee', PINDUODUO: '拼多多', MEITUAN: '美团',
+  // 流媒体
+  YOUTUBE: 'YouTube', NETFLIX: 'Netflix', TIKTOK: '抖音/TikTok', BILIBILI: 'B站',
+  IQIYI: '爱奇艺', YOUKU: '优酷', HULU: 'Hulu', DISNEY_PLUS: 'Disney+',
+  TWITCH: 'Twitch', VIMEO: 'Vimeo', DAILYMOTION: 'Dailymotion', PRIME_VIDEO: 'Prime Video',
+  SPOTIFY: 'Spotify', APPLE_MUSIC: 'Apple Music', NETEASE_MUSIC: '网易云音乐',
+  QQ_MUSIC: 'QQ音乐', KUGOU: '酷狗', SOUNDCLOUD: 'SoundCloud', DOUYU: '斗鱼', HUYA: '虎牙', KICK: 'Kick',
+  // 社交通讯
+  FACEBOOK: 'Facebook', TWITTER: 'X/Twitter', INSTAGRAM: 'Instagram', LINKEDIN: 'LinkedIn',
+  PINTEREST: 'Pinterest', REDDIT: 'Reddit', WEIBO: '微博', SNAPCHAT: 'Snapchat',
+  WECHAT: '微信', WHATSAPP: 'WhatsApp', TELEGRAM: 'Telegram', DISCORD: 'Discord',
+  SLACK: 'Slack', TEAMS: 'Teams', SIGNAL: 'Signal', LINE: 'LINE', VIBER: 'Viber', QQ: 'QQ', DINGTALK: '钉钉',
+  // 语音视频
+  ZOOM: 'Zoom', SKYPE: 'Skype', WEBEX: 'Webex', GOOGLE_MEET: 'Google Meet',
+  FACETIME: 'FaceTime', SIP: 'SIP', RTP: 'RTP', STUN: 'STUN', TURN: 'TURN',
+  // 电子邮件
+  GMAIL: 'Gmail', OUTLOOK: 'Outlook', YAHOO_MAIL: '雅虎邮箱', PROTONMAIL: 'ProtonMail',
+  IMAP: 'IMAP', SMTP: 'SMTP', POP3: 'POP3', EXCHANGE: 'Exchange', QQ_MAIL: 'QQ邮箱', '163_MAIL': '163邮箱',
+  // 云服务
+  AWS: 'AWS', AZURE: 'Azure', GOOGLE_CLOUD: '谷歌云', ALIBABA_CLOUD: '阿里云',
+  TENCENT_CLOUD: '腾讯云', CLOUDFLARE: 'Cloudflare', AKAMAI: 'Akamai',
+  FASTLY: 'Fastly', CLOUDFRONT: 'CloudFront', ALICDN: '阿里CDN', QINIU: '七牛',
+  // 文件传输
+  DROPBOX: 'Dropbox', GOOGLE_DRIVE: 'Google Drive', ONEDRIVE: 'OneDrive', ICLOUD: 'iCloud',
+  BOX: 'Box', WETRANSFER: 'WeTransfer', BAIDU_NETDISK: '百度网盘',
+  BITTORRENT: 'BitTorrent', EMULE: 'eMule', THUNDER: '迅雷', MEGA: 'MEGA',
+  SMB: 'SMB', NFS: 'NFS', WEBDAV: 'WebDAV',
+  // 远程访问
+  RDP: '远程桌面', VNC: 'VNC', TEAMVIEWER: 'TeamViewer', ANYDESK: 'AnyDesk',
+  CITRIX: 'Citrix', XRDP: 'XRDP', NOMACHINE: 'NoMachine', PARSEC: 'Parsec', RUSTDESK: 'RustDesk',
+  // 游戏
+  STEAM: 'Steam', XBOX: 'Xbox', PLAYSTATION: 'PlayStation', NINTENDO: '任天堂',
+  LOL: '英雄联盟', DOTA2: 'DOTA2', CSGO: 'CS2', FORTNITE: '堡垒之夜',
+  MINECRAFT: '我的世界', GENSHIN: '原神', PUBG: 'PUBG', VALORANT: 'Valorant', ROBLOX: 'Roblox',
+  // 办公协作
+  OFFICE365: 'Office 365', GOOGLE_WORKSPACE: 'Google办公', NOTION: 'Notion',
+  CONFLUENCE: 'Confluence', JIRA: 'JIRA', TRELLO: 'Trello', FEISHU: '飞书', DINGTALK_DOC: '钉钉文档', WECOM: '企业微信',
+  // 开发运维
+  GITHUB: 'GitHub', GITLAB: 'GitLab', BITBUCKET: 'Bitbucket', DOCKER_HUB: 'Docker Hub',
+  NPM: 'NPM', PYPI: 'PyPI', MAVEN: 'Maven', JENKINS: 'Jenkins',
+  GRAFANA: 'Grafana', SENTRY: 'Sentry', MYSQL: 'MySQL', POSTGRESQL: 'PostgreSQL',
+  MONGODB: 'MongoDB', REDIS: 'Redis', ELASTICSEARCH: 'ES', CLICKHOUSE: 'ClickHouse', KAFKA: 'Kafka',
+  // 物联网
+  MQTT: 'MQTT', COAP: 'CoAP', MODBUS: 'Modbus', OPCUA: 'OPC-UA',
+  BACNET: 'BACnet', DNP3_SCADA: 'DNP3', ZIGBEE: 'ZigBee', ZWAVE: 'Z-Wave', HOMEKIT: 'HomeKit', TUYA: '涂鸦',
+  // 广告追踪
+  GOOGLE_ADS: '谷歌广告', FACEBOOK_ADS: 'FB广告', DOUBLECLICK: 'DoubleClick',
+  ADSENSE: 'AdSense', CRITEO: 'Criteo', APPSFLYER: 'AppsFlyer',
+  ADJUST: 'Adjust', UMENG: '友盟', BAIDU_ANALYTICS: '百度统计', GOOGLE_ANALYTICS: 'GA',
+  // 金融支付
+  ALIPAY: '支付宝', WECHAT_PAY: '微信支付', PAYPAL: 'PayPal', STRIPE: 'Stripe',
+  SQUARE: 'Square', APPLE_PAY: 'Apple Pay', GOOGLE_PAY: 'Google Pay',
+  UNIONPAY: '银联', VISA: 'Visa', MASTERCARD: '万事达', BANKING: '网银', STOCK_TRADING: '股票交易',
+}
+
+function appLabel(name: string): string {
+  return APP_LABELS[name] || name
 }
 
 // ── 数据 ──
@@ -281,6 +373,44 @@ const barData = computed<[string, number][]>(() => {
   }
   return [...sums.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
 })
+
+// ── 选中应用的 KPI ──
+interface AppKPI {
+  flowCount: number; totalBytes: number; avgDuration: string
+  uniqueDstIps: number; uniqueSrcIps: number; lastSeen: string; topHosts: string[]
+}
+const selectedAppKPI = computed<AppKPI | null>(() => {
+  if (activeSubTab.value === '__all__') return null
+  const flows = currentFlows.value.filter(f => getFlowAppName(f) === activeSubTab.value)
+  if (flows.length === 0) return null
+  let totalBytes = 0, totalDuration = 0
+  const dstIps = new Set<string>()
+  const srcIps = new Set<string>()
+  const hosts = new Map<string, number>()
+  let latestTs = 0
+  for (const f of flows) {
+    totalBytes += f.bytes_count ?? 0
+    totalDuration += f.duration_ms ?? 0
+    dstIps.add(f.five_tuple.dst_ip)
+    srcIps.add(f.five_tuple.src_ip)
+    if (f.host) hosts.set(f.host, (hosts.get(f.host) ?? 0) + 1)
+    const ts = new Date(f.timestamp).getTime()
+    if (ts > latestTs) latestTs = ts
+  }
+  const avgMs = flows.length ? totalDuration / flows.length : 0
+  const avgDuration = avgMs < 1000 ? `${Math.round(avgMs)}ms` : `${(avgMs / 1000).toFixed(1)}s`
+  const lastSeen = latestTs ? formatRelative(latestTs) : '—'
+  const topHosts = [...hosts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([h]) => h)
+  return { flowCount: flows.length, totalBytes, avgDuration, uniqueDstIps: dstIps.size, uniqueSrcIps: srcIps.size, lastSeen, topHosts }
+})
+
+function formatRelative(ts: number): string {
+  const diff = Date.now() - ts
+  if (diff < 60000) return '刚刚'
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`
+  return `${Math.floor(diff / 86400000)}天前`
+}
 </script>
 
 <style scoped>
@@ -310,4 +440,9 @@ const barData = computed<[string, number][]>(() => {
 .app-sub-tabs :deep(.el-tabs__nav) { flex-wrap: wrap !important; display: flex !important; white-space: normal !important; }
 .app-sub-tabs :deep(.el-tabs__nav-next), .app-sub-tabs :deep(.el-tabs__nav-prev) { display: none !important; }
 .app-sub-tabs :deep(.el-tabs__content) { display: none; }
+.app-detail-kpi { margin-bottom: 14px; padding: 12px 14px; background: var(--el-fill-color-lighter); border-radius: 8px; border: 1px solid var(--el-border-color-light); }
+.mini-kpi { text-align: center; padding: 6px 0; }
+.mini-val { font-size: 18px; font-weight: 700; color: var(--el-color-primary); line-height: 1.3; }
+.mini-label { font-size: 11px; color: var(--el-text-color-secondary); margin-top: 2px; }
+.app-detail-hosts { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--el-border-color-lighter); }
 </style>
