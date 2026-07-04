@@ -119,6 +119,12 @@ func loadAuditEntries() {
 	auditMu.Lock()
 	defer auditMu.Unlock()
 	json.Unmarshal(data, &auditEntries)
+	// Recalculate cost for entries that have zero cost (legacy or pricing was unset).
+	for i := range auditEntries {
+		if auditEntries[i].CostYuan == 0 && auditEntries[i].TotalTokens > 0 {
+			auditEntries[i].CostYuan = CalcCost(auditEntries[i].PromptTokens, auditEntries[i].CompletionTokens)
+		}
+	}
 }
 
 func saveAuditEntries() {

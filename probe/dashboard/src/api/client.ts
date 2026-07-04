@@ -368,7 +368,7 @@ export const api = {
     }),
 
   chatAudit: () =>
-    getJSON<{ total_requests: number; total_prompt_tokens: number; total_completion_tokens: number; total_tokens: number; api_key_display: string; by_user: any[]; entries: any[] }>('/api/chat/audit'),
+    getJSON<{ total_requests: number; total_prompt_tokens: number; total_completion_tokens: number; total_tokens: number; total_cost_yuan: number; api_key_display: string; pricing: { input_price_per_million: number; output_price_per_million: number; currency: string; multiplier_vs_deepseek: number } | null; by_user: any[]; entries: any[] }>('/api/chat/audit'),
 
   chatStream: (messages: { role: string; content: string }[], onEvent: (ev: ChatStreamEvent) => void): Promise<void> => {
     return fetch(`${BASE}/api/chat`, {
