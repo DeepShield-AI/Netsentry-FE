@@ -365,6 +365,11 @@ func main() {
 		}
 	}
 
+	// ─── PCAP Janitor: age-based retention ──────────────────────────────
+	if cfg.PCAP.Dir != "" && cfg.PCAP.RetentionDays > 0 {
+		go pcapJanitor(context.Background(), cfg.PCAP.Dir, cfg.PCAP.RetentionDays)
+	}
+
 	// ─── Causal Linker ─────────────────────────────────────────────────
 	// Infer causal relationships between transactions (R1: DNS→Connect,
 	// R8: Same-Session Sequence) and write edges to causal_edges table.

@@ -44,8 +44,9 @@ type AgentConfig struct {
 	// writes rotating PCAP segments here (see capture.toml [storage]); the
 	// agent reads them to report stats and serve per-IP extraction/download.
 	PCAP struct {
-		Dir          string `yaml:"dir"`            // segment directory (shared with capture storage.dir)
-		MaxExtractMB int    `yaml:"max_extract_mb"` // cap on a single /pcap/extract download
+		Dir           string `yaml:"dir"`            // segment directory (shared with capture storage.dir)
+		MaxExtractMB  int    `yaml:"max_extract_mb"` // cap on a single /pcap/extract download
+		RetentionDays int    `yaml:"retention_days"` // auto-delete segments older than N days (0=disabled, default 3)
 	} `yaml:"pcap"`
 
 	// Peers lists other probe agents in the same tenant for multi-machine
@@ -196,6 +197,7 @@ func DefaultAgentConfig() AgentConfig {
 
 	c.PCAP.Dir = "/var/lib/siteguard/pcap"
 	c.PCAP.MaxExtractMB = 200
+	c.PCAP.RetentionDays = 3
 
 	c.Flowfeat.Enabled = false
 	c.Flowfeat.BinPath = ""
@@ -367,6 +369,9 @@ func mergeAgentConfig(c, f *AgentConfig) {
 
 	str(&c.PCAP.Dir, f.PCAP.Dir)
 	pos(&c.PCAP.MaxExtractMB, f.PCAP.MaxExtractMB)
+	if f.PCAP.RetentionDays > 0 {
+		c.PCAP.RetentionDays = f.PCAP.RetentionDays
+	}
 
 	// Flowfeat.Enabled (bool) handled via pointer overlay in loadAgentConfig.
 	str(&c.Flowfeat.BinPath, f.Flowfeat.BinPath)
@@ -515,9 +520,10 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			RescanIntervalS int    `yaml:"rescan_interval_s"`
 		} `yaml:"ipc"`
 		PCAP struct {
-			Enabled      bool   `yaml:"enabled"`
-			Dir          string `yaml:"dir"`
-			MaxExtractMB int    `yaml:"max_extract_mb"`
+			Enabled       bool   `yaml:"enabled"`
+			Dir           string `yaml:"dir"`
+			MaxExtractMB  int    `yaml:"max_extract_mb"`
+			RetentionDays int    `yaml:"retention_days"`
 		} `yaml:"pcap"`
 		ClickHouse struct {
 			Endpoint        string `yaml:"endpoint"`
