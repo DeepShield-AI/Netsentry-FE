@@ -26,7 +26,7 @@
     <el-row :gutter="12" class="cat-charts-row" v-if="currentStat.flows > 0">
       <el-col :xs="24" :md="12">
         <el-card shadow="never" class="cat-chart-card">
-          <template #header><div class="section-header"><el-icon><PieChart /></el-icon><span>应用分布</span></div></template>
+          <template #header><div class="section-header"><el-icon><PieChart /></el-icon><span>访问网站分布</span></div></template>
           <div class="cat-chart-canvas">
             <div v-if="chartData.length === 0" class="muted small" style="text-align:center;padding-top:80px">暂无数据</div>
             <div v-else ref="pieChartEl" style="width:100%;height:100%"></div>
@@ -419,12 +419,12 @@ const currentStat = computed<CatStatResult>(() => {
   return { flows: flows.length, bytes, packets, activeApps: appCounts.size, srcIps: srcIps.size, topApp }
 })
 
-// ── 图表 ──
+// ── 图表（按域名分组） ──
 const chartData = computed(() => {
   const counts = new Map<string, number>()
   for (const f of currentFlows.value) {
-    const a = getFlowAppName(f) || f.app_proto || '(unknown)'
-    counts.set(a, (counts.get(a) ?? 0) + 1)
+    const host = f.host || f.five_tuple.dst_ip
+    counts.set(host, (counts.get(host) ?? 0) + 1)
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, value]) => ({ name, value }))
 })
@@ -450,7 +450,7 @@ function updatePieChart() {
     pieChart = echarts.init(pieChartEl.value)
   }
   const data = chartData.value.map((d, i) => ({
-    name: appLabel(d.name),
+    name: d.name,
     value: d.value,
     itemStyle: { color: PIE_COLORS[i % PIE_COLORS.length] },
   }))
