@@ -199,6 +199,76 @@ const router = createRouter({
       meta: { title: '系统配置' },
     },
 
+    // ── 11. NetVisor 集成 ─────────────────────────────────────────────
+    // 系统概况
+    { path: '/nv/traffic-overview', name: 'nv-traffic-overview', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 流量概况' } },
+    { path: '/nv/system-info', name: 'nv-system-info', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 系统信息' } },
+    { path: '/nv/online-users', name: 'nv-online-users', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 在线用户' } },
+    { path: '/nv/top-apps', name: 'nv-top-apps', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — Top应用' } },
+    { path: '/nv/top-connections', name: 'nv-top-connections', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — Top连接' } },
+    { path: '/nv/domain-overview', name: 'nv-domain-overview', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 域名概况' } },
+    // 应用分析
+    { path: '/nv/app-analysis', name: 'nv-app-analysis', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 应用分析' } },
+    // 安全态势
+    { path: '/nv/threat-intel', name: 'nv-threat-intel', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 威胁情报' } },
+    { path: '/nv/certificate-analysis', name: 'nv-certificate-analysis', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 证书分析' } },
+    { path: '/nv/sensitive-apps', name: 'nv-sensitive-apps', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 敏感应用' } },
+    { path: '/nv/cross-border-monitoring', name: 'nv-cross-border', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 跨境监测' } },
+    { path: '/nv/passive-domain', name: 'nv-passive-domain', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 被动域名' } },
+    { path: '/nv/dns-tunnel', name: 'nv-dns-tunnel', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — DNS隧道' } },
+    { path: '/nv/system-alerts', name: 'nv-system-alerts', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 系统告警' } },
+    { path: '/nv/anomaly-detection', name: 'nv-anomaly-detection', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 异常检测' } },
+    // 行为审计
+    { path: '/nv/http-audit', name: 'nv-http-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — HTTP审计' } },
+    { path: '/nv/https-audit', name: 'nv-https-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — HTTPS审计' } },
+    { path: '/nv/dns-audit', name: 'nv-dns-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — DNS审计' } },
+    { path: '/nv/mail-audit', name: 'nv-mail-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 邮件审计' } },
+    { path: '/nv/ftp-audit', name: 'nv-ftp-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — FTP审计' } },
+    { path: '/nv/telnet-audit', name: 'nv-telnet-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — Telnet审计' } },
+    { path: '/nv/user-auth', name: 'nv-user-auth', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 用户认证' } },
+    { path: '/nv/database-audit', name: 'nv-database-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 数据库审计' } },
+    { path: '/nv/other-audit', name: 'nv-other-audit', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 其他审计' } },
+    // 协议质量
+    { path: '/nv/pq-overview', name: 'nv-pq-overview', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 质量概况' } },
+    { path: '/nv/pq-key-protocols', name: 'nv-pq-key-protocols', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 重点协议' } },
+    { path: '/nv/pq-diagnosis', name: 'nv-pq-diagnosis', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 质量诊断' } },
+    { path: '/nv/pq-session-latency', name: 'nv-pq-session-latency', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 会话时延' } },
+    { path: '/nv/pq-protocol-latency', name: 'nv-pq-protocol-latency', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 协议时延' } },
+    { path: '/nv/pq-retransmission', name: 'nv-pq-retransmission', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 协议重传' } },
+    { path: '/nv/pq-segment-latency', name: 'nv-pq-segment-latency', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 分段时延' } },
+    { path: '/nv/pq-whitelist', name: 'nv-pq-whitelist', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 质量白名单' } },
+    // 流量分析
+    { path: '/nv/ta-session-traffic', name: 'nv-ta-session-traffic', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 会话流量' } },
+    { path: '/nv/ta-session-diagnosis', name: 'nv-ta-session-diagnosis', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 会话诊断' } },
+    { path: '/nv/ta-traffic-diagnosis', name: 'nv-ta-traffic-diagnosis', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 流量诊断' } },
+    { path: '/nv/ta-mac-analysis', name: 'nv-ta-mac-analysis', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — MAC分析' } },
+    { path: '/nv/ta-packet-search', name: 'nv-ta-packet-search', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 报文搜索' } },
+    { path: '/nv/ta-ip-profile', name: 'nv-ta-ip-profile', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — IP画像' } },
+    { path: '/nv/ta-domain-profile', name: 'nv-ta-domain-profile', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 域名画像' } },
+    { path: '/nv/ta-offline-analysis', name: 'nv-ta-offline-analysis', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 离线分析' } },
+    { path: '/nv/ta-packet-playback', name: 'nv-ta-packet-playback', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 报文播放' } },
+    { path: '/nv/ta-retention-policy', name: 'nv-ta-retention-policy', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 数据留存策略' } },
+    { path: '/nv/ta-sessionless-protocol', name: 'nv-ta-sessionless', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 无会话协议' } },
+    { path: '/nv/ta-nic-capture', name: 'nv-ta-nic-capture', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 网卡抓包' } },
+    { path: '/nv/ta-file-restore', name: 'nv-ta-file-restore', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 文件还原' } },
+    // 方向分析
+    { path: '/nv/da-virtual-link', name: 'nv-da-virtual-link', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 虚拟链路' } },
+    { path: '/nv/da-traffic-stats', name: 'nv-da-traffic-stats', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 流量统计' } },
+    { path: '/nv/da-stats-policy', name: 'nv-da-stats-policy', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 统计策略' } },
+    // 对象管理
+    { path: '/nv/om-metadata', name: 'nv-om-metadata', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 元数据' } },
+    { path: '/nv/om-account', name: 'nv-om-account', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 账号管理' } },
+    { path: '/nv/om-domain-group', name: 'nv-om-domain-group', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 域名群组' } },
+    { path: '/nv/om-ip-group', name: 'nv-om-ip-group', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — IP群组' } },
+    // 应用识别
+    { path: '/nv/ar-engine-params', name: 'nv-ar-engine-params', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 引擎参数' } },
+    { path: '/nv/ar-app-protocol', name: 'nv-ar-app-protocol', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 应用协议' } },
+    { path: '/nv/ar-node-mgmt', name: 'nv-ar-node-mgmt', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 节点管理' } },
+    // 系统维护
+    { path: '/nv/sm-storage-overview', name: 'nv-sm-storage', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 存储概况' } },
+    { path: '/nv/sm-network-interface', name: 'nv-sm-network', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 网络接口' } },
+    { path: '/nv/sm-system-settings', name: 'nv-sm-settings', component: () => import('@/views/netvisor/NetVisorEmbed.vue'), meta: { title: 'NetVisor — 系统设置' } },
+
     // ── legacy redirects ─────────────────────────────────────────────
     { path: '/sessions', redirect: '/traffic' },
     { path: '/transactions', redirect: '/tx/video' },

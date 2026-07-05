@@ -36,31 +36,31 @@ const cls = computed(() => `state-${store.connState}`)
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--sg-sidebar-fg-muted);
+  color: var(--sg-text-muted, #909399);
 }
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #6b7280;
+  background: #c0c4cc;
   flex-shrink: 0;
 }
 .state-connected .dot {
-  background: #22c55e;
-  box-shadow: 0 0 6px #22c55e;
+  background: #52c41a;
+  box-shadow: 0 0 4px rgba(82, 196, 26, 0.4);
 }
 .state-connecting .dot {
-  background: #fbbf24;
+  background: #faad14;
   animation: pulse 1.2s infinite;
 }
 .state-error .dot {
-  background: #ef4444;
+  background: #ff4d4f;
 }
 .state-connected .label {
-  color: #d1d5db;
+  color: var(--sg-text-secondary, #606266);
 }
 .state-error .label {
-  color: #fca5a5;
+  color: #ff4d4f;
 }
 .info {
   font-size: 14px;

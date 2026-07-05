@@ -679,6 +679,16 @@ func main() {
 	mux.HandleFunc("/ops/database", opsDbHealthHandler(chQuery))
 	mux.HandleFunc("/ops/storage", opsStorageHealthHandler(cfg.PCAP.Dir))
 
+	// ─── NetVisor Controller proxy ────────────────────────────────────────
+	// Forward /api/nv/* to the NetVisor controller backend.
+	nvTarget := cfg.NetVisor.ControllerURL
+	if nvTarget == "" {
+		nvTarget = "http://127.0.0.1:9091"
+	}
+	nvProxy := netvisorProxy(nvTarget)
+	mux.Handle("/api/nv/", nvProxy)
+	slog.Info("netvisor proxy enabled", "target", nvTarget)
+
 	// Optional: serve the built dashboard SPA at /ui/. We use HashHistory
 	// in the SPA so no server-side fallback is needed — every browser URL
 	// is /ui/index.html plus a #/route fragment that the SPA handles.

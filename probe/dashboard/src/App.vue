@@ -5,8 +5,8 @@
       <div class="brand">
         <img src="/favicon.svg" alt="" class="brand-icon" />
         <div class="brand-text">
-          <div class="brand-name">SiteGuard</div>
-          <div class="brand-sub">探针</div>
+          <div class="brand-name">NetAgent</div>
+          <div class="brand-sub">网络流量智能体</div>
         </div>
       </div>
 
@@ -16,7 +16,7 @@
         router
         background-color="transparent"
         text-color="var(--sg-sidebar-fg)"
-        active-text-color="#fff"
+        active-text-color="var(--sg-brand)"
         class="nav-menu"
       >
         <!-- 1. AI 分析（系统入口） -->
@@ -83,6 +83,80 @@
           <el-icon><Aim /></el-icon>
           <span>全流量分析</span>
         </el-menu-item>
+
+        <!-- ── NetVisor 集成 ─────────────────────────────────── -->
+        <el-sub-menu index="nv-overview">
+          <template #title>
+            <el-icon><DataLine /></el-icon>
+            <span>流量概况</span>
+          </template>
+          <el-menu-item index="/nv/traffic-overview">流量总览</el-menu-item>
+          <el-menu-item index="/nv/system-info">系统信息</el-menu-item>
+          <el-menu-item index="/nv/online-users">在线用户</el-menu-item>
+          <el-menu-item index="/nv/top-apps">Top应用</el-menu-item>
+          <el-menu-item index="/nv/top-connections">Top连接</el-menu-item>
+          <el-menu-item index="/nv/domain-overview">域名概况</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="nv-security">
+          <template #title>
+            <el-icon><Lock /></el-icon>
+            <span>安全态势</span>
+          </template>
+          <el-menu-item index="/nv/threat-intel">威胁情报</el-menu-item>
+          <el-menu-item index="/nv/certificate-analysis">证书分析</el-menu-item>
+          <el-menu-item index="/nv/sensitive-apps">敏感应用</el-menu-item>
+          <el-menu-item index="/nv/cross-border-monitoring">跨境监测</el-menu-item>
+          <el-menu-item index="/nv/passive-domain">被动域名</el-menu-item>
+          <el-menu-item index="/nv/dns-tunnel">DNS隧道</el-menu-item>
+          <el-menu-item index="/nv/system-alerts">系统告警</el-menu-item>
+          <el-menu-item index="/nv/anomaly-detection">异常检测</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="nv-audit">
+          <template #title>
+            <el-icon><Notebook /></el-icon>
+            <span>行为审计</span>
+          </template>
+          <el-menu-item index="/nv/http-audit">HTTP审计</el-menu-item>
+          <el-menu-item index="/nv/https-audit">HTTPS审计</el-menu-item>
+          <el-menu-item index="/nv/dns-audit">DNS审计</el-menu-item>
+          <el-menu-item index="/nv/mail-audit">邮件审计</el-menu-item>
+          <el-menu-item index="/nv/ftp-audit">FTP审计</el-menu-item>
+          <el-menu-item index="/nv/telnet-audit">Telnet审计</el-menu-item>
+          <el-menu-item index="/nv/user-auth">用户认证</el-menu-item>
+          <el-menu-item index="/nv/database-audit">数据库审计</el-menu-item>
+          <el-menu-item index="/nv/other-audit">其他审计</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="nv-quality">
+          <template #title>
+            <el-icon><TrendCharts /></el-icon>
+            <span>协议质量</span>
+          </template>
+          <el-menu-item index="/nv/pq-overview">质量概况</el-menu-item>
+          <el-menu-item index="/nv/pq-key-protocols">重点协议</el-menu-item>
+          <el-menu-item index="/nv/pq-diagnosis">质量诊断</el-menu-item>
+          <el-menu-item index="/nv/pq-session-latency">会话时延</el-menu-item>
+          <el-menu-item index="/nv/pq-protocol-latency">协议时延</el-menu-item>
+          <el-menu-item index="/nv/pq-retransmission">协议重传</el-menu-item>
+          <el-menu-item index="/nv/pq-segment-latency">分段时延</el-menu-item>
+        </el-sub-menu>
+
+        <el-sub-menu index="nv-trace">
+          <template #title>
+            <el-icon><Search /></el-icon>
+            <span>深度分析</span>
+          </template>
+          <el-menu-item index="/nv/ta-session-traffic">会话流量</el-menu-item>
+          <el-menu-item index="/nv/ta-session-diagnosis">会话诊断</el-menu-item>
+          <el-menu-item index="/nv/ta-traffic-diagnosis">流量诊断</el-menu-item>
+          <el-menu-item index="/nv/ta-packet-search">报文搜索</el-menu-item>
+          <el-menu-item index="/nv/ta-ip-profile">IP画像</el-menu-item>
+          <el-menu-item index="/nv/ta-domain-profile">域名画像</el-menu-item>
+          <el-menu-item index="/nv/ta-nic-capture">网卡抓包</el-menu-item>
+          <el-menu-item index="/nv/ta-file-restore">文件还原</el-menu-item>
+        </el-sub-menu>
 
         <!-- 9. 运维管理 -->
         <el-sub-menu index="ops">
@@ -156,8 +230,14 @@ const openedMenus = computed(() => {
   const opened: string[] = []
   if (p.startsWith('/protocol')) opened.push('protocol')
   if (p.startsWith('/app')) opened.push('app')
-  if (p.startsWith('/tx')) opened.push('app') // legacy tx paths now redirect to app
+  if (p.startsWith('/tx')) opened.push('app')
   if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
+  // NetVisor groups
+  if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
+  if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
+  if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
+  if (p.startsWith('/nv/pq-')) opened.push('nv-quality')
+  if (p.startsWith('/nv/ta-')) opened.push('nv-trace')
   return opened
 })
 
@@ -192,97 +272,176 @@ const openDocs = () => {
   height: 100%;
 }
 
+/* ═══ Sidebar — Light theme (NetVisor style) ═══ */
 .sidebar {
   background: var(--sg-sidebar-bg);
   color: var(--sg-sidebar-fg);
   display: flex;
   flex-direction: column;
+  border-right: 1px solid var(--sg-sidebar-border);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--sg-sidebar-border);
 }
 .brand-icon {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
 }
 .brand-name {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: -0.01em;
+  color: var(--sg-brand);
+  font-family: 'Segoe UI', 'Arial Black', 'Helvetica Neue', Arial, sans-serif;
 }
 .brand-sub {
   font-size: 11px;
-  color: var(--sg-sidebar-fg-muted);
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  color: var(--sg-text-muted);
+  letter-spacing: 0.02em;
+  font-weight: 500;
 }
 
 .nav-menu {
   flex: 1;
   border-right: none;
+  padding: 6px 0;
+}
+
+/* Menu items */
+.nav-menu :deep(.el-menu-item) {
+  height: 38px;
+  line-height: 38px;
+  margin: 1px 8px;
+  border-radius: 6px;
+  border-left: 3px solid transparent;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--sg-sidebar-fg);
+  transition: all 0.15s ease;
+}
+.nav-menu :deep(.el-menu-item:hover) {
+  background-color: var(--sg-sidebar-hover) !important;
+  color: var(--sg-brand);
 }
 .nav-menu :deep(.el-menu-item.is-active) {
-  background-color: var(--sg-sidebar-active) !important;
+  background: var(--sg-sidebar-active) !important;
+  color: var(--sg-brand) !important;
+  font-weight: 600;
+  border-left-color: var(--sg-brand);
 }
+.nav-menu :deep(.el-menu-item .el-icon) {
+  font-size: 15px;
+  margin-right: 8px;
+  color: var(--sg-text-muted);
+}
+.nav-menu :deep(.el-menu-item.is-active .el-icon) {
+  color: var(--sg-brand);
+}
+
+/* Sub-menu titles */
 .nav-menu :deep(.el-sub-menu__title) {
-  color: var(--sg-sidebar-fg) !important;
+  height: 38px;
+  line-height: 38px;
+  margin: 1px 8px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sg-text) !important;
+  transition: all 0.15s ease;
 }
 .nav-menu :deep(.el-sub-menu__title:hover) {
-  background-color: rgba(255, 255, 255, 0.06) !important;
+  background-color: var(--sg-sidebar-hover) !important;
 }
+.nav-menu :deep(.el-sub-menu__title .el-icon) {
+  font-size: 15px;
+  margin-right: 8px;
+  color: var(--sg-text-muted);
+}
+
+/* Sub-menu items container */
 .nav-menu :deep(.el-sub-menu .el-menu) {
-  background-color: rgba(0, 0, 0, 0.15) !important;
+  background-color: transparent !important;
 }
 .nav-menu :deep(.el-sub-menu .el-menu .el-menu-item) {
-  padding-left: 52px !important;
-  font-size: 13px;
-  min-width: 0;
+  padding-left: 44px !important;
+  font-size: 13.5px;
+  font-weight: 400;
+  height: 36px;
+  line-height: 36px;
+  color: var(--sg-text-secondary);
 }
+.nav-menu :deep(.el-sub-menu .el-menu .el-menu-item:hover) {
+  color: var(--sg-brand);
+  background: var(--sg-sidebar-hover) !important;
+}
+.nav-menu :deep(.el-sub-menu .el-menu .el-menu-item.is-active) {
+  color: var(--sg-brand) !important;
+  background: var(--sg-sidebar-active) !important;
+  font-weight: 600;
+  border-left-color: var(--sg-brand);
+}
+
+/* Arrow icon */
 .nav-menu :deep(.el-sub-menu__icon-arrow) {
-  color: var(--sg-sidebar-fg) !important;
+  color: var(--sg-text-muted) !important;
+  font-size: 11px;
 }
 
 .sidebar-foot {
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--sg-sidebar-border);
   padding: 12px 16px;
+  margin-top: auto;
 }
 
+/* ═══ Top Bar ═══ */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #fff;
-  border-bottom: 1px solid var(--el-border-color-light);
+  background: #ffffff;
+  border-bottom: 1px solid var(--sg-sidebar-border);
   padding: 0 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 .topbar-title {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
+  color: var(--sg-text);
 }
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .topbar-stamp {
   font-size: 12px;
+  color: var(--sg-text-muted);
+  font-weight: 400;
 }
 
+/* ═══ Main Content ═══ */
 .main-content {
   background: var(--sg-content-bg);
+  padding: 0;
 }
 
+/* ═══ Transitions ═══ */
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, transform 0.15s ease;
 }
-.fade-enter-from,
+.fade-enter-from {
+  opacity: 0;
+  transform: translateY(3px);
+}
 .fade-leave-to {
   opacity: 0;
 }

@@ -556,12 +556,12 @@ async function onUsernameChange() {
   align-items: center;
   justify-content: space-between;
   padding: 12px 12px 8px;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--sg-card-border, #e2e8f0);
 }
 .sidebar-title {
   font-size: 13px;
   font-weight: 600;
-  color: #333;
+  color: var(--sg-text, #1e293b);
 }
 .session-list {
   flex: 1;
@@ -579,15 +579,16 @@ async function onUsernameChange() {
   transition: background 0.15s;
 }
 .session-item:hover {
-  background: #e8f0fe;
+  background: var(--sg-brand-bg, #e6f4ff);
 }
 .session-item.active {
-  background: #e0ecff;
+  background: var(--sg-brand-bg, #e6f4ff);
   font-weight: 500;
+  border-left: 2px solid var(--sg-brand, #1677ff);
 }
 .session-title {
   font-size: 12px;
-  color: #333;
+  color: var(--sg-text, #1e293b);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -607,7 +608,7 @@ async function onUsernameChange() {
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  color: #333;
+  color: var(--sg-text, #1e293b);
 }
 
 .messages-container {
@@ -623,7 +624,7 @@ async function onUsernameChange() {
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: #666;
+  color: var(--sg-text-secondary, #475569);
   text-align: center;
 }
 .empty-icon {
@@ -633,13 +634,16 @@ async function onUsernameChange() {
 .empty-state h3 {
   margin: 0 0 8px;
   font-size: 20px;
-  color: #333;
+  font-weight: 700;
+  color: var(--sg-text, #1e293b);
+  letter-spacing: -0.01em;
 }
 .empty-desc {
   max-width: 420px;
   line-height: 1.6;
-  color: #888;
-  margin-bottom: 20px;
+  color: var(--sg-text-muted, #94a3b8);
+  margin-bottom: 24px;
+  font-size: 14px;
 }
 .suggestion-groups {
   width: 100%;
@@ -658,7 +662,7 @@ async function onUsernameChange() {
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: #555;
+  color: var(--sg-text-secondary, #475569);
   margin-bottom: 8px;
   padding-left: 2px;
 }
@@ -676,17 +680,18 @@ async function onUsernameChange() {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--sg-card-border, #e2e8f0);
+  border-radius: 10px;
   cursor: pointer;
-  transition: all 0.15s;
-  background: #fff;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  background: var(--sg-card-bg, #ffffff);
 }
 .suggestion-card:hover {
-  border-color: var(--el-color-primary-light-3);
-  background: var(--el-color-primary-light-9);
-  box-shadow: 0 2px 8px rgba(64,158,255,0.08);
+  border-color: var(--sg-brand, #1677ff);
+  background: var(--sg-brand-bg, #e6f4ff);
+  box-shadow: 0 4px 12px rgba(22, 119, 255, 0.08);
+  transform: translateY(-1px);
 }
 .card-label {
   font-size: 12px;
@@ -869,9 +874,9 @@ async function onUsernameChange() {
 }
 
 .input-area {
-  border-top: 1px solid var(--el-border-color-light);
-  padding: 16px 20px;
-  background: #fff;
+  border-top: 1px solid var(--sg-card-border, #e2e8f0);
+  padding: 16px 24px;
+  background: #ffffff;
 }
 .input-hints {
   display: flex;
@@ -881,7 +886,7 @@ async function onUsernameChange() {
 }
 .hint-text {
   font-size: 12px;
-  color: #aaa;
+  color: var(--sg-text-muted, #94a3b8);
 }
 
 /* Markdown body styles */

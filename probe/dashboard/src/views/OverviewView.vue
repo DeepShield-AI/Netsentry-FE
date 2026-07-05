@@ -510,22 +510,35 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .kpi-row {
-  margin-bottom: 14px;
+  margin-bottom: 20px;
 }
 .body-row {
-  margin-bottom: 14px;
+  margin-bottom: 20px;
+}
+.chart-card {
+  border-radius: var(--sg-card-radius, 6px) !important;
+  border: 1px solid var(--sg-card-border, #e8e8e8) !important;
+  box-shadow: var(--sg-card-shadow, 0 1px 4px rgba(0,0,0,0.06)) !important;
+}
+.chart-card :deep(.el-card__header) {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid #f1f5f9;
 }
 .chart-card :deep(.el-card__body) {
-  padding: 8px 12px 12px;
+  padding: 12px 16px 16px;
 }
 .chart-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-weight: 600;
+  font-size: 14px;
+  color: var(--sg-text, #1e293b);
 }
 .small {
   font-size: 12px;
+  font-weight: 400;
+  color: var(--sg-text-muted, #94a3b8);
 }
 .chart-canvas {
   width: 100%;
@@ -533,13 +546,13 @@ onBeforeUnmount(() => {
 }
 .sub-title {
   font-weight: 600;
-  margin-bottom: 8px;
-  color: var(--el-text-color-primary);
-  border-left: 3px solid var(--el-color-primary);
-  padding-left: 8px;
-  font-size: 13px;
+  margin-bottom: 10px;
+  color: var(--sg-text, #1e293b);
+  border-left: 3px solid var(--sg-brand, #1677ff);
+  padding-left: 10px;
+  font-size: 14px;
 }
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 </style>

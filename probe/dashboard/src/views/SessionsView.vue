@@ -1016,17 +1016,28 @@ watch(mode, startTimer)
 
 <style scoped>
 .sess-tabs {
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+}
+.sess-tabs :deep(.el-tabs__header) {
+  margin: 0;
+}
+.sess-tabs :deep(.el-tabs__item) {
+  font-weight: 500;
+  font-size: 13px;
+}
+.sess-tabs :deep(.el-tabs__active-bar) {
+  height: 2.5px;
+  border-radius: 2px;
 }
 .mode-bar {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
   flex-wrap: wrap;
 }
 .pager {
-  margin-top: 12px;
+  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
 }
@@ -1034,22 +1045,25 @@ watch(mode, startTimer)
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
   flex-wrap: wrap;
 }
 .small {
   font-size: 12px;
+  color: var(--sg-text-muted, #94a3b8);
 }
 .sess-table {
-  background: #fff;
-  border-radius: var(--sg-card-radius);
+  background: var(--sg-card-bg, #ffffff);
+  border-radius: var(--sg-card-radius, 10px);
+  border: 1px solid var(--sg-card-border, #e2e8f0);
+  overflow: hidden;
   cursor: pointer;
 }
 .sess-table :deep(.el-table__row:hover) {
-  background: var(--el-fill-color-light) !important;
+  background: var(--sg-brand-bg, #e6f4ff) !important;
 }
 .ok {
-  color: #22c55e;
+  color: var(--sg-success, #10b981);
   font-size: 16px;
 }
 </style>

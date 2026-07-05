@@ -12,7 +12,7 @@
             {{ status?.connected ? '已连接 DeepShield Server' : '未连接 DeepShield Server' }}
           </div>
           <div class="banner-sub" v-if="status?.connected">
-            {{ status.server_url }} · Agent ID: {{ status.agent_id }} · Probe: {{ status.probe_id }}
+            <a :href="status.server_url" target="_blank" class="server-link">{{ status.server_url }}</a> · Agent ID: {{ status.agent_id }} · Probe: {{ status.probe_id }}
           </div>
           <div class="banner-sub" v-else>
             点击下方"连接"按钮，或编辑 config.yaml 中的 deepshield 段落来启用数据上送
@@ -166,7 +166,7 @@
     <el-dialog v-model="showConnectDialog" title="连接 DeepShield Server" width="520px">
       <el-form label-width="140px" :model="connectForm">
         <el-form-item label="Server URL" required>
-          <el-input v-model="connectForm.server_url" placeholder="http://172.19.108.186:30417" />
+          <el-input v-model="connectForm.server_url" placeholder="http://server-1.deepshields.com:30417" />
         </el-form-item>
         <el-form-item label="API Key" required>
           <el-input v-model="connectForm.api_key" placeholder="sk-sg-probe-001" show-password />
@@ -210,7 +210,7 @@ const disconnecting = ref(false)
 const nowTick = ref(Date.now())
 
 const connectForm = ref<UplinkConnectRequest>({
-  server_url: 'http://172.19.108.186:30417',
+  server_url: 'http://server-1.deepshields.com:30417',
   api_key: '',
   org_id: 1,
   batch_rows: 500,
@@ -416,5 +416,13 @@ export default {}
 
 .detail-card {
   margin-bottom: 16px;
+}
+.server-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+}
+.server-link:hover {
+  text-decoration: underline;
 }
 </style>

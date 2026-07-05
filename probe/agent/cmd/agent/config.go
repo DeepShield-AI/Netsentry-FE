@@ -182,6 +182,11 @@ type AgentConfig struct {
 			MaxRows         map[string]int `yaml:"max_rows"`
 		} `yaml:"retention"`
 	} `yaml:"store"`
+
+	// NetVisor integrates the NetVisor controller dashboard.
+	NetVisor struct {
+		ControllerURL string `yaml:"controller_url"` // e.g. "http://127.0.0.1:9091"
+	} `yaml:"netvisor"`
 }
 
 // PeerConfig identifies a remote probe agent endpoint for multi-machine
