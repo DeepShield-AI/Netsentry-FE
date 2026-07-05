@@ -140,7 +140,7 @@ dashboard:
   dist_dir: /root/SiteGuard/probe/dashboard/dist
 deepshield:
   enabled: true
-  server_url: http://172.19.108.186:30417
+  server_url: http://server-1.deepshields.com:30417
   api_key: sk-sg-probe-001
   org_id: 1
   batch_rows: 500
