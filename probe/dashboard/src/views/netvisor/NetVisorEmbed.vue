@@ -24,37 +24,36 @@ const route = useRoute()
 const frame = ref<HTMLIFrameElement | null>(null)
 const loading = ref(true)
 
-// Proxy serves the full NetVisor UI at /api/nv/
-const iframeSrc = '/api/nv/'
-
 // Derive the NetVisor page name from the Vue route path.
-// e.g. /nv/traffic-overview → "traffic-overview"
 function currentPage(): string {
-  const path = route.path // e.g. "/nv/traffic-overview"
-  return path.replace(/^\/nv\//, '')
+  return route.path.replace(/^\/nv\//, '')
 }
 
-// After iframe loads, navigate to the correct page via postMessage.
+// Iframe src includes hash for the initial page.
+// Use a static ref so it doesn't re-trigger on every route change.
+const iframeSrc = ref('/api/nv/#' + currentPage())
+
 function onLoad() {
   loading.value = false
-  // Small delay to let the NetVisor JS initialize.
-  setTimeout(() => navigateToPage(), 100)
+  // Retry postMessage several times to handle JS init timing.
+  let n = 0
+  const retry = () => {
+    sendNav()
+    if (++n < 8) setTimeout(retry, 500)
+  }
+  setTimeout(retry, 200)
 }
 
-function navigateToPage() {
+function sendNav() {
   const page = currentPage()
   if (!page || !frame.value?.contentWindow) return
-  frame.value.contentWindow.postMessage(
-    { type: 'nv:navigate', page },
-    '*'
-  )
+  frame.value.contentWindow.postMessage({ type: 'nv:navigate', page }, '*')
 }
 
-// When the SiteGuard route changes (user clicks sidebar),
-// tell the embedded NetVisor to switch pages.
+// When the route changes, send postMessage to switch pages in the iframe.
 watch(() => route.path, () => {
   if (!route.path.startsWith('/nv/')) return
-  nextTick(() => navigateToPage())
+  nextTick(() => sendNav())
 })
 </script>
 
