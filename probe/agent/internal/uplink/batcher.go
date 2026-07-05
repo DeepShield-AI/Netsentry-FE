@@ -416,6 +416,7 @@ func (b *Batcher) TableStats() []TableStat {
 // Stripping these from the uplink row means they use DEFAULT values on the
 // server side. The local ClickHouse retains full data.
 var uplinkStripFields = map[string]bool{
+	"id":            true, // local auto-increment, not needed on server
 	"flow_hash":     true,
 	"icmp_type":     true,
 	"icmp_code":     true,
