@@ -460,7 +460,8 @@ func MarshalRow(v any) map[string]any {
 	}
 	// Ensure Array(String) fields are never nil (server ClickHouse rejects nil → Array).
 	for _, arrField := range []string{"response_ips"} {
-		if _, ok := m[arrField]; !ok {
+		v, ok := m[arrField]
+		if !ok || v == nil {
 			m[arrField] = []string{}
 		}
 	}
