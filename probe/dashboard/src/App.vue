@@ -25,7 +25,21 @@
           <span>AI 分析</span>
         </el-menu-item>
 
-        <!-- 2. 协议解析 -->
+        <!-- 2. 流量概况（NetVisor） -->
+        <el-sub-menu index="nv-overview">
+          <template #title>
+            <el-icon><DataLine /></el-icon>
+            <span>流量概况</span>
+          </template>
+          <el-menu-item index="/nv/traffic-overview">流量总览</el-menu-item>
+          <el-menu-item index="/nv/system-info">系统信息</el-menu-item>
+          <el-menu-item index="/nv/online-users">在线用户</el-menu-item>
+          <el-menu-item index="/nv/top-apps">Top应用</el-menu-item>
+          <el-menu-item index="/nv/top-connections">Top连接</el-menu-item>
+          <el-menu-item index="/nv/domain-overview">域名概况</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 3. 协议解析 -->
         <el-sub-menu index="protocol">
           <template #title>
             <el-icon><Connection /></el-icon>
@@ -37,7 +51,7 @@
           <el-menu-item index="/protocol/application">应用层</el-menu-item>
         </el-sub-menu>
 
-        <!-- 3. 应用分析（合并原"应用观测"+"事务查看"） -->
+        <!-- 4. 应用分析 -->
         <el-sub-menu index="app">
           <template #title>
             <el-icon><Monitor /></el-icon>
@@ -77,20 +91,6 @@
           <el-icon><Aim /></el-icon>
           <span>全流量分析</span>
         </el-menu-item>
-
-        <!-- ── NetVisor 集成 ─────────────────────────────────── -->
-        <el-sub-menu index="nv-overview">
-          <template #title>
-            <el-icon><DataLine /></el-icon>
-            <span>流量概况</span>
-          </template>
-          <el-menu-item index="/nv/traffic-overview">流量总览</el-menu-item>
-          <el-menu-item index="/nv/system-info">系统信息</el-menu-item>
-          <el-menu-item index="/nv/online-users">在线用户</el-menu-item>
-          <el-menu-item index="/nv/top-apps">Top应用</el-menu-item>
-          <el-menu-item index="/nv/top-connections">Top连接</el-menu-item>
-          <el-menu-item index="/nv/domain-overview">域名概况</el-menu-item>
-        </el-sub-menu>
 
         <el-sub-menu index="nv-security">
           <template #title>
