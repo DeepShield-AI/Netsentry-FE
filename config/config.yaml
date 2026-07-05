@@ -170,7 +170,7 @@ ml:
   endpoint: grpc://127.0.0.1:7200
   enabled: false
 llm:
-  uplink_mode: true          # LLM requests routed through DeepShield Server (no direct gateway)
+  uplink_mode: true
   # Chat hyperparameters
   max_rounds: 8              # max tool-call rounds per request
   max_output_chars: 16384    # max output from execute_code (bytes)
