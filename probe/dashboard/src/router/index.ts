@@ -4,12 +4,10 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    // ── 1. 系统总览 ──────────────────────────────────────────────────
+    // ── 1. 首页重定向到 NetVisor 流量总览 ───────────────────────────
     {
       path: '/',
-      name: 'overview',
-      component: () => import('@/views/OverviewView.vue'),
-      meta: { title: '系统总览' },
+      redirect: '/nv/traffic-overview',
     },
 
     // ── 2. 协议解析 ──────────────────────────────────────────────────

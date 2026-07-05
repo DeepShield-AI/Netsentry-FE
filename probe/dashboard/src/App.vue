@@ -25,13 +25,7 @@
           <span>AI 分析</span>
         </el-menu-item>
 
-        <!-- 2. 系统总览 -->
-        <el-menu-item index="/">
-          <el-icon><Odometer /></el-icon>
-          <span>系统总览</span>
-        </el-menu-item>
-
-        <!-- 3. 协议解析 -->
+        <!-- 2. 协议解析 -->
         <el-sub-menu index="protocol">
           <template #title>
             <el-icon><Connection /></el-icon>
