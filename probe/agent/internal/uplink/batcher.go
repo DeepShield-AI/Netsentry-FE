@@ -408,7 +408,7 @@ func (b *Batcher) TableStats() []TableStat {
 
 // uplinkStripFields lists SiteGuard-specific numeric fields whose column
 // types (UInt8, UInt16, UInt64, Float32) are incompatible with the
-// zerotrace-server's JSON decoder output (float64). The server only handles
+// deepshield-server's JSON decoder output (float64). The server only handles
 // type conversion for well-known fields (src_port, dst_port, process_pid,
 // etc.); unknown numeric fields are inserted as raw float64, which the
 // ClickHouse-go driver rejects for narrow types.
@@ -441,7 +441,7 @@ var uplinkStripFields = map[string]bool{
 // MarshalRow converts a Go struct to a map[string]any using JSON tags.
 // This allows the TeeStore to serialize any model type uniformly.
 //
-// Key conversions for zerotrace-server ClickHouse compatibility:
+// Key conversions for deepshield-server ClickHouse compatibility:
 //   - json.Number → int64 (preferred) or float64 (preserves uint64 precision)
 //   - RFC3339 timestamps → "2006-01-02 15:04:05.999" (ClickHouse DateTime format)
 //   - Complex values (maps, slices) → JSON strings

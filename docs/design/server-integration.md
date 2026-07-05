@@ -1,13 +1,13 @@
-# SiteGuard ↔ ZeroTrace Server 对接方案
+# SiteGuard ↔ DeepShield Server 对接方案
 
 ## 目标
 
-SiteGuard Probe 作为 ZeroTrace Server 的一种 Agent 类型接入，复用 zerotrace-server 已有的 HTTP REST 通道（`/api/v1/*`），实现注册、心跳、配置下发、数据上报。
+SiteGuard Probe 作为 DeepShield Server 的一种 Agent 类型接入，复用 deepshield-server 已有的 HTTP REST 通道（`/api/v1/*`），实现注册、心跳、配置下发、数据上报。
 
 ## 架构总览
 
 ```
-SiteGuard Probe                          ZeroTrace Server
+SiteGuard Probe                          DeepShield Server
 ┌─────────────────┐                     ┌──────────────────────┐
 │  capture (Rust) │                     │  Gin HTTP (:30417)   │
 │       ↓ SHM     │                     │  /api/v1/agent/*     │
@@ -15,7 +15,7 @@ SiteGuard Probe                          ZeroTrace Server
 │  - IPC reader   │     X-Api-Key       │  /api/v1/probe/*     │
 │  - L7 parser    │     JSON/gzip       │                      │
 │  - alert engine │                     │  MySQL (vtap表)      │
-│  - store (CH)   │                     │  ClickHouse (zerotrace│
+│  - store (CH)   │                     │  ClickHouse (deepshield│
 │  - uplink (新)  │                     │   + siteguard 库)    │
 └─────────────────┘                     └──────────────────────┘
 ```
@@ -26,7 +26,7 @@ SiteGuard Probe                          ZeroTrace Server
 
 #### 1.1 API Key 预分配
 
-管理员在 ZeroTrace Server 的 MySQL `api_keys` 表中为 SiteGuard 探针创建密钥：
+管理员在 DeepShield Server 的 MySQL `api_keys` 表中为 SiteGuard 探针创建密钥：
 
 ```sql
 INSERT INTO api_keys (user_id, org_id, team_id, key_hash, label, created_at)
@@ -37,8 +37,8 @@ SiteGuard 配置文件中填写：
 
 ```yaml
 # config/config.yaml 新增 section
-zerotrace:
-  server_url: "http://<zerotrace-ip>:30417"
+deepshield:
+  server_url: "http://<deepshield-ip>:30417"
   api_key: "sk-sg-<probe-id>-001"
   # 上报间隔
   heartbeat_interval_s: 10
@@ -53,7 +53,7 @@ zerotrace:
 ```
 SiteGuard Agent 启动
   │
-  ├─ 读取 config.yaml → zerotrace.server_url + api_key
+  ├─ 读取 config.yaml → deepshield.server_url + api_key
   │
   ├─ POST /api/v1/agent/register
   │   Header: X-Api-Key: sk-sg-<probe-id>-001
@@ -83,7 +83,7 @@ SiteGuard Agent 启动
   └─ 保存 agent_id → 后续所有请求带 X-Agent-Id: 42
 ```
 
-**Server 端改动**：`zerotrace_lifecycle.go` 的 `RegisterRequest` 已支持 `type` 字段，无需改动。注册逻辑复用现有 `handleRegister`，自动创建 `vtap` 记录并分配 analyzer IP。
+**Server 端改动**：`deepshield_lifecycle.go` 的 `RegisterRequest` 已支持 `type` 字段，无需改动。注册逻辑复用现有 `handleRegister`，自动创建 `vtap` 记录并分配 analyzer IP。
 
 ### 第 2 层：心跳保活
 
@@ -136,7 +136,7 @@ SiteGuard Agent 启动
   }
 ```
 
-**Server 端新增**：在 `zerotrace.go` 的 `handleConfig` 中，根据 `vtap.type == 100` 返回 SiteGuard 专属配置模板（从 `vtap_group_config` 表或硬编码默认值）。
+**Server 端新增**：在 `deepshield.go` 的 `handleConfig` 中，根据 `vtap.type == 100` 返回 SiteGuard 专属配置模板（从 `vtap_group_config` 表或硬编码默认值）。
 
 **Agent 端实现**：新增 `internal/uplink/config.go`，拉取配置后通过原子热更新机制应用到 alert engine / capture 参数。
 
@@ -166,7 +166,7 @@ SiteGuard 有两类数据需要上报：
   }
 ```
 
-**Server 端改动**：无。`handleMetric` 已支持任意 `metric_name` + `tags`，写入 ClickHouse `zerotrace.metric` 表。
+**Server 端改动**：无。`handleMetric` 已支持任意 `metric_name` + `tags`，写入 ClickHouse `deepshield.metric` 表。
 
 #### 4.2 流量日志（新增 /api/v1/probe/data）
 
@@ -199,8 +199,8 @@ Body:
 
 **Server 端新增**：
 
-1. 在 `zerotrace.go` 注册路由：`g.POST("/probe/data", a.handleProbeData)`
-2. 新增 `zerotrace_probe.go` 实现 `handleProbeData`：
+1. 在 `deepshield.go` 注册路由：`g.POST("/probe/data", a.handleProbeData)`
+2. 新增 `deepshield_probe.go` 实现 `handleProbeData`：
    - 解析 JSON body（支持 gzip/zstd）
    - 按 table name 分发写入 ClickHouse `siteguard.*` 库
    - 复用 `Store.insert` 模式，但目标表为 `siteguard.session_flows` 等
@@ -300,10 +300,10 @@ type TeeStore struct {
 
 | 文件 | 改动 | 工作量 |
 |------|------|--------|
-| `controller/http/router/agent/zerotrace.go` | 新增 `/probe/data` 路由 | 1 行 |
-| `controller/http/router/agent/zerotrace_probe.go` | **新文件**：handleProbeData + ClickHouse 写入 | ~150 行 |
-| `controller/http/router/agent/zerotrace_lifecycle.go` | `RegisterRequest.Type` 支持 100 | 0（已支持 int） |
-| `controller/http/router/agent/zerotrace_clickhouse.go` | 新增 `siteguard.*` 表的 insert 方法 | ~80 行 |
+| `controller/http/router/agent/deepshield.go` | 新增 `/probe/data` 路由 | 1 行 |
+| `controller/http/router/agent/deepshield_probe.go` | **新文件**：handleProbeData + ClickHouse 写入 | ~150 行 |
+| `controller/http/router/agent/deepshield_lifecycle.go` | `RegisterRequest.Type` 支持 100 | 0（已支持 int） |
+| `controller/http/router/agent/deepshield_clickhouse.go` | 新增 `siteguard.*` 表的 insert 方法 | ~80 行 |
 | `controller/config/config.go` | 新增 `siteguard_database` 配置项 | ~5 行 |
 | `schema/clickhouse.sql` | 复用 SiteGuard 已有 schema | 0（直接导入） |
 
@@ -315,10 +315,10 @@ type TeeStore struct {
 | `probe/agent/internal/uplink/batcher.go` | **新文件**：按表批量缓冲 | ~100 行 |
 | `probe/agent/internal/uplink/tee_store.go` | **新文件**：TeeStore 多写者 | ~80 行 |
 | `probe/agent/internal/uplink/heartbeat.go` | **新文件**：心跳 + 配置拉取 | ~120 行 |
-| `probe/agent/cmd/agent/config.go` | 新增 `ZeroTrace` config section | ~15 行 |
+| `probe/agent/cmd/agent/config.go` | 新增 `DeepShield` config section | ~15 行 |
 | `probe/agent/cmd/agent/main.go` | 初始化 uplink，包装 store 为 TeeStore | ~20 行 |
 | `probe/agent/cmd/agent/health_handlers.go` | HealthCollector 增加 uplink 心跳 | ~30 行 |
-| `config/config.yaml` | 新增 `zerotrace:` section | ~10 行 |
+| `config/config.yaml` | 新增 `deepshield:` section | ~10 行 |
 
 ## 数据流路径
 
@@ -342,7 +342,7 @@ pipeline dispatcher
 ## Agent 类型常量
 
 ```go
-// zerotrace-server: controller/trisolaris/vtap/vtap_discovery.go
+// deepshield-server: controller/trisolaris/vtap/vtap_discovery.go
 const VTAP_TYPE_SITEGUARD = 100  // SiteGuard 网络流量探针
 ```
 
@@ -361,12 +361,12 @@ const VTAP_TYPE_SITEGUARD = 100  // SiteGuard 网络流量探针
 
 1. 在 ClickHouse 执行 `schema/clickhouse.sql` 创建 `siteguard` 库
 2. 在 MySQL `api_keys` 表插入 SiteGuard 探针的 API Key
-3. 重新编译 zerotrace-server（新增 `zerotrace_probe.go`）
+3. 重新编译 deepshield-server（新增 `deepshield_probe.go`）
 4. 部署到服务器
 
 ### Agent 端
 
-1. 更新 `config/config.yaml`，填写 `zerotrace.server_url` + `api_key`
+1. 更新 `config/config.yaml`，填写 `deepshield.server_url` + `api_key`
 2. 重新编译 agent（新增 `internal/uplink/` 包）
 3. 重启 siteguard 服务
 

@@ -1,4 +1,4 @@
-// Package uplink implements the SiteGuard → ZeroTrace Server data forwarding
+// Package uplink implements the SiteGuard → DeepShield Server data forwarding
 // layer. It provides:
 //
 //   - Client: an HTTP client that sends batched probe data to /api/v1/probe/data
@@ -46,7 +46,7 @@ type Config struct {
 	Gzip bool
 }
 
-// Client sends probe data batches to the ZeroTrace Server.
+// Client sends probe data batches to the DeepShield Server.
 type Client struct {
 	cfg            Config
 	http           *http.Client

@@ -616,3 +616,23 @@ export interface VpnDetectionStats {
   medium_conf: number
   low_conf: number
 }
+
+// ── IP Lookup ──────────────────────────────────────────────────────
+
+export interface IPInfo {
+  ip: string
+  country: string
+  country_code: string
+  region: string
+  city: string
+  lat: number
+  lon: number
+  isp: string
+  org: string
+  as: string
+  as_name: string
+  reverse: string
+  is_private: boolean
+  timezone: string
+  cached: boolean
+}

@@ -15,7 +15,7 @@
             {{ status.server_url }} · Agent ID: {{ status.agent_id }} · Probe: {{ status.probe_id }}
           </div>
           <div class="banner-sub" v-else>
-            点击下方"连接"按钮，或编辑 config.yaml 中的 zerotrace 段落来启用数据上送
+            点击下方"连接"按钮，或编辑 config.yaml 中的 deepshield 段落来启用数据上送
           </div>
         </div>
         <div class="banner-actions">

@@ -138,7 +138,7 @@ watchdog:
     silence_duration_s: 60
 dashboard:
   dist_dir: /root/SiteGuard/probe/dashboard/dist
-zerotrace:
+deepshield:
   enabled: true
   server_url: http://172.19.108.186:30417
   api_key: sk-sg-probe-001
@@ -170,10 +170,7 @@ ml:
   endpoint: grpc://127.0.0.1:7200
   enabled: false
 llm:
-  endpoint: https://api.deepshields.com/v1
-  model: deepseek/deepseek-chat
-  api_key: sk-deepshield-server-token
-  auth_mode: bearer
+  uplink_mode: true          # LLM requests routed through DeepShield Server (no direct gateway)
   # Chat hyperparameters
   max_rounds: 8              # max tool-call rounds per request
   max_output_chars: 16384    # max output from execute_code (bytes)

@@ -16,7 +16,7 @@ SiteGuard/
 │   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
 │   │       ├── correlate/     #   事务关联（DNS/HTTP 配对、TCP 连接追踪、TLS 握手）
 │   │       ├── alert/         #   告警引擎（规则告警 + IP/MAC 异常）
-│   │       ├── uplink/        #   ZeroTrace Server 数据上传（WAL 断线重传 + 配置同步）
+│   │       ├── uplink/        #   DeepShield Server 数据上传（WAL 断线重传 + 配置同步）
 │   │       ├── causal/        #   因果链分析（攻击链路自动关联）
 │   │       ├── ipc/           #   POSIX SHM ring buffer 消费端
 │   │       └── ml/            #   ML 推理 (gRPC)
@@ -171,7 +171,7 @@ flowfeat:     # 流特征抽取（数值向量 → ML）
 zeek:         # 深度协议分析（conn/dns/http/ssl/files → 审计）
 watchdog:     # 进程监控、重启策略、系统告警阈值
 dashboard:    # 前端构建产物目录
-zerotrace:    # 数据上传 (Server 对接、断线重传、配置同步)
+deepshield:    # 数据上传 (Server 对接、断线重传、配置同步)
 llm:          # AI 智能体 (LLM 端点 / uplink 代理模式)
 ```
 
@@ -283,12 +283,12 @@ log/
 | `DELETE /api/chat/history` | 清除聊天历史 |
 | `GET /api/chat/audit` | Token 用量审计 (按用户/API Key 统计) |
 
-#### ZeroTrace Uplink
+#### DeepShield Uplink
 
 | 端点 | 说明 |
 |------|------|
 | `GET /api/uplink/status` | 上传连接状态 |
-| `POST /api/uplink/connect` | 连接到 ZeroTrace Server |
+| `POST /api/uplink/connect` | 连接到 DeepShield Server |
 | `POST /api/uplink/disconnect` | 断开连接 |
 | `GET /api/config/sync/status` | 配置同步状态 |
 | `POST /api/config/sync/trigger` | 手动触发配置同步 |
@@ -319,7 +319,7 @@ Dashboard 为 Vue 3 + Element Plus SPA，通过 agent 内置的 `/ui/` 路由托
 | **威胁告警** | 告警列表 | 规则告警 + 异常检测 |
 | | 因果链 | 攻击路径可视化 |
 | **流特征** | 特征向量 | ML 特征展示、FFT 频谱 |
-| **运维管理** | Server 对接 | ZeroTrace 上传状态、连接/断开 |
+| **运维管理** | Server 对接 | DeepShield 上传状态、连接/断开 |
 | | 数据库健康 | ClickHouse 表大小、行数、插入速率 |
 | | 全流量存储 | PCAP 段文件、磁盘用量、保留策略 |
 | | Token 用量 | LLM Token 消耗统计（按用户、API Key 分组） |
@@ -369,7 +369,7 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | **存储** | ClickHouse | 列式存储，行数保留策略，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + SPSC ring buffer | capture → agent 零拷贝传输，背压降级 + 热恢复 |
 | **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：15 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析）|
-| **Uplink** | Go + WAL + gzip | 探针 → ZeroTrace Server 数据上传，断线重传，配置同步 |
+| **Uplink** | Go + WAL + gzip | 探针 → DeepShield Server 数据上传，断线重传，配置同步 |
 | **PCAP 联邦** | Go | 多机 PCAP 提取：协调节点扇出到对等探针，合并下载 |
 | **自动调优** | Go | 硬件感知配置生成（NIC速率/CPU/SHM/磁盘 → 最优参数） |
 
@@ -419,9 +419,9 @@ llm:
 
 详见 [AI 智能体文档](docs/architecture/ai-agent.md)。
 
-## ZeroTrace Uplink (Server 对接)
+## DeepShield Uplink (Server 对接)
 
-探针支持与 ZeroTrace Server (DeepShield 中心平台) 对接，实现：
+探针支持与 DeepShield Server (DeepShield 中心平台) 对接，实现：
 
 - **数据上传** — 按表配置上传策略 (`full` / `summary` / `sample_N` / `none`)，gzip 压缩
 - **断线重传** — 磁盘 WAL 缓冲，失败批次自动指数退避重试
@@ -432,7 +432,7 @@ llm:
 
 ```yaml
 # config/config.yaml
-zerotrace:
+deepshield:
   enabled: true
   server_url: http://172.19.108.186:30417
   api_key: sk-sg-probe-001

@@ -84,6 +84,54 @@
       </el-col>
     </el-row>
 
+    <!-- ── IP 查询对话框 ─────────────────────────────────── -->
+    <el-dialog v-model="ipDialogVisible" :title="'IP 情报: ' + ipDialogIP" width="520px" destroy-on-close>
+      <div v-loading="ipLoading" style="min-height:100px">
+        <template v-if="ipData">
+          <div v-if="ipData.is_private" class="ip-detail-private">
+            <el-result icon="info" title="内网地址" :sub-title="ipData.org" />
+          </div>
+          <template v-else>
+            <el-descriptions :column="1" border size="small">
+              <el-descriptions-item label="IP 地址">
+                <span class="mono">{{ ipData.ip }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="国家/地区">
+                <span>{{ countryFlag(ipData.country_code) }} {{ ipData.country }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="省/州">{{ ipData.region }}</el-descriptions-item>
+              <el-descriptions-item label="城市">{{ ipData.city }}</el-descriptions-item>
+              <el-descriptions-item label="经纬度">
+                <span class="mono small">{{ ipData.lat }}, {{ ipData.lon }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="时区">{{ ipData.timezone }}</el-descriptions-item>
+              <el-descriptions-item label="ISP">
+                <el-tag size="small" type="primary">{{ ipData.isp }}</el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="组织">{{ ipData.org }}</el-descriptions-item>
+              <el-descriptions-item label="AS 编号">
+                <span class="mono small">{{ ipData.as }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="AS 名称">{{ ipData.as_name }}</el-descriptions-item>
+              <el-descriptions-item v-if="ipData.reverse" label="反向 DNS">
+                <span class="mono small">{{ ipData.reverse }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
+            <div style="margin-top:12px;text-align:right">
+              <el-button size="small" @click="askAIAboutIP" :loading="aiLoading" type="primary" plain>
+                AI 分析此 IP
+              </el-button>
+            </div>
+            <div v-if="aiResult" class="ai-result">
+              <div class="ai-result-header">AI 分析结果</div>
+              <div class="ai-result-body" v-html="aiResult"></div>
+            </div>
+          </template>
+        </template>
+        <div v-if="ipError" style="color:var(--el-color-danger);padding:12px">{{ ipError }}</div>
+      </div>
+    </el-dialog>
+
     <!-- ── 网络层流表 ────────────────────────────────────── -->
     <el-card shadow="never" class="body-row">
       <template #header>
@@ -143,12 +191,14 @@
         </el-table-column>
         <el-table-column label="源 IP" min-width="130">
           <template #default="{ row }">
-            <span class="mono xs" :class="{ 'ip-private': isPrivateIP(stripIP(row.five_tuple.src_ip)) }">{{ stripIP(row.five_tuple.src_ip) }}</span>
+            <span class="mono xs ip-link" :class="{ 'ip-private': isPrivateIP(stripIP(row.five_tuple.src_ip)) }"
+                  @click.stop="lookupIP(stripIP(row.five_tuple.src_ip))">{{ stripIP(row.five_tuple.src_ip) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="目的 IP" min-width="130">
           <template #default="{ row }">
-            <span class="mono xs" :class="{ 'ip-private': isPrivateIP(stripIP(row.five_tuple.dst_ip)) }">{{ stripIP(row.five_tuple.dst_ip) }}</span>
+            <span class="mono xs ip-link" :class="{ 'ip-private': isPrivateIP(stripIP(row.five_tuple.dst_ip)) }"
+                  @click.stop="lookupIP(stripIP(row.five_tuple.dst_ip))">{{ stripIP(row.five_tuple.dst_ip) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="方向" width="55" align="center">
@@ -191,7 +241,7 @@ import { Bottom, Connection, DataLine, Grid, Histogram, OfficeBuilding, PieChart
 
 import StatCard from '@/components/StatCard.vue'
 import { api } from '@/api/client'
-import type { Flow, HistoryQuery } from '@/api/types'
+import type { Flow, HistoryQuery, IPInfo } from '@/api/types'
 import { formatBytes, formatDurationMs, formatNumber, formatTime } from '@/utils/format'
 
 echarts.use([PieChartComponent, BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
@@ -554,6 +604,54 @@ onBeforeUnmount(() => {
 })
 watch(l3PieData, rebuildL3Pie, { deep: true })
 watch(allFlows, () => { rebuildSrcBar(); rebuildBwCharts() }, { deep: true })
+
+// ── IP Lookup Dialog ──
+const ipDialogVisible = ref(false)
+const ipDialogIP = ref('')
+const ipData = ref<IPInfo | null>(null)
+const ipLoading = ref(false)
+const ipError = ref('')
+const aiLoading = ref(false)
+const aiResult = ref('')
+
+function countryFlag(code: string): string {
+  if (!code || code.length !== 2) return ''
+  const offset = 0x1F1E6 - 65
+  return String.fromCodePoint(code.charCodeAt(0) + offset, code.charCodeAt(1) + offset)
+}
+
+async function lookupIP(ip: string) {
+  if (!ip) return
+  ipDialogIP.value = ip
+  ipData.value = null
+  ipError.value = ''
+  aiResult.value = ''
+  ipDialogVisible.value = true
+  ipLoading.value = true
+  try {
+    ipData.value = await api.ipLookup(ip)
+  } catch (e: any) {
+    ipError.value = e?.message || '查询失败'
+  } finally {
+    ipLoading.value = false
+  }
+}
+
+async function askAIAboutIP() {
+  if (!ipData.value) return
+  const d = ipData.value
+  aiLoading.value = true
+  aiResult.value = ''
+  const prompt = `请分析以下 IP 地址的安全情报，判断其是否可能是恶意的、属于哪类组织、是否为已知数据中心/云服务商/CDN，以及其他安全相关信息。用简洁的中文回答。\n\nIP: ${d.ip}\n国家: ${d.country}\n城市: ${d.city}\nISP: ${d.isp}\n组织: ${d.org}\nAS: ${d.as} (${d.as_name})\n反向DNS: ${d.reverse || '无'}`
+  try {
+    const result = await api.chat([{ role: 'user', content: prompt }])
+    aiResult.value = (result.content || '').replace(/\n/g, '<br/>')
+  } catch (e: any) {
+    aiResult.value = '<span style="color:var(--el-color-danger)">AI 分析失败: ' + (e?.message || '未知错误') + '</span>'
+  } finally {
+    aiLoading.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -575,6 +673,11 @@ watch(allFlows, () => { rebuildSrcBar(); rebuildBwCharts() }, { deep: true })
 .dir-internal { color: #a855f7; }
 .dir-unknown { color: var(--el-text-color-placeholder); }
 .ip-private { color: #06b6d4; }
+.ip-link { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+.ip-link:hover { color: var(--el-color-primary); text-decoration-style: solid; }
+.ai-result { margin-top: 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; overflow: hidden; }
+.ai-result-header { background: var(--el-fill-color-light); padding: 6px 12px; font-weight: 600; font-size: 13px; }
+.ai-result-body { padding: 10px 12px; font-size: 13px; line-height: 1.6; }
 .ext-tags { display: flex; gap: 2px; flex-wrap: wrap; }
 .ext-tag { font-size: 10px !important; padding: 0 4px !important; }
 </style>

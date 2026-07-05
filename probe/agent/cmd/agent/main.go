@@ -214,9 +214,9 @@ func main() {
 		}
 	}
 
-	// ─── ZeroTrace uplink (optional, hot-connectable) ──────────────────
+	// ─── DeepShield uplink (optional, hot-connectable) ──────────────────
 	// The Manager wraps the local store and supports runtime connect/
-	// disconnect via HTTP API. When zerotrace.enabled is true in config,
+	// disconnect via HTTP API. When deepshield.enabled is true in config,
 	// it auto-connects at startup. The dashboard can also trigger
 	// connect/disconnect via /api/uplink/connect and /api/uplink/disconnect.
 	uplinkStatePath := "/var/lib/siteguard/uplink_state.json"
@@ -225,27 +225,27 @@ func main() {
 	uplinkManager.StartFlowAgg(context.Background())
 
 	// Create ConfigSync for hot-update from server (wired to heartbeat).
-	if cfg.ZeroTrace.ServerURL != "" {
+	if cfg.DeepShield.ServerURL != "" {
 		globalConfigSync = uplink.NewConfigSync(uplink.ConfigSyncConfig{
-			ServerURL:   cfg.ZeroTrace.ServerURL,
-			APIKey:      cfg.ZeroTrace.APIKey,
+			ServerURL:   cfg.DeepShield.ServerURL,
+			APIKey:      cfg.DeepShield.APIKey,
 			PollTimeout: 10 * time.Second,
 		})
 		uplinkManager.SetConfigSync(globalConfigSync)
 	}
 
-	if cfg.ZeroTrace.Enabled && cfg.ZeroTrace.ServerURL != "" {
-		gzip := cfg.ZeroTrace.Gzip
+	if cfg.DeepShield.Enabled && cfg.DeepShield.ServerURL != "" {
+		gzip := cfg.DeepShield.Gzip
 		if err := uplinkManager.Connect(uplink.ConnectRequest{
-			ServerURL:          cfg.ZeroTrace.ServerURL,
-			APIKey:             cfg.ZeroTrace.APIKey,
-			OrgID:              cfg.ZeroTrace.OrgID,
-			BatchRows:          cfg.ZeroTrace.BatchRows,
-			FlushIntervalS:     cfg.ZeroTrace.FlushIntervalS,
-			HeartbeatIntervalS: cfg.ZeroTrace.HeartbeatIntervalS,
+			ServerURL:          cfg.DeepShield.ServerURL,
+			APIKey:             cfg.DeepShield.APIKey,
+			OrgID:              cfg.DeepShield.OrgID,
+			BatchRows:          cfg.DeepShield.BatchRows,
+			FlushIntervalS:     cfg.DeepShield.FlushIntervalS,
+			HeartbeatIntervalS: cfg.DeepShield.HeartbeatIntervalS,
 			Gzip:               &gzip,
-			UploadPolicy:       cfg.ZeroTrace.UploadPolicy,
-			SummaryWindowS:     cfg.ZeroTrace.SummaryWindowS,
+			UploadPolicy:       cfg.DeepShield.UploadPolicy,
+			SummaryWindowS:     cfg.DeepShield.SummaryWindowS,
 		}); err != nil {
 			slog.Warn("uplink: auto-connect failed", "err", err)
 		}
@@ -260,7 +260,7 @@ func main() {
 	st = uplinkManager
 	if uplinkManager.Status().Connected {
 		slog.Info("uplink: enabled",
-			"server", cfg.ZeroTrace.ServerURL,
+			"server", cfg.DeepShield.ServerURL,
 			"probe_id", cfg.Agent.ProbeID)
 	} else {
 		slog.Info("uplink: disabled (connect via dashboard or config)")
@@ -545,6 +545,7 @@ func main() {
 	mux.HandleFunc("/ndpi/named", ndpiNamedHandler(stats))
 	mux.HandleFunc("/api/vpn/detections", vpnDetectionsHandler())
 	mux.HandleFunc("/api/vpn/stats", vpnStatsHandler())
+	mux.HandleFunc("/api/ip/lookup", ipLookupHandler)
 	mux.HandleFunc("/alert/limiter", alertLimiterHandler(limiter))
 	mux.HandleFunc("/alert/rules", alertRulesHandler(ruleStore))
 	mux.HandleFunc("/causal/chain", causalChainHandler(chQuery.Conn(), cfg.Agent.TenantID, cfg.Agent.ProbeID))
@@ -597,14 +598,14 @@ func main() {
 				if uplinkManager != nil {
 					endpoint = uplinkManager.LLMEndpoint()
 				}
-				if endpoint == "" && cfg.ZeroTrace.ServerURL != "" {
-					endpoint = strings.TrimRight(cfg.ZeroTrace.ServerURL, "/") + "/api/v1/agent"
+				if endpoint == "" && cfg.DeepShield.ServerURL != "" {
+					endpoint = strings.TrimRight(cfg.DeepShield.ServerURL, "/") + "/api/v1/agent"
 				}
 				if endpoint != "" {
 					return llm.Config{
 						Endpoint: endpoint,
 						Model:    "", // server decides the model
-						APIKey:   cfg.ZeroTrace.APIKey,
+						APIKey:   cfg.DeepShield.APIKey,
 						AuthMode: "apikey",
 						AgentID:  cfg.Agent.ProbeID,
 					}
@@ -646,7 +647,7 @@ func main() {
 		// Defaults (100x DeepSeek) apply until server pushes an update.
 	}
 
-	// ─── ZeroTrace uplink control ────────────────────────────────────────
+	// ─── DeepShield uplink control ────────────────────────────────────────
 	mux.HandleFunc("/api/uplink/status", handleUplinkStatus)
 	mux.HandleFunc("/api/uplink/connect", handleUplinkConnect)
 	mux.HandleFunc("/api/uplink/disconnect", handleUplinkDisconnect)
@@ -655,16 +656,16 @@ func main() {
 	if globalConfigSync != nil {
 		mux.HandleFunc("/api/config/sync/status", configSyncStatusHandler(globalConfigSync))
 		mux.HandleFunc("/api/config/sync/trigger", configSyncTriggerHandler(globalConfigSync))
-		slog.Info("config sync: enabled", "server", cfg.ZeroTrace.ServerURL)
+		slog.Info("config sync: enabled", "server", cfg.DeepShield.ServerURL)
 	}
 
 	// ─── Pull query endpoint (server queries agent's local data) ─────────
-	if cfg.ZeroTrace.Pull.Enabled && chQuery != nil {
+	if cfg.DeepShield.Pull.Enabled && chQuery != nil {
 		pullHandler = uplink.NewPullHandler(uplink.PullConfig{
 			Conn:     chQuery.Conn(),
 			Database: cfg.Store.ClickHouse.Database,
-			MaxRows:  cfg.ZeroTrace.Pull.MaxRows,
-			APIKey:   cfg.ZeroTrace.APIKey,
+			MaxRows:  cfg.DeepShield.Pull.MaxRows,
+			APIKey:   cfg.DeepShield.APIKey,
 		})
 		mux.HandleFunc("/api/query", handlePullQuery)
 		slog.Info("uplink: pull query endpoint enabled", "path", "/api/query")

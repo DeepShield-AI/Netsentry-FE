@@ -726,7 +726,7 @@ ORDER BY (tenant_id, probe_id, cause_tx_id, effect_tx_id)
 TTL toDateTime(ts) + INTERVAL 90 DAY;
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- ZeroTrace Server 兼容列：server 对所有 siteguard.* 表执行
+-- DeepShield Server 兼容列：server 对所有 siteguard.* 表执行
 --   CREATE TABLE IF NOT EXISTS ... (received_at DateTime, agent_id UInt32, org_id UInt16, ...)
 --   ENGINE = MergeTree PARTITION BY toYYYYMMDD(received_at) ORDER BY (agent_id, received_at)
 -- 如果 server 先建表，SiteGuard 的 CREATE IF NOT EXISTS 不会覆盖；

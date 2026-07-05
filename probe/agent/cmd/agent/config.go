@@ -107,10 +107,10 @@ type AgentConfig struct {
 		IgnorePorts   []int `yaml:"ignore_ports"`
 	} `yaml:"flow_filter"`
 
-	// ZeroTrace controls the uplink to the ZeroTrace / DeepShield Server.
+	// DeepShield controls the uplink to the DeepShield Server.
 	// When Enabled is true, the agent registers with the server, sends
 	// periodic heartbeats, and uploads data according to upload_policy.
-	ZeroTrace struct {
+	DeepShield struct {
 		Enabled            bool              `yaml:"enabled"`
 		ServerURL          string            `yaml:"server_url"`
 		APIKey             string            `yaml:"api_key"`
@@ -126,7 +126,7 @@ type AgentConfig struct {
 			MaxTimeRange string `yaml:"max_time_range"`
 			MaxRows      int    `yaml:"max_rows"`
 		} `yaml:"pull"`
-	} `yaml:"zerotrace"`
+	} `yaml:"deepshield"`
 
 	// Zeek drives offline PCAP analysis via the Zeek engine.
 	Zeek struct {
@@ -252,14 +252,14 @@ func DefaultAgentConfig() AgentConfig {
 	c.LLM.MaxSQLRows = 200
 	c.LLM.StreamChunkSize = 80
 
-	c.ZeroTrace.Enabled = false
-	c.ZeroTrace.ServerURL = ""
-	c.ZeroTrace.APIKey = ""
-	c.ZeroTrace.OrgID = 1
-	c.ZeroTrace.BatchRows = 500
-	c.ZeroTrace.FlushIntervalS = 5
-	c.ZeroTrace.HeartbeatIntervalS = 30
-	c.ZeroTrace.Gzip = true
+	c.DeepShield.Enabled = false
+	c.DeepShield.ServerURL = ""
+	c.DeepShield.APIKey = ""
+	c.DeepShield.OrgID = 1
+	c.DeepShield.BatchRows = 500
+	c.DeepShield.FlushIntervalS = 5
+	c.DeepShield.HeartbeatIntervalS = 30
+	c.DeepShield.Gzip = true
 
 	c.Store.L2Frames = true
 	c.Store.ClickHouse.Endpoint = "tcp://127.0.0.1:9000"
@@ -340,10 +340,10 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 		Flowfeat struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"flowfeat"`
-		ZeroTrace struct {
+		DeepShield struct {
 			Enabled *bool `yaml:"enabled"`
 			Gzip    *bool `yaml:"gzip"`
-		} `yaml:"zerotrace"`
+		} `yaml:"deepshield"`
 	}
 	if err := yaml.Unmarshal(data, &b); err == nil {
 		if b.Store.L2Frames != nil {
@@ -355,11 +355,11 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 		if b.Flowfeat.Enabled != nil {
 			cfg.Flowfeat.Enabled = *b.Flowfeat.Enabled
 		}
-		if b.ZeroTrace.Enabled != nil {
-			cfg.ZeroTrace.Enabled = *b.ZeroTrace.Enabled
+		if b.DeepShield.Enabled != nil {
+			cfg.DeepShield.Enabled = *b.DeepShield.Enabled
 		}
-		if b.ZeroTrace.Gzip != nil {
-			cfg.ZeroTrace.Gzip = *b.ZeroTrace.Gzip
+		if b.DeepShield.Gzip != nil {
+			cfg.DeepShield.Gzip = *b.DeepShield.Gzip
 		}
 	}
 	return cfg, nil
@@ -421,24 +421,24 @@ func mergeAgentConfig(c, f *AgentConfig) {
 	// store.l2_frames and store.retention.enabled (bools) are handled
 	// separately via a pointer overlay in loadAgentConfig.
 
-	// ZeroTrace uplink
-	if f.ZeroTrace.ServerURL != "" {
-		c.ZeroTrace.ServerURL = f.ZeroTrace.ServerURL
+	// DeepShield uplink
+	if f.DeepShield.ServerURL != "" {
+		c.DeepShield.ServerURL = f.DeepShield.ServerURL
 	}
-	if f.ZeroTrace.APIKey != "" {
-		c.ZeroTrace.APIKey = f.ZeroTrace.APIKey
+	if f.DeepShield.APIKey != "" {
+		c.DeepShield.APIKey = f.DeepShield.APIKey
 	}
-	if f.ZeroTrace.OrgID > 0 {
-		c.ZeroTrace.OrgID = f.ZeroTrace.OrgID
+	if f.DeepShield.OrgID > 0 {
+		c.DeepShield.OrgID = f.DeepShield.OrgID
 	}
-	if f.ZeroTrace.BatchRows > 0 {
-		c.ZeroTrace.BatchRows = f.ZeroTrace.BatchRows
+	if f.DeepShield.BatchRows > 0 {
+		c.DeepShield.BatchRows = f.DeepShield.BatchRows
 	}
-	if f.ZeroTrace.FlushIntervalS > 0 {
-		c.ZeroTrace.FlushIntervalS = f.ZeroTrace.FlushIntervalS
+	if f.DeepShield.FlushIntervalS > 0 {
+		c.DeepShield.FlushIntervalS = f.DeepShield.FlushIntervalS
 	}
-	if f.ZeroTrace.HeartbeatIntervalS > 0 {
-		c.ZeroTrace.HeartbeatIntervalS = f.ZeroTrace.HeartbeatIntervalS
+	if f.DeepShield.HeartbeatIntervalS > 0 {
+		c.DeepShield.HeartbeatIntervalS = f.DeepShield.HeartbeatIntervalS
 	}
 
 	str(&c.Store.ClickHouse.Endpoint, f.Store.ClickHouse.Endpoint)
@@ -601,7 +601,7 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 		Dashboard struct {
 			DistDir string `yaml:"dist_dir"`
 		} `yaml:"dashboard"`
-		ZeroTrace struct {
+		DeepShield struct {
 			Enabled            bool              `yaml:"enabled"`
 			ServerURL          string            `yaml:"server_url"`
 			APIKey             string            `yaml:"api_key"`
@@ -617,7 +617,7 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 				MaxTimeRange string `yaml:"max_time_range"`
 				MaxRows      int    `yaml:"max_rows"`
 			} `yaml:"pull"`
-		} `yaml:"zerotrace"`
+		} `yaml:"deepshield"`
 		LLM struct {
 			Endpoint   string `yaml:"endpoint"`
 			Model      string `yaml:"model"`
@@ -770,39 +770,39 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	if u.FlowFeat.FFTTopN > 0 {
 		cfg.Flowfeat.FFTTopN = u.FlowFeat.FFTTopN
 	}
-	// ZeroTrace uplink
-	cfg.ZeroTrace.Enabled = u.ZeroTrace.Enabled
-	if u.ZeroTrace.ServerURL != "" {
-		cfg.ZeroTrace.ServerURL = u.ZeroTrace.ServerURL
+	// DeepShield uplink
+	cfg.DeepShield.Enabled = u.DeepShield.Enabled
+	if u.DeepShield.ServerURL != "" {
+		cfg.DeepShield.ServerURL = u.DeepShield.ServerURL
 	}
-	if u.ZeroTrace.APIKey != "" {
-		cfg.ZeroTrace.APIKey = u.ZeroTrace.APIKey
+	if u.DeepShield.APIKey != "" {
+		cfg.DeepShield.APIKey = u.DeepShield.APIKey
 	}
-	if u.ZeroTrace.OrgID > 0 {
-		cfg.ZeroTrace.OrgID = u.ZeroTrace.OrgID
+	if u.DeepShield.OrgID > 0 {
+		cfg.DeepShield.OrgID = u.DeepShield.OrgID
 	}
-	if u.ZeroTrace.BatchRows > 0 {
-		cfg.ZeroTrace.BatchRows = u.ZeroTrace.BatchRows
+	if u.DeepShield.BatchRows > 0 {
+		cfg.DeepShield.BatchRows = u.DeepShield.BatchRows
 	}
-	if u.ZeroTrace.FlushIntervalS > 0 {
-		cfg.ZeroTrace.FlushIntervalS = u.ZeroTrace.FlushIntervalS
+	if u.DeepShield.FlushIntervalS > 0 {
+		cfg.DeepShield.FlushIntervalS = u.DeepShield.FlushIntervalS
 	}
-	if u.ZeroTrace.HeartbeatIntervalS > 0 {
-		cfg.ZeroTrace.HeartbeatIntervalS = u.ZeroTrace.HeartbeatIntervalS
+	if u.DeepShield.HeartbeatIntervalS > 0 {
+		cfg.DeepShield.HeartbeatIntervalS = u.DeepShield.HeartbeatIntervalS
 	}
-	cfg.ZeroTrace.Gzip = u.ZeroTrace.Gzip
-	if len(u.ZeroTrace.UploadPolicy) > 0 {
-		cfg.ZeroTrace.UploadPolicy = u.ZeroTrace.UploadPolicy
+	cfg.DeepShield.Gzip = u.DeepShield.Gzip
+	if len(u.DeepShield.UploadPolicy) > 0 {
+		cfg.DeepShield.UploadPolicy = u.DeepShield.UploadPolicy
 	}
-	if u.ZeroTrace.SummaryWindowS > 0 {
-		cfg.ZeroTrace.SummaryWindowS = u.ZeroTrace.SummaryWindowS
+	if u.DeepShield.SummaryWindowS > 0 {
+		cfg.DeepShield.SummaryWindowS = u.DeepShield.SummaryWindowS
 	}
-	cfg.ZeroTrace.Pull.Enabled = u.ZeroTrace.Pull.Enabled
-	if u.ZeroTrace.Pull.MaxTimeRange != "" {
-		cfg.ZeroTrace.Pull.MaxTimeRange = u.ZeroTrace.Pull.MaxTimeRange
+	cfg.DeepShield.Pull.Enabled = u.DeepShield.Pull.Enabled
+	if u.DeepShield.Pull.MaxTimeRange != "" {
+		cfg.DeepShield.Pull.MaxTimeRange = u.DeepShield.Pull.MaxTimeRange
 	}
-	if u.ZeroTrace.Pull.MaxRows > 0 {
-		cfg.ZeroTrace.Pull.MaxRows = u.ZeroTrace.Pull.MaxRows
+	if u.DeepShield.Pull.MaxRows > 0 {
+		cfg.DeepShield.Pull.MaxRows = u.DeepShield.Pull.MaxRows
 	}
 	// LLM
 	if u.LLM.Endpoint != "" {

@@ -41,6 +41,7 @@ import type {
   UplinkConnectRequest,
   VpnDetection,
   VpnDetectionStats,
+  IPInfo,
 } from './types'
 
 // historyQS serialises a HistoryQuery into a `?k=v&...` string. Empty /
@@ -351,6 +352,9 @@ export const api = {
     return getJSON<{ count: number; detections: VpnDetection[] }>(`/api/vpn/detections?${u.toString()}`)
   },
   vpnStats: () => getJSON<VpnDetectionStats>('/api/vpn/stats'),
+
+  // ── IP Lookup API ───────────────────────────────────────────────
+  ipLookup: (ip: string) => getJSON<IPInfo>(`/api/ip/lookup?ip=${encodeURIComponent(ip)}`),
 
   // ── Causal Chain API ────────────────────────────────────────────
   causalChain: (txId: number, depth = 10) =>

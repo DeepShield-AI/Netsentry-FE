@@ -233,10 +233,10 @@ ioc_indicators (ClickHouse 或 SQLite)
 |------|------|------|----------|
 | **P1** ✅ | Agent 特征提取层（DGA/熵/JA3规范化） | **已完成** | `agent/internal/feature/{dns,tls,http}.go` |
 | **P2** ✅ | Agent 实体画像聚合（host/domain profile） | **已完成** | `agent/internal/feature/profile.go` |
-| **P3** ✅ | Server 统计基线引擎（EWMA/first-seen/beacon） | **已完成** | `server/.../zerotrace_baseline.go` |
-| **P4** ✅ | IOC 知识库（abuse.ch JA3/URLhaus/Feodo/ThreatFox） | **已完成** | `server/.../zerotrace_ioc.go` |
-| **P5** ✅ | LLM 研判层（triage + 攻击链 + NL2SQL） | **已完成** | `server/.../zerotrace_llm.go` |
-| **P6** ✅ | 向量检索 RAG（相似威胁召回） | **已完成** | `server/.../zerotrace_rag.go` |
+| **P3** ✅ | Server 统计基线引擎（EWMA/first-seen/beacon） | **已完成** | `server/.../deepshield_baseline.go` |
+| **P4** ✅ | IOC 知识库（abuse.ch JA3/URLhaus/Feodo/ThreatFox） | **已完成** | `server/.../deepshield_ioc.go` |
+| **P5** ✅ | LLM 研判层（triage + 攻击链 + NL2SQL） | **已完成** | `server/.../deepshield_llm.go` |
+| **P6** ✅ | 向量检索 RAG（相似威胁召回） | **已完成** | `server/.../deepshield_rag.go` |
 
 ### 实施记录
 
