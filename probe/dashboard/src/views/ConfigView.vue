@@ -364,21 +364,21 @@ onMounted(() => { void loadForm() })
 <style scoped>
 .sec-title {
   font-weight: 600; margin: 24px 0 12px;
-  color: var(--el-text-color-primary);
-  border-left: 3px solid var(--el-color-primary);
+  color: var(--sg-text, #303133);
+  border-left: 3px solid var(--sg-brand, #409eff);
   padding-left: 8px; font-size: 15px;
 }
 .sec-title:first-child { margin-top: 0; }
 .sec-sub {
   font-weight: 600; margin: 14px 0 8px;
-  color: var(--el-text-color-regular);
+  color: var(--sg-text-secondary, #606266);
   font-size: 13px; padding-left: 4px;
 }
-.tip { font-size: 12px; color: var(--el-text-color-placeholder); margin-left: 12px; }
-.muted { color: var(--el-text-color-secondary); font-size: 14px; }
+.tip { font-size: 12px; color: var(--sg-text-muted, #909399); margin-left: 12px; }
+.muted { color: var(--sg-text-muted, #909399); font-size: 14px; }
 .yaml-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .yaml-editor :deep(textarea) {
-  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 13px; line-height: 1.6; tab-size: 2; background: #fafafa; color: #24292f;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px; line-height: 1.6; tab-size: 2; background: #fafafa; color: var(--sg-text, #303133);
 }
 </style>

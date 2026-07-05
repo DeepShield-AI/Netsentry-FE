@@ -351,29 +351,29 @@ onBeforeUnmount(() => {
 <style scoped>
 .kpi-row { margin-bottom: 14px; }
 .body-row { margin-bottom: 14px; }
-.card-title { font-weight: 600; }
-.empty-hist { padding: 20px 0; text-align: center; }
+.card-title { font-weight: 600; color: var(--sg-text, #303133); }
+.empty-hist { padding: 20px 0; text-align: center; color: var(--sg-text-muted, #909399); }
 
-.health-badge { border-left: 4px solid #ddd; }
-.health-badge.badge-ok { border-left-color: #22c55e; }
-.health-badge.badge-degraded { border-left-color: #f59e0b; }
-.health-badge.badge-critical { border-left-color: #ef4444; }
+.health-badge { border-left: 4px solid #e8e8e8; }
+.health-badge.badge-ok { border-left-color: #52c41a; }
+.health-badge.badge-degraded { border-left-color: #faad14; }
+.health-badge.badge-critical { border-left-color: #ff4d4f; }
 
 .badge-inner { display: flex; align-items: center; gap: 12px; }
-.badge-label { font-size: 12px; color: #666; }
+.badge-label { font-size: 12px; color: var(--sg-text-muted, #909399); }
 .badge-value { font-size: 18px; font-weight: 700; }
-.badge-ok .badge-value { color: #22c55e; }
-.badge-degraded .badge-value { color: #f59e0b; }
-.badge-critical .badge-value { color: #ef4444; }
+.badge-ok .badge-value { color: #52c41a; }
+.badge-degraded .badge-value { color: #faad14; }
+.badge-critical .badge-value { color: #ff4d4f; }
 
 .badge-reasons { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 .reason-tag {
   display: inline-block; font-size: 11px; padding: 1px 6px;
-  border-radius: 3px; background: rgba(245, 158, 11, 0.12);
-  color: #b45309; line-height: 1.5;
+  border-radius: 3px; background: rgba(250, 173, 20, 0.1);
+  color: #d48806; line-height: 1.5;
 }
-.badge-critical .reason-tag { background: rgba(239, 68, 68, 0.12); color: #b91c1c; }
+.badge-critical .reason-tag { background: rgba(255, 77, 79, 0.1); color: #cf1322; }
 
-.text-danger { color: #ef4444; font-weight: 600; }
-.text-warning { color: #f59e0b; font-weight: 600; }
+.text-danger { color: #ff4d4f; font-weight: 600; }
+.text-warning { color: #faad14; font-weight: 600; }
 </style>

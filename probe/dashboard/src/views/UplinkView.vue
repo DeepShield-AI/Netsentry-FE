@@ -341,10 +341,10 @@ export default {}
   border: none;
 }
 .status-banner.connected {
-  border-left: 4px solid #22c55e;
+  border-left: 4px solid var(--sg-success, #52c41a);
 }
 .status-banner.disconnected {
-  border-left: 4px solid #ef4444;
+  border-left: 4px solid var(--sg-danger, #ff4d4f);
 }
 .banner-inner {
   display: flex;
@@ -355,12 +355,13 @@ export default {}
   flex: 1;
 }
 .banner-title {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
+  color: var(--sg-text, #303133);
 }
 .banner-sub {
   font-size: 13px;
-  color: var(--el-text-color-secondary);
+  color: var(--sg-text-muted, #909399);
   margin-top: 4px;
 }
 .banner-actions {
@@ -377,7 +378,7 @@ export default {}
 }
 .kpi-label {
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--sg-text-muted, #909399);
 }
 .kpi-value {
   font-size: 28px;
@@ -391,24 +392,24 @@ export default {}
 }
 .kpi-error {
   font-size: 11px;
-  color: #ef4444;
+  color: var(--sg-danger, #ff4d4f);
   margin-top: 4px;
   word-break: break-all;
 }
 .text-danger {
-  color: #ef4444;
+  color: var(--sg-danger, #ff4d4f);
 }
 .text-success {
-  color: #22c55e;
+  color: var(--sg-success, #52c41a);
 }
 .text-warning {
-  color: #d97706;
+  color: #faad14;
 }
 .text-muted {
-  color: var(--el-text-color-secondary);
+  color: var(--sg-text-muted, #909399);
 }
 .mono {
-  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .xs {
   font-size: 11px;
@@ -418,9 +419,9 @@ export default {}
   margin-bottom: 16px;
 }
 .server-link {
-  color: var(--el-color-primary);
+  color: var(--sg-brand, #409eff);
   text-decoration: none;
-  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .server-link:hover {
   text-decoration: underline;
