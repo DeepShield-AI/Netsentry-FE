@@ -425,17 +425,17 @@ var uplinkStripFields = map[string]bool{
 	"payload_size":  true,
 	"request_size":  true,
 	"response_size": true,
-	"response_ips":  true,
-	"server_port":   true,
-	"client_port":   true,
-	"rcode":         true,
-	"txid":          true,
-	"ndpi_risk":     true,
-	"ndpi_final":    true,
-	"rule_id":       true,
-	"packet_count":  true,
-	"bytes_count":   true,
-	"duration_ms":   true,
+	// "response_ips" removed — server needs Array(String), handled in MarshalRow
+	"server_port":  true,
+	"client_port":  true,
+	"rcode":        true,
+	"txid":         true,
+	"ndpi_risk":    true,
+	"ndpi_final":   true,
+	"rule_id":      true,
+	"packet_count": true,
+	"bytes_count":  true,
+	"duration_ms":  true,
 }
 
 // MarshalRow converts a Go struct to a map[string]any using JSON tags.
@@ -458,6 +458,12 @@ func MarshalRow(v any) map[string]any {
 	if err := dec.Decode(&m); err != nil {
 		return nil
 	}
+	// Ensure Array(String) fields are never nil (server ClickHouse rejects nil → Array).
+	for _, arrField := range []string{"response_ips"} {
+		if _, ok := m[arrField]; !ok {
+			m[arrField] = []string{}
+		}
+	}
 	for k, val := range m {
 		// Strip fields the server can't handle
 		if uplinkStripFields[k] {
@@ -469,8 +475,19 @@ func MarshalRow(v any) map[string]any {
 			b, _ := json.Marshal(val)
 			m[k] = string(b)
 		case []any:
-			b, _ := json.Marshal(val)
-			m[k] = string(b)
+			// Array(String) columns: convert []any → []string for ClickHouse driver.
+			if k == "response_ips" {
+				ss := make([]string, 0, len(v))
+				for _, elem := range v {
+					if s, ok := elem.(string); ok {
+						ss = append(ss, s)
+					}
+				}
+				m[k] = ss
+			} else {
+				b, _ := json.Marshal(val)
+				m[k] = string(b)
+			}
 		case json.Number:
 			// Prefer int64; for large unsigned values (flow_hash etc.) use
 			// uint64; fall back to float64 only for true decimals.
