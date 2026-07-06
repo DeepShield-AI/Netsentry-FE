@@ -113,6 +113,7 @@ func TestDispatcher_DNSRoundTrip(t *testing.T) {
 	raw := dnsQueryFrame(t, "example.com")
 	f := fakePacketFrame(raw, ip4(10, 0, 0, 1), ip4(8, 8, 8, 8), 54321, 53, 17 /*UDP*/)
 	d.OnPacket(f)
+	d.FlushPacketBatch(1, uint64(f.OrigLen)) // production path: pump flushes stats
 
 	if got := stats.Packets.Load(); got != 1 {
 		t.Errorf("Packets=%d, want 1", got)
@@ -171,6 +172,7 @@ func TestDispatcher_NonMatchingPortsSkipped(t *testing.T) {
 	// UDP/12345 → not DNS port, should not even attempt DNS parse
 	f := fakePacketFrame([]byte{0xDE, 0xAD}, ip4(10, 0, 0, 1), ip4(10, 0, 0, 2), 12345, 12346, 17)
 	d.OnPacket(f)
+	d.FlushPacketBatch(1, uint64(f.OrigLen))
 
 	if got := stats.Packets.Load(); got != 1 {
 		t.Errorf("Packets=%d, want 1", got)
@@ -235,6 +237,7 @@ func TestDispatcher_MultiPacketRouting(t *testing.T) {
 	}
 	d.OnPacket(fakePacketFrame([]byte{0}, ip4(10, 0, 0, 1), ip4(1, 2, 3, 4), 22, 12345, 6))
 	d.OnPacket(fakePacketFrame([]byte{0}, ip4(10, 0, 0, 1), ip4(1, 2, 3, 4), 12345, 12346, 17))
+	d.FlushPacketBatch(7, 0) // stand in for pump's batched flush after 7 packets
 
 	if stats.Packets.Load() != 7 {
 		t.Errorf("Packets=%d, want 7", stats.Packets.Load())

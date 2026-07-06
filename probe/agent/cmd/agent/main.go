@@ -371,7 +371,12 @@ func main() {
 	}
 	mazuEngine := mazu.NewEngine(mazuCfg)
 	dispatcher.SetMazuEngine(mazuEngine)
-	slog.Info("MAZU anomaly detection engine enabled", "window_sec", mazuCfg.GetMazuWindowSecFloat())
+	if cfg.Mazu.PacketSampleRate > 1 {
+		dispatcher.SetMazuSampleRate(cfg.Mazu.PacketSampleRate)
+	}
+	slog.Info("MAZU anomaly detection engine enabled",
+		"window_sec", mazuCfg.GetMazuWindowSecFloat(),
+		"packet_sample_rate", cfg.Mazu.PacketSampleRate)
 
 	// ─── Traffic statistics aggregator ──────────────────────────────────────
 	tsAgg := trafficstats.NewAggregator()

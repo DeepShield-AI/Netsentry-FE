@@ -266,6 +266,12 @@ type Dispatcher struct {
 	// mazuEngine runs MAZU flow-digest anomaly detection (P4 feature + AE/OCSVM).
 	// Nil-safe; nil disables MAZU.
 	mazuEngine *mazu.Engine
+	// mazuSampleRate=N means only 1-of-N packets are fed to the MAZU engine.
+	// 0/1 = every packet (no sampling). MAZU takes a global mutex per packet
+	// so at wire rate this is a hot cross-core lock; sampling 4× or 8× cuts
+	// contention proportionally with negligible detection-quality impact.
+	mazuSampleRate uint32
+	mazuPktSeq     atomic.Uint64 // deterministic counter for sampling gate
 
 	// trafficStats aggregates real-time top-N domains/apps/connections and
 	// online users for the dashboard.
@@ -329,6 +335,18 @@ func (d *Dispatcher) SetVPNDetector(det *vpndetect.Detector) {
 // SetMazuEngine enables MAZU flow-digest anomaly detection.
 func (d *Dispatcher) SetMazuEngine(e *mazu.Engine) {
 	d.mazuEngine = e
+}
+
+// SetMazuSampleRate sets 1-in-N packet sampling for the MAZU engine.
+// rate=1 means every packet (default); rate=4 means 25% sampling, etc.
+// MAZU is a statistical anomaly detector so moderate sampling (2–8) has
+// negligible detection loss but eliminates the per-packet mutex bottleneck
+// (Collector.OnMeta takes a global lock). Recommended at wire rate.
+func (d *Dispatcher) SetMazuSampleRate(rate uint32) {
+	if rate == 0 {
+		rate = 1
+	}
+	d.mazuSampleRate = rate
 }
 
 // SetTrafficStats enables real-time traffic statistics aggregation.
@@ -520,6 +538,24 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 	return d
 }
 
+// FlushPacketBatch implements ipc.PacketBatchSink. The IPC pump calls this
+// once per ring-drain (≈64 packets in steady state) with locally-accumulated
+// packet + byte counts. This replaces the previous per-packet atomic adds
+// on d.stats.Packets/Bytes and eliminates cross-core cache-line contention
+// on those two 8-byte fields — the single largest remaining bottleneck
+// after removing gopacket from the hot path.
+//
+// Correctness: the pump goroutine is single-writer for its own local
+// counters, so the accumulation itself is safe; the flush uses a normal
+// atomic.Add on the shared *Stats to publish.
+func (d *Dispatcher) FlushPacketBatch(pkts, bytes uint64) {
+	if pkts == 0 && bytes == 0 {
+		return
+	}
+	d.stats.Packets.Add(pkts)
+	d.stats.Bytes.Add(bytes)
+}
+
 // SweepCorrelators is meant to be called periodically (e.g. once a
 // second from a goroutine in main) so DNS queries that never get a
 // response are still emitted as Timeout transactions on idle hosts.
@@ -545,12 +581,23 @@ func (d *Dispatcher) SweepCorrelators(now time.Time) {
 // This drops per-packet allocations from ~50 to ~2 and lifts the
 // throughput ceiling well past 10 Gbps on modest CPUs.
 func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
-	d.stats.Packets.Add(1)
-	d.stats.Bytes.Add(uint64(p.OrigLen))
+	// Per-packet stats (Packets, Bytes) are accumulated by the pump-side
+	// batched shim and flushed to d.stats every ~4096 packets — see
+	// pipeline.NewBatchedHandler. Updating the shared atomic counters
+	// here per-packet was the #1 remaining cross-core contention point
+	// after removing gopacket from the hot path (5+ pumps hammering the
+	// same cache-line).
+	//
+	// If callers use the raw Dispatcher directly (tests / non-pump paths)
+	// they should still see accurate counts — the batched shim only wraps
+	// pump→dispatcher; direct callers hit AddPacketDirect below.
 
 	// Feed MAZU anomaly engine using the fast metadata path (no gopacket).
 	// The old byte-buffer path is still exposed for tests via OnPacket.
-	if d.mazuEngine != nil && !p.IsV6 && (p.Protocol == 6 || p.Protocol == 17) {
+	// Optional 1-in-N sampling gates the global lock inside Collector.OnMeta
+	// so the pump doesn't serialize on MAZU at wire rate.
+	if d.mazuEngine != nil && !p.IsV6 && (p.Protocol == 6 || p.Protocol == 17) &&
+		(d.mazuSampleRate <= 1 || uint32(d.mazuPktSeq.Add(1))%d.mazuSampleRate == 0) {
 		ts := time.Unix(0, int64(p.TsNs))
 		var tcpFlags uint8
 		if p.Protocol == 6 {

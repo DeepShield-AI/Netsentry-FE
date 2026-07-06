@@ -22,12 +22,46 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"netsentry/probe/agent/pkg/model"
 
 	"github.com/miekg/dns"
 )
+
+// dnsMsgPool recycles *dns.Msg objects across DNS parses on the hot path.
+// Each successful Unpack fills in Question/Answer/etc.; we clear those
+// fields on Put so the next Get returns a clean struct. The wire-level
+// Unpack allocates its own internal slices, which we can't pool without
+// forking miekg/dns — but the outer struct itself (~200 bytes) and its
+// slice headers are the dominant cost at DNS-heavy wire rates.
+var dnsMsgPool = sync.Pool{
+	New: func() any { return new(dns.Msg) },
+}
+
+func getDNSMsg() *dns.Msg {
+	m := dnsMsgPool.Get().(*dns.Msg)
+	// Best-effort reset — Unpack repopulates these but clearing avoids
+	// carrying garbage on the rare error path.
+	m.MsgHdr = dns.MsgHdr{}
+	m.Compress = false
+	m.Question = m.Question[:0]
+	m.Answer = m.Answer[:0]
+	m.Ns = m.Ns[:0]
+	m.Extra = m.Extra[:0]
+	return m
+}
+
+func putDNSMsg(m *dns.Msg) {
+	// Drop slice references so pooled Msg doesn't retain arbitrary RR
+	// objects across parses (would defeat GC of A/AAAA/CNAME etc.).
+	m.Question = nil
+	m.Answer = nil
+	m.Ns = nil
+	m.Extra = nil
+	dnsMsgPool.Put(m)
+}
 
 // ─── DNS ────────────────────────────────────────────────────────────────
 
@@ -38,7 +72,8 @@ func ParseDNSPayload(payload []byte, srcIP, dstIP string, srcPort, dstPort uint1
 	if len(payload) < 12 {
 		return nil, ErrNotDNS
 	}
-	msg := new(dns.Msg)
+	msg := getDNSMsg()
+	defer putDNSMsg(msg)
 	if err := msg.Unpack(payload); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrParseErr, err)
 	}
