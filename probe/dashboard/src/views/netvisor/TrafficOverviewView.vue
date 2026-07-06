@@ -294,8 +294,10 @@ async function refresh() {
 
     // Compute KPIs from latest sample
     const last = samples.length ? samples[samples.length - 1] : null
-    const upBps = last ? (last.bytes_out || 0) * 8 : 0
-    const downBps = last ? (last.bytes_in || 0) * 8 : 0
+    // Passive mirror: backend puts total observed bytes into bytes_in ("接收"),
+    // bytes_out stays 0 ("发送"). Charts labeled 接收/发送 must match.
+    const upBps = last ? (last.bytes_in || 0) * 8 : 0
+    const downBps = last ? (last.bytes_out || 0) * 8 : 0
     const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
 
     // Protocol proportions from recent-flows sample, scaled up to the true
@@ -337,8 +339,8 @@ async function refresh() {
     const xLabels = samples.map((s: any) => tsToLabel(s.ts))
     const BITS_PER_MBIT = 1e6
     // Convert bytes/s -> Mbps (bytes * 8 / 1e6) for chart series.
-    const upData = samples.map((s: any) => ((s.bytes_out || 0) * 8) / BITS_PER_MBIT)
-    const downData = samples.map((s: any) => ((s.bytes_in || 0) * 8) / BITS_PER_MBIT)
+    const upData = samples.map((s: any) => ((s.bytes_in || 0) * 8) / BITS_PER_MBIT)
+    const downData = samples.map((s: any) => ((s.bytes_out || 0) * 8) / BITS_PER_MBIT)
     const ppsData = samples.map((s: any) => (s.pkts_in || 0) + (s.pkts_out || 0))
     const totalMbpsData = samples.map((s: any) => (((s.bytes_in || 0) + (s.bytes_out || 0)) * 8) / BITS_PER_MBIT)
 
