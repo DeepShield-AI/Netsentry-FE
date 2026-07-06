@@ -381,6 +381,15 @@ func main() {
 	dispatcher.SetTrafficStats(tsAgg)
 	slog.Info("traffic statistics aggregator enabled")
 
+	// ─── Intel enricher (server-side threat intel, token-billed) ────────────
+	if uplinkManager.Client() != nil {
+		intelEnricher := intel.NewEnricher(uplinkManager.Client(), logger.With("component", "intel"))
+		dispatcher.SetIntelEnricher(intelEnricher)
+		slog.Info("intel enricher enabled (server-side, token-billed)")
+	} else {
+		slog.Info("intel enricher disabled (uplink not connected)")
+	}
+
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
 	reader := ipc.New(ipc.Config{
 		ShmDir:         effShmDir,
@@ -515,6 +524,8 @@ func main() {
 	mux.HandleFunc("/traffic/bandwidth", trafficBandwidthHandler(tsAgg))
 	// ─── MAZU anomaly detection status ──────────────────────────────────────
 	mux.HandleFunc("/mazu/status", mazuStatusHandler(mazuEngine))
+	// ─── Intel enrichment hits (token-billed server lookups) ─────────────────
+	mux.HandleFunc("/intel/hits", intelHitsHandler(dispatcher.IntelEnricher()))
 	// Full-traffic PCAP storage (written by the capture sidecar): stats,
 	// segment listing, and per-IP extraction/download.
 	mux.HandleFunc("/pcap/stats", pcapStatsHandler(cfg.PCAP.Dir))

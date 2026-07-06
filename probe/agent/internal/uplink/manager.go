@@ -342,6 +342,14 @@ func (m *Manager) Disconnect() error {
 }
 
 // Status returns the current uplink status for the dashboard.
+// Client returns the underlying uplink client (nil when disconnected).
+// Used by the intel enricher to query the server's threat intel API.
+func (m *Manager) Client() *Client {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.client
+}
+
 func (m *Manager) Status() UplinkStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()

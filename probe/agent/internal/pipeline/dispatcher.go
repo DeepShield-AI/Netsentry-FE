@@ -270,6 +270,10 @@ type Dispatcher struct {
 	// trafficStats aggregates real-time top-N domains/apps/connections and
 	// online users for the dashboard.
 	trafficStats *trafficstats.Aggregator
+
+	// intelEnricher queries the server's threat intel API (token-billed)
+	// to check IP/domain reputation. Nil-safe; nil disables.
+	intelEnricher *intel.Enricher
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -337,6 +341,14 @@ func (d *Dispatcher) MazuEngine() *mazu.Engine { return d.mazuEngine }
 
 // TrafficStats returns the traffic stats aggregator (may be nil).
 func (d *Dispatcher) TrafficStats() *trafficstats.Aggregator { return d.trafficStats }
+
+// SetIntelEnricher enables server-side threat intel enrichment (token-billed).
+func (d *Dispatcher) SetIntelEnricher(e *intel.Enricher) {
+	d.intelEnricher = e
+}
+
+// IntelEnricher returns the intel enricher (may be nil).
+func (d *Dispatcher) IntelEnricher() *intel.Enricher { return d.intelEnricher }
 
 // SweepDetectors is meant to be called periodically (e.g. once a second,
 // alongside SweepCorrelators) to age out stale tracker state and flush
@@ -607,6 +619,10 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				d.caches.DNS.Push(sess)
 				d.store.PushDNS(sess)
 				d.stats.DNSParsed.Add(1)
+				// Intel enrichment: check domain reputation (token-billed).
+				if d.intelEnricher != nil && sess.Domain != "" {
+					d.intelEnricher.LookupDomain(sess.Domain)
+				}
 				// Feed the correlator so paired query+response
 				// transactions land in the DNSTx ring with latency.
 				if d.dnsCorr != nil {
@@ -1124,6 +1140,15 @@ func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
 		d.caches.TLS.Push(s)
 		d.store.PushTLS(s)
 		d.stats.TLSParsed.Add(1)
+		// Intel enrichment: check SNI domain + server IP (token-billed).
+		if d.intelEnricher != nil {
+			if s.SNI != "" {
+				d.intelEnricher.LookupDomain(s.SNI)
+			}
+			if s.FiveTuple.DstIP != "" {
+				d.intelEnricher.LookupIP(s.FiveTuple.DstIP)
+			}
+		}
 	}
 	// 已经拿到 SNI/JA3/Cert，对 M1 来说这条半流的价值挖完了——停。
 	stream.MarkParsed()

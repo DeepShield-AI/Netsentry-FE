@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"siteguard/probe/agent/internal/anomaly/mazu"
+	"siteguard/probe/agent/internal/intel"
 	"siteguard/probe/agent/internal/trafficstats"
 )
 
@@ -66,6 +67,23 @@ func mazuStatusHandler(engine *mazu.Engine) http.HandlerFunc {
 		json.NewEncoder(w).Encode(map[string]any{
 			"enabled":      true,
 			"last_summary": engine.LastSummary(),
+		})
+	}
+}
+
+func intelHitsHandler(enricher *intel.Enricher) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if enricher == nil {
+			json.NewEncoder(w).Encode(map[string]any{
+				"enabled": false,
+				"hits":    []intel.IntelHit{},
+			})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"enabled": true,
+			"hits":    enricher.RecentHits(),
 		})
 	}
 }
