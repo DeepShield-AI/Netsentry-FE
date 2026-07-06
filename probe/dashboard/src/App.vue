@@ -6,7 +6,7 @@
         <img src="/favicon.svg" alt="" class="brand-icon" />
         <div class="brand-text">
           <div class="brand-name">NetSentry</div>
-          <div class="brand-sub">网络哨兵智能体</div>
+          <div class="brand-sub">网络智能哨兵</div>
         </div>
       </div>
 

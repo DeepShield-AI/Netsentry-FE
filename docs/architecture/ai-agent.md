@@ -1,4 +1,4 @@
-# NetSentry 网络哨兵 (LLM Agent)
+# NetSentry 网络智能哨兵 (LLM Agent)
 
 SiteGuard 内置 AI 安全分析智能体，通过 LLM Function Calling 自动调用探针工具函数，实现自然语言驱动的网络安全分析。
 

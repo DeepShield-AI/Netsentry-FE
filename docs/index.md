@@ -46,7 +46,7 @@
 - **全流量存储**：PCAP 段文件 + .idx 偏移索引 + 多机联邦提取
 - **实时分析**：L7 协议解析、告警引擎、异常检测、威胁情报匹配
 - **因果链分析**：攻击链路自动关联，横向移动检测
-- **NetSentry 网络哨兵**：16 工具 + LLM Function Calling，统一连接 DeepShield 大模型，SSE 流式输出，Token 审计计费
+- **NetSentry 网络智能哨兵**：16 工具 + LLM Function Calling，统一连接 DeepShield 大模型，SSE 流式输出，Token 审计计费
 - **ML 推理**：流特征异常检测，在线推理
 - **进程归因**：流量 → 进程 PID/名称自动映射（/proc baseline）
 - **Uplink**：探针 → DeepShield 大模型，WAL 断线重传，配置/定价心跳同步
@@ -59,7 +59,7 @@
 NIC → capture (Rust, AF_PACKET v3 + nDPI 4.12) → SHM ring → agent (Go)
        → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → ClickHouse
        → 全流量 PCAP 落盘（段轮转 + .idx 偏移索引）
-       → NetSentry 网络哨兵 (16 工具) → DeepShield 大模型
+       → NetSentry 网络智能哨兵 (16 工具) → DeepShield 大模型
        → Uplink（WAL 断线重传 + 配置/定价心跳）
        → HTTP API (:7080) → Dashboard (/ui/, 130+ 组件)
 
@@ -71,7 +71,7 @@ watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
 | 组件 | 端口 | 职责 |
 |------|------|------|
 | `siteguard-capture` | SHM IPC | 高速抓包 + nDPI + PCAP 写盘 |
-| `siteguard-agent` | `:7080` | L7 解析 + 告警 + NetSentry 网络哨兵 + ClickHouse + REST API + Dashboard |
+| `siteguard-agent` | `:7080` | L7 解析 + 告警 + NetSentry 网络智能哨兵 + ClickHouse + REST API + Dashboard |
 | `siteguard-watchdog` | `:7090` | 进程监控 + 自动重启 + 健康持久化 |
 
 ## 文档结构

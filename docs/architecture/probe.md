@@ -7,7 +7,7 @@
 | 进程 | 语言 | 路径 | 端口 | 状态 |
 |---|---|---|---|---|
 | `siteguard-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（AF_PACKET v3 + nDPI） |
-| `siteguard-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（NetSentry 网络哨兵 + 130+ 视图组件） |
+| `siteguard-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（NetSentry 网络智能哨兵 + 130+ 视图组件） |
 | `siteguard-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 健康持久化 + 自动重启） |
 | shared | Go | `shared/` | — | 公共库：统一配置加载 + 日志轮转 |
 | dashboard | Vue 3 | `dashboard/` | 由 agent 在 `/ui/` 托管 | ✅ 可运行 |
@@ -23,7 +23,7 @@
 NIC → capture (AF_PACKET v3 + nDPI 4.12, L2-L4) → SHM ring → agent
         → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → ClickHouse（可选；不可用则 Noop 内存 store）
         → 全流量 PCAP 落盘（段轮转 + .idx 偏移索引）
-        → NetSentry 网络哨兵（16 工具）→ DeepShield 大模型（统一推理）
+        → NetSentry 网络智能哨兵（16 工具）→ DeepShield 大模型（统一推理）
         → Uplink（WAL 断线重传 + 配置同步 + Token 定价心跳）
         → HTTP API (:7080) → dashboard (/ui/, 130+ 组件含 80 NetVisor 原生页面)
 
