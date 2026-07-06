@@ -325,6 +325,7 @@ Dashboard 为 Vue 3 + Element Plus SPA，通过 agent 内置的 `/ui/` 路由托
 | | Token 用量 | LLM Token 消耗统计（按用户、API Key 分组） |
 | | 配置管理 | YAML 编辑器、热重载 |
 | **AI 分析** | 智能助手 | 多会话聊天、可折叠侧边栏、思考过程展示、图表渲染 |
+| **NetVisor 集成** | 80 原生页面 | 流量/安全/审计/协议质量/流量分析/管理配置（无 iframe，独立运行） |
 
 ### 取证分析
 
@@ -357,7 +358,7 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | **capture** | Rust + AF_PACKET v3 + mmap | 零拷贝抓包，多线程 worker，IPC 背压自适应 |
 | **agent** | Go + net/http | L7 解析、告警引擎、REST API、自动调优 |
 | **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、健康数据写入 ClickHouse、告警 |
-| **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管，51 个视图组件 |
+| **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管，130+ 视图组件（含 80 个 NetVisor 原生页面） |
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
 | **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |

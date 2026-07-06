@@ -48,9 +48,10 @@
 - [ ] 告警接收（Kafka 消费）+ 写 ClickHouse
 
 ### Console (Vue 3)
-- [ ] 从 NetVisor 迁移 DashboardView / SessionsView / AlertRules
-- [ ] 实时流量看板
-- [ ] 告警列表 + 规则编辑
+- [x] 从 NetVisor 迁移 DashboardView / SessionsView / AlertRules
+- [x] 实时流量看板
+- [x] 告警列表 + 规则编辑
+- [x] NetVisor 全部 80 个仪表盘页面迁移为原生 Vue 组件（无 iframe）
 
 ### 部署
 - [ ] docker-compose 完整起栈

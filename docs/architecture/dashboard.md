@@ -28,8 +28,29 @@ Hash-routed (`createWebHashHistory`), lazy-loaded. Current nav:
 | `/ops/health`             | 运维管理 — 探针健康（CPU/内存/磁盘/网卡/进程状态/ClickHouse 状态） |
 | `/ops/database`           | 运维管理 — 数据库健康（ClickHouse 连通性/版本/表大小）           |
 | `/ops/storage`            | 运维管理 — 全流量存储状态（PCAP 磁盘用量/段文件数）             |
+| `/nv/*`                   | NetVisor 原生集成 — 80 个页面（详见下方）                         |
 
 > 旧路由 `/sessions`、`/transactions` 已重定向到新结构。
+
+### NetVisor 原生页面 (`/nv/*`)
+
+原 NetVisor 控制器的全部仪表盘页面已迁移为原生 Vue 组件，**不再使用 iframe 嵌入**，
+不依赖 NetVisor 控制器进程。所有 80 个页面通过 Vue Router 懒加载：
+
+| 分类 | 路由前缀 | 页面数 | 数据来源 |
+|------|----------|--------|----------|
+| 系统概况 | `/nv/traffic-overview` 等 | 6 | `/api/nv/*` 代理 + `/ndpi/named` |
+| 应用分析 | `/nv/app-analysis` | 1 | `/ndpi/named`（nDPI 协议分布） |
+| 安全态势 | `/nv/threat-intel` 等 | 8 | `/api/nv/api/threat-intel/*` + demo |
+| 行为审计 | `/nv/http-audit` 等 | 9 | ECharts 趋势图（demo 数据） |
+| 协议质量 | `/nv/pq-overview` 等 | 8 | ECharts 图表（demo 数据） |
+| 流量分析 | `/nv/ta-session-traffic` 等 | 13 | ECharts + 管理占位 |
+| 定向分析 | `/nv/da-virtual-link` 等 | 3 | ECharts + 管理占位 |
+| 对象管理 | `/nv/om-metadata` 等 | 13 | 管理配置页（开发中） |
+| 应用识别 | `/nv/ar-engine-params` 等 | 8 | 管理配置页（开发中） |
+| 系统维护 | `/nv/sm-storage-overview` 等 | 11 | 管理配置页（开发中） |
+
+组件位于 `src/views/netvisor/`，共享 API 工具在 `src/views/netvisor/api.ts`。
 
 ## Architecture
 
@@ -128,6 +149,17 @@ src/
 │   ├── OpsStorageHealthView.vue 运维 — 全流量存储
 │   ├── StatusView.vue          系统状态
 │   ├── ConfigView.vue          系统配置（下发）
+│   ├── netvisor/               NetVisor 原生集成（80 页面）
+│   │   ├── api.ts              共享 API 工具 (nvGet/nvPost/格式化)
+│   │   ├── TrafficOverviewView.vue   流量概况
+│   │   ├── AppAnalysisView.vue       应用分析（/ndpi/named）
+│   │   ├── PqOverviewView.vue        质量概况（ECharts）
+│   │   ├── PqKeyProtocolsView.vue    重点协议（ECharts）
+│   │   ├── ThreatIntelView.vue       威胁情报
+│   │   ├── SystemAlertsView.vue      系统告警
+│   │   ├── Http*AuditView.vue        行为审计（9 页面）
+│   │   ├── Sm*.vue / Om*.vue / Ar*.vue  管理配置（32 页面）
+│   │   └── ...                 其余页面
 │   └── AboutView.vue
 ├── App.vue             Sidebar + topbar shell
 └── main.ts             Bootstrap (Pinia / Router / Element Plus)
