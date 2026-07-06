@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"siteguard/probe/agent/internal/alert"
+	"siteguard/probe/agent/internal/anomaly/mazu"
 	"siteguard/probe/agent/internal/cache"
 	"siteguard/probe/agent/internal/causal"
 	"siteguard/probe/agent/internal/intel"
@@ -34,6 +35,7 @@ import (
 	"siteguard/probe/agent/internal/procattr"
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
+	"siteguard/probe/agent/internal/trafficstats"
 	"siteguard/probe/agent/internal/uplink"
 	"siteguard/probe/agent/internal/vpndetect"
 	"siteguard/probe/agent/pkg/model"
@@ -361,6 +363,24 @@ func main() {
 	slog.Info("VPN detection engine enabled", "behavioral", true)
 	slog.Info("flow filter", "enabled", cfg.FlowFilter.Enabled, "tcp_min_packets", cfg.FlowFilter.TCPMinPackets, "tcp_min_bytes", cfg.FlowFilter.TCPMinBytes, "ignore_ports", cfg.FlowFilter.IgnorePorts)
 
+	// ─── MAZU anomaly detection engine ──────────────────────────────────────
+	mazuCfg := &mazu.Config{
+		MazuWindowSec:    cfg.Mazu.WindowSec,
+		MazuSampleFlows:  cfg.Mazu.SampleFlows,
+		MazuDecayAlpha:   cfg.Mazu.DecayAlpha,
+		MazuPython:       cfg.Mazu.Python,
+		MazuDetectScript: cfg.Mazu.DetectScript,
+		MazuModelDir:     cfg.Mazu.ModelDir,
+	}
+	mazuEngine := mazu.NewEngine(mazuCfg)
+	dispatcher.SetMazuEngine(mazuEngine)
+	slog.Info("MAZU anomaly detection engine enabled", "window_sec", mazuCfg.GetMazuWindowSecFloat())
+
+	// ─── Traffic statistics aggregator ──────────────────────────────────────
+	tsAgg := trafficstats.NewAggregator()
+	dispatcher.SetTrafficStats(tsAgg)
+	slog.Info("traffic statistics aggregator enabled")
+
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
 	reader := ipc.New(ipc.Config{
 		ShmDir:         effShmDir,
@@ -487,6 +507,14 @@ func main() {
 	mux.HandleFunc("/insights/transactions", insightsHandler(chQuery))
 	mux.HandleFunc("/insights/overview", overviewStatsHandler(chQuery))
 	mux.HandleFunc("/store/stats", storeStatsHandler(st))
+	// ─── Traffic statistics endpoints ───────────────────────────────────────
+	mux.HandleFunc("/traffic/top-domains", trafficTopDomainsHandler(tsAgg))
+	mux.HandleFunc("/traffic/top-apps", trafficTopAppsHandler(tsAgg))
+	mux.HandleFunc("/traffic/top-connections", trafficTopConnectionsHandler(tsAgg))
+	mux.HandleFunc("/traffic/online-users", trafficOnlineUsersHandler(tsAgg))
+	mux.HandleFunc("/traffic/bandwidth", trafficBandwidthHandler(tsAgg))
+	// ─── MAZU anomaly detection status ──────────────────────────────────────
+	mux.HandleFunc("/mazu/status", mazuStatusHandler(mazuEngine))
 	// Full-traffic PCAP storage (written by the capture sidecar): stats,
 	// segment listing, and per-IP extraction/download.
 	mux.HandleFunc("/pcap/stats", pcapStatsHandler(cfg.PCAP.Dir))
@@ -821,6 +849,35 @@ func main() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP server error", "err", err)
 			os.Exit(1)
+		}
+	}()
+
+	// MAZU periodic window detection (every window_sec seconds).
+	go func() {
+		winSec := mazuCfg.GetMazuWindowSecFloat()
+		t := time.NewTicker(time.Duration(winSec * float64(time.Second)))
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				mazuEngine.RunWindow(ctx)
+			}
+		}
+	}()
+
+	// Traffic stats GC (every 60s, prune stale online users).
+	go func() {
+		t := time.NewTicker(60 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				tsAgg.GC()
+			}
 		}
 	}()
 

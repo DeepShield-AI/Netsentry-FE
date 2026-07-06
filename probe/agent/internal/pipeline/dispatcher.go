@@ -25,6 +25,7 @@ import (
 
 	"siteguard/probe/agent/internal/alert"
 	"siteguard/probe/agent/internal/anomaly"
+	"siteguard/probe/agent/internal/anomaly/mazu"
 	"siteguard/probe/agent/internal/cache"
 	"siteguard/probe/agent/internal/correlate"
 	"siteguard/probe/agent/internal/intel"
@@ -34,6 +35,7 @@ import (
 	"siteguard/probe/agent/internal/procattr"
 	"siteguard/probe/agent/internal/reassembly"
 	"siteguard/probe/agent/internal/store"
+	"siteguard/probe/agent/internal/trafficstats"
 	"siteguard/probe/agent/internal/vpndetect"
 	"siteguard/probe/agent/pkg/model"
 )
@@ -260,6 +262,14 @@ type Dispatcher struct {
 	// vpnDetector provides multi-signal VPN/proxy/anonymizer detection.
 	// Nil-safe; nil disables VPN detection.
 	vpnDetector *vpndetect.Detector
+
+	// mazuEngine runs MAZU flow-digest anomaly detection (P4 feature + AE/OCSVM).
+	// Nil-safe; nil disables MAZU.
+	mazuEngine *mazu.Engine
+
+	// trafficStats aggregates real-time top-N domains/apps/connections and
+	// online users for the dashboard.
+	trafficStats *trafficstats.Aggregator
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -311,6 +321,22 @@ func (d *Dispatcher) SetAnomalyDetectors(ps *anomaly.PortScanDetector, vb *anoma
 func (d *Dispatcher) SetVPNDetector(det *vpndetect.Detector) {
 	d.vpnDetector = det
 }
+
+// SetMazuEngine enables MAZU flow-digest anomaly detection.
+func (d *Dispatcher) SetMazuEngine(e *mazu.Engine) {
+	d.mazuEngine = e
+}
+
+// SetTrafficStats enables real-time traffic statistics aggregation.
+func (d *Dispatcher) SetTrafficStats(a *trafficstats.Aggregator) {
+	d.trafficStats = a
+}
+
+// MazuEngine returns the MAZU engine (may be nil).
+func (d *Dispatcher) MazuEngine() *mazu.Engine { return d.mazuEngine }
+
+// TrafficStats returns the traffic stats aggregator (may be nil).
+func (d *Dispatcher) TrafficStats() *trafficstats.Aggregator { return d.trafficStats }
 
 // SweepDetectors is meant to be called periodically (e.g. once a second,
 // alongside SweepCorrelators) to age out stale tracker state and flush
@@ -499,6 +525,11 @@ func (d *Dispatcher) SweepCorrelators(now time.Time) {
 func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	d.stats.Packets.Add(1)
 	d.stats.Bytes.Add(uint64(p.OrigLen))
+
+	// Feed MAZU anomaly engine (nil-safe, needs raw Ethernet frame).
+	if d.mazuEngine != nil && len(p.Bytes) > 0 {
+		d.mazuEngine.OnPacket(p.Bytes, time.Unix(0, int64(p.TsNs)))
+	}
 
 	// ── L2-only frames (ARP/LLDP/STP etc) — no flow table, push directly ──
 	// These go to the dedicated L2Events ring so they aren't overwritten
@@ -765,6 +796,19 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	// hold recent snapshots; older entries are naturally evicted.
 	if d.caches != nil && d.caches.Flows != nil {
 		d.caches.Flows.Push(flow)
+	}
+	// Feed real-time traffic statistics aggregator.
+	if d.trafficStats != nil {
+		if flow.Host != "" {
+			d.trafficStats.RecordDomain(flow.Host, flow.BytesCount, uint64(flow.PacketCount))
+		}
+		if app != "" {
+			d.trafficStats.RecordApp(string(app), flow.BytesCount, uint64(flow.PacketCount))
+		}
+		connKey := fmt.Sprintf("%s:%d→%s:%d", ft.SrcIP, ft.SrcPort, ft.DstIP, ft.DstPort)
+		d.trafficStats.RecordConnection(connKey, flow.BytesCount, uint64(flow.PacketCount))
+		d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", flow.BytesCount, uint64(flow.PacketCount))
+		d.trafficStats.RecordBandwidth(flow.BytesCount, 0, uint64(flow.PacketCount), 0)
 	}
 	// Persist the link-layer view of this flow into l2_frames (decoupled
 	// from session_flows). Noop store / disabled toggle = no-op.
