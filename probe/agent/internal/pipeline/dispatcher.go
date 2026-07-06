@@ -824,7 +824,10 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		connKey := fmt.Sprintf("%s:%d→%s:%d", ft.SrcIP, ft.SrcPort, ft.DstIP, ft.DstPort)
 		d.trafficStats.RecordConnection(connKey, flow.BytesCount, uint64(flow.PacketCount))
 		d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", flow.BytesCount, uint64(flow.PacketCount))
-		d.trafficStats.RecordBandwidth(flow.BytesCount, 0, uint64(flow.PacketCount), 0)
+		// NOTE: bandwidth timeline is driven by capture heartbeat deltas in
+		// OnHeartbeat() below — feeding per-flow totals here would dump the
+		// entire lifetime of a long flow into a single 1-second bucket and
+		// produce nonsensical Gbps spikes when big flows finalize.
 	}
 	// Persist the link-layer view of this flow into l2_frames (decoupled
 	// from session_flows). Noop store / disabled toggle = no-op.
@@ -1050,11 +1053,21 @@ func (d *Dispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
 		d.stats.workerPrevHb = make(map[uint32]workerHbSnap)
 	}
 	prev := d.stats.workerPrevHb[hb.WorkerID]
+	var dPkts, dBytes uint64
 	if hb.RxPackets >= prev.RxPackets {
-		d.stats.CaptureRxPackets.Add(hb.RxPackets - prev.RxPackets)
+		dPkts = hb.RxPackets - prev.RxPackets
+		d.stats.CaptureRxPackets.Add(dPkts)
 	}
 	if hb.RxBytes >= prev.RxBytes {
-		d.stats.CaptureRxBytes.Add(hb.RxBytes - prev.RxBytes)
+		dBytes = hb.RxBytes - prev.RxBytes
+		d.stats.CaptureRxBytes.Add(dBytes)
+	}
+	// Feed accurate per-heartbeat deltas into the rolling bandwidth timeline.
+	// Passive mirror-port taps don't have a meaningful "up vs down" split, so
+	// we deposit the total observed traffic into bytes_in (as "接收/观测").
+	// The UI displays this on the "接收" card; "发送" stays 0 for passive taps.
+	if d.trafficStats != nil && (dBytes > 0 || dPkts > 0) {
+		d.trafficStats.RecordBandwidth(dBytes, 0, dPkts, 0)
 	}
 	if hb.IPCPushed >= prev.IpcPushed {
 		d.stats.CaptureIpcPushed.Add(hb.IPCPushed - prev.IpcPushed)

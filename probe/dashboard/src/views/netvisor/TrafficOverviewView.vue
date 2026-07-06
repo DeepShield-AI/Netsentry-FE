@@ -16,11 +16,11 @@
               </div>
               <div class="to-stat-v2-body">
                 <div class="to-stat-v2-metric">
-                  <span class="to-stat-v2-key">上行</span>
+                  <span class="to-stat-v2-key">接收</span>
                   <span class="to-stat-v2-val" id="toUpstream">&mdash;</span>
                 </div>
                 <div class="to-stat-v2-metric">
-                  <span class="to-stat-v2-key">下行</span>
+                  <span class="to-stat-v2-key">发送</span>
                   <span class="to-stat-v2-val" id="toDownstream">&mdash;</span>
                 </div>
               </div>
@@ -76,7 +76,7 @@
                   <span class="to-stat-v2-val" id="toPpsValue">&mdash;</span>
                 </div>
                 <div class="to-stat-v2-metric">
-                  <span class="to-stat-v2-key">SYN ACK</span>
+                  <span class="to-stat-v2-key">包/流</span>
                   <span class="to-stat-v2-val" id="toSynAckValue">&mdash;</span>
                 </div>
               </div>
@@ -88,7 +88,7 @@
             <div class="to-chart-panel to-chart-panel-wide" data-chart="upstream">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
-                  <h3 class="to-panel-title">上行趋势</h3>
+                  <h3 class="to-panel-title">接收带宽趋势</h3>
                   <span class="to-panel-stats"></span>
                 </div>
                 <button type="button" class="to-panel-menu" title="更多" aria-label="更多">&#9776;</button>
@@ -131,7 +131,7 @@
             <div class="to-chart-panel to-chart-panel-wide" data-chart="downstream">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
-                  <h3 class="to-panel-title">下行趋势</h3>
+                  <h3 class="to-panel-title">发送带宽趋势</h3>
                   <span class="to-panel-stats"></span>
                 </div>
                 <button type="button" class="to-panel-menu" title="更多" aria-label="更多">&#9776;</button>
@@ -283,7 +283,8 @@ async function refresh() {
     const downBps = last ? (last.bytes_in || 0) * 8 : 0
     const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
 
-    // Protocol classification from flows
+    // Protocol proportions from recent-flows sample, scaled up to the true
+    // active-flow gauge so sub-counts sum to the headline "连接数".
     let tcpConns = 0, udpConns = 0, icmpConns = 0
     const srcIps = new Set<string>()
     flows.forEach((f: any) => {
@@ -293,19 +294,26 @@ async function refresh() {
       else if (proto.includes('ICMP')) icmpConns++
       if (f.five_tuple?.src_ip) srcIps.add(f.five_tuple.src_ip)
     })
-    const totalConns = statsResp?.capture_flow_count || flows.length
+    const totalConns = (statsResp as any)?.capture_flow_count || flows.length
+    const sample = tcpConns + udpConns + icmpConns
+    const scale = sample > 0 ? totalConns / sample : 0
+    const tcpScaled = Math.round(tcpConns * scale)
+    const udpScaled = Math.round(udpConns * scale)
+    const icmpScaled = Math.round(icmpConns * scale)
 
     // Update stat cards
     setText('toUpstream', fmtBps(upBps))
     setText('toDownstream', fmtBps(downBps))
     setText('toConnValue', fmtNum(totalConns))
-    setText('toConnTcp', fmtNum(tcpConns))
-    setText('toConnUdp', fmtNum(udpConns))
-    setText('toConnIcmp', fmtNum(icmpConns))
+    setText('toConnTcp', fmtNum(tcpScaled))
+    setText('toConnUdp', fmtNum(udpScaled))
+    setText('toConnIcmp', fmtNum(icmpScaled))
     setText('toUsersCurrent', fmtNum(srcIps.size))
     setText('toUsersPeak', fmtNum(Math.max(srcIps.size, 1)))
     setText('toPpsValue', fmtNum(pps))
-    setText('toSynAckValue', fmtNum(statsResp?.ndpi_classified || 0))
+    // ndpi_classified is a cumulative counter — showing it as "SYN ACK"
+    // instantaneous value is misleading. Show pkts/flow ratio instead.
+    setText('toSynAckValue', totalConns > 0 ? (pps / totalConns).toFixed(1) + ' p/s·flow' : '—')
 
     // Render charts
     charts.forEach(c => c.dispose())
