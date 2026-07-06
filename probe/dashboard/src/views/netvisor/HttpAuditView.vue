@@ -1,45 +1,10 @@
-<template>
-  <div class="nv-page">
-    <el-card shadow="never">
-      <template #header><div class="card-header"><span>HTTP审计</span>
-        <el-button size="small" :icon="Refresh" circle @click="load" :loading="loading" /></div></template>
-      <el-table :data="items" stripe size="small" max-height="600">
-        <el-table-column type="index" width="50" />
-        <el-table-column prop="method" label="方法" width="70" />
-        <el-table-column prop="host" label="Host" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="url" label="URL" min-width="240" show-overflow-tooltip />
-        <el-table-column prop="status" label="状态码" width="80" />
-        <el-table-column prop="src_ip" label="源IP" min-width="120" />
-        <el-table-column prop="dst_ip" label="目的IP" min-width="120" />
-        <el-table-column prop="time" label="时间" min-width="150" />
-      </el-table>
-    </el-card>
-  </div>
-</template>
-
+<template><AuditPage title="HTTP审计" :tabs="tabs" /></template>
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
-
-const loading = ref(false)
-const items = ref<any[]>([])
-
-async function load() {
-  loading.value = true
-  try {
-    const data = await fetch('/recent/http?n=200').then(r => r.json())
-    const arr: any[] = Array.isArray(data) ? data : []
-    items.value = arr.map(r => ({
-      method: r.method || 'GET', host: r.host || '', url: r.url || r.uri || '',
-      status: r.status_code || r.status || '', src_ip: r.src_ip || '', dst_ip: r.dst_ip || '',
-      time: r.timestamp ? new Date(r.timestamp).toLocaleString('zh-CN') : '',
-    }))
-  } catch { items.value = [] } finally { loading.value = false }
-}
-
-onMounted(load)
+import AuditPage, { type AuditTab } from './AuditPage.vue'
+const tabs: AuditTab[] = [
+  { key: 'diagnosis', label: 'HTTP诊断', columns: ['时间', 'MAC', '用户名称', '源IP', '目标IP', '域名', 'URL', '方法', '状态码', '错误类型', '响应时间(ms)', '链路'] },
+  { key: 'overview', label: 'HTTP概况', type: 'overview', chartTitle: 'HTTP 请求趋势', kpis: [{ label: '总请求数', value: '—' }, { label: '成功率', value: '—' }, { label: '平均响应', value: '—' }, { label: '错误请求', value: '—' }], miniTables: [{ title: '源IP', columns: ['源IP', '总请求数'] }, { title: '目标IP', columns: ['目标IP', '总请求数'] }, { title: '域名', columns: ['域名', '请求数'] }, { title: '状态码', columns: ['状态码', '次数'] }] },
+  { key: 'sessions', label: 'HTTP会话', columns: ['时间', 'MAC', 'MAC厂商', '用户名称', '源IP', '目标IP', '域名', 'URL', '方法', '状态码', '请求大小', '响应大小', '响应时间(ms)', 'User-Agent', 'Referer', '链路', '操作'] },
+  { key: 'url-stats', label: 'URL统计', columns: ['URL', '域名', '方法', '请求数', '成功数', '失败数', '总流量', '平均响应(ms)', '最近访问'] },
+]
 </script>
-
-<style scoped>
-.card-header { display: flex; align-items: center; justify-content: space-between; }
-</style>

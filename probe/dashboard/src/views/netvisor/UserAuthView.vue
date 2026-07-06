@@ -1,36 +1,8 @@
-<template>
-  <div class="nv-page">
-    <el-card shadow="never">
-      <template #header><div class="card-header"><span>用户认证审计</span></div></template>
-      <div ref="chartRef" class="chart-box" />
-    </el-card>
-  </div>
-</template>
-
+<template><AuditPage title="用户认证" :tabs="tabs" /></template>
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import * as echarts from 'echarts'
-
-const chartRef = ref<HTMLElement | null>(null)
-let chart: echarts.ECharts | null = null
-
-function render() {
-  if (!chartRef.value) return
-  if (!chart) chart = echarts.init(chartRef.value)
-  chart.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 50, right: 20, top: 20, bottom: 30 },
-    xAxis: { type: 'category', data: ['00:00','02:00','04:00','06:00','08:00','10:00','12:00','14:00','16:00','18:00','20:00','22:00'] },
-    yAxis: { type: 'value' },
-    series: [{ type: 'line', smooth: true, data: [25,8,3,5,45,68,72,85,65,52,38,22], areaStyle: { opacity: 0.15 }, itemStyle: { color: '#5470c6' } }]
-  })
-}
-
-onMounted(() => { render(); window.addEventListener('resize', () => chart?.resize()) })
-onBeforeUnmount(() => { chart?.dispose() })
+import AuditPage, { type AuditTab } from './AuditPage.vue'
+const tabs: AuditTab[] = [
+  { key: 'overview', label: '实时概况', type: 'overview', chartTitle: '用户认证趋势', kpis: [{ label: '在线用户', value: '—' }, { label: '登录成功', value: '—' }, { label: '登录失败', value: '—' }, { label: '认证方式数', value: '—' }], miniTables: [{ title: 'Top 用户', columns: ['用户名称', '登录次数'] }, { title: '登录来源IP', columns: ['用户IP', '登录次数'] }, { title: '日志类型分布', columns: ['日志类型', '次数'] }] },
+  { key: 'logs', label: '认证日志', columns: ['用户地址', 'MAC', 'MAC厂商', '用户名称', '日志类型', '认证方式', '结果', '链路', '操作时间'], filters: [{ label: '账号' }, { label: 'MAC' }, { label: '日志类型', kind: 'select' }, { label: '用户IP' }, { label: '链路', kind: 'select' }] },
+]
 </script>
-
-<style scoped>
-.card-header { display: flex; align-items: center; justify-content: space-between; }
-.chart-box { height: 400px; }
-</style>

@@ -1,36 +1,11 @@
-<template>
-  <div class="nv-page">
-    <el-card shadow="never">
-      <template #header><div class="card-header"><span>数据库审计</span></div></template>
-      <div ref="chartRef" class="chart-box" />
-    </el-card>
-  </div>
-</template>
-
+<template><AuditPage title="数据库审计" :tabs="tabs" /></template>
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import * as echarts from 'echarts'
-
-const chartRef = ref<HTMLElement | null>(null)
-let chart: echarts.ECharts | null = null
-
-function render() {
-  if (!chartRef.value) return
-  if (!chart) chart = echarts.init(chartRef.value)
-  chart.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 50, right: 20, top: 20, bottom: 30 },
-    xAxis: { type: 'category', data: ['00:00','02:00','04:00','06:00','08:00','10:00','12:00','14:00','16:00','18:00','20:00','22:00'] },
-    yAxis: { type: 'value' },
-    series: [{ type: 'line', smooth: true, data: [85,32,15,22,120,180,210,240,195,160,120,75], areaStyle: { opacity: 0.15 }, itemStyle: { color: '#5470c6' } }]
-  })
-}
-
-onMounted(() => { render(); window.addEventListener('resize', () => chart?.resize()) })
-onBeforeUnmount(() => { chart?.dispose() })
+import AuditPage, { type AuditTab } from './AuditPage.vue'
+const tabs: AuditTab[] = [
+  { key: 'realtime-sessions', label: '实时会话', columns: ['时间', 'MAC', '用户名称', '源IP', '数据库服务器', '端口', 'DB类型', '数据库名', '登录账号', 'SQL 语句', '影响行数', '响应时间(ms)', '状态', '链路', '操作'] },
+  { key: 'realtime-overview', label: '实时概况', type: 'overview', chartTitle: 'SQL 执行趋势', kpis: [{ label: '总 SQL 数', value: '—' }, { label: '慢 SQL', value: '—' }, { label: '错误 SQL', value: '—' }, { label: '连接数', value: '—' }], miniTables: [{ title: 'Top 数据库', columns: ['数据库', 'SQL 数'] }, { title: 'Top 账号', columns: ['账号', 'SQL 数'] }, { title: 'DB 类型分布', columns: ['类型', '会话数'] }] },
+  { key: 'history-sessions', label: '历史会话', columns: ['时间', 'MAC', '用户名称', '源IP', '数据库服务器', 'DB类型', '数据库名', '登录账号', 'SQL 语句', '影响行数', '响应时间(ms)', '状态', '链路', '操作'] },
+  { key: 'history-overview', label: '历史概况', type: 'overview', chartTitle: '历史 SQL 趋势', kpis: [{ label: '会话总数', value: '—' }, { label: '慢 SQL', value: '—' }, { label: '错误 SQL', value: '—' }, { label: '涉及数据库', value: '—' }], miniTables: [{ title: 'Top 数据库', columns: ['数据库', 'SQL 数'] }, { title: 'Top 账号', columns: ['账号', 'SQL 数'] }] },
+  { key: 'sql-analysis', label: 'SQL分析', columns: ['SQL 指纹', 'DB 类型', '数据库', '执行次数', '平均耗时(ms)', '最大耗时(ms)', '错误次数', '最近执行'] },
+]
 </script>
-
-<style scoped>
-.card-header { display: flex; align-items: center; justify-content: space-between; }
-.chart-box { height: 400px; }
-</style>
