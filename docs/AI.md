@@ -97,7 +97,7 @@ SiteGuard 探针内置 AI 安全分析智能体，基于 LLM Function Calling �
 
 ### 定价模型
 
-SiteGuard Token 定价由 DeepShield Server 集中管控，通过心跳自动下发到探针：
+SiteGuard Token 定价由 **DeepShield 大模型**集中管控，通过心跳自动下发到探针：
 
 ```
 实际价格 = 基准价格 × 倍率系数
@@ -127,11 +127,11 @@ SiteGuard Token 定价由 DeepShield Server 集中管控，通过心跳自动下
 
 ### 计费管理
 
-- 定价由 **DeepShield Server** 集中管控，通过心跳自动推送到探针
+- 定价由 **DeepShield 大模型**集中管控，通过心跳自动推送到探针
 - 支持运行时动态调整，无需重启探针
 - Dashboard 运维页面实时展示当前费率
 - Token 审计按用户和 API Key 分组统计
-- 探针本身不存储模型密钥，所有 LLM 请求经 Server 代理
+- 探针本身不存储模型密钥，所有 LLM 请求统一发送到 DeepShield 大模型
 
 ---
 
@@ -237,19 +237,18 @@ GET /api/chat/pricing
 
 ## 配置
 
-SiteGuard 探针通过 **DeepShield Server** 统一代理 LLM 请求，探针本身不直接连接大模型。
-所有 AI 配置由 Server 集中管控，通过心跳自动下发：
+SiteGuard 探针统一连接 **DeepShield 大模型**，探针本身不直接连接任何第三方模型。
+所有 AI 配置由 DeepShield 大模型集中管控，通过心跳自动下发：
 
 ```yaml
 # config/config.yaml
 llm:
   uplink_mode: true
-  # Server 端集中管控：模型选择、API Key、定价、速率限制
+  # DeepShield 大模型集中管控：推理、定价、速率限制
   # 探针无需配置模型端点或密钥
 ```
 
-Server 端通过心跳自动下发：
-- LLM 模型配置（模型选择、端点）
+DeepShield 大模型通过心跳自动下发：
 - Token 定价参数（倍率、基准价格）
 - 速率限制（RPM）
 - 超参数（超时、行数限制等）
@@ -273,26 +272,26 @@ Server 端通过心跳自动下发：
 
 ```
 ┌──────────────┐     SSE      ┌──────────────────────┐     HTTP/JSON     ┌─────────────────┐
-│  Dashboard   │ ◄──────────► │  siteguard-agent     │ ────────────────► │ DeepShield      │
-│  (Vue 3)     │  /api/chat   │  (Go, :7080)         │                   │ Server          │
-└──────────────┘              │                      │                   │  (LLM 代理)     │
-                              │  ┌─────────────────┐ │                   └─────────────────┘
-                              │  │ Tool Executor   │ │                            │
-                              │  │ ├─ ClickHouse   │ │                            ▼
-                              │  │ ├─ tshark       │ │                   ┌─────────────────┐
-                              │  │ ├─ Zeek         │ │                   │  LLM 大模型     │
-                              │  │ ├─ flowfeat     │ │                   └─────────────────┘
+│  Dashboard   │ ◄──────────► │  siteguard-agent     │ ────────────────► │  DeepShield     │
+│  (Vue 3)     │  /api/chat   │  (Go, :7080)         │                   │  大模型         │
+└──────────────┘              │                      │                   │                 │
+                              │  ┌─────────────────┐ │                   │  - 模型推理     │
+                              │  │ Tool Executor   │ │                   │  - 定价计费     │
+                              │  │ ├─ ClickHouse   │ │                   │  - 速率控制     │
+                              │  │ ├─ tshark       │ │                   │  - 密钥管理     │
+                              │  │ ├─ Zeek         │ │                   └─────────────────┘
+                              │  │ ├─ flowfeat     │ │
                               │  │ ├─ Python 沙箱  │ │
                               │  │ └─ ECharts 渲染 │ │
                               │  └─────────────────┘ │
                               └──────────────────────┘
 ```
 
-**关键设计**：探针不直接连接大模型，所有 LLM 请求通过 DeepShield Server 代理转发。
-Server 负责模型选择、密钥管理、定价计费和速率控制。
+**关键设计**：探针不直接连接第三方模型，所有 LLM 请求统一发送到 **DeepShield 大模型**。
+DeepShield 大模型负责推理、定价计费、速率控制和配置管理。
 
 ```
-Dashboard → Agent → DeepShield Server → LLM 大模型
+Dashboard → Agent → DeepShield 大模型
                          ↓
               定价/配置/速率限制 (心跳推送)
 ```
