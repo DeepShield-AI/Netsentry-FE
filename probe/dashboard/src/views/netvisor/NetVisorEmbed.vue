@@ -2,6 +2,7 @@
   <div class="nv-embed">
     <iframe
       ref="frame"
+      :key="pageName"
       :src="iframeSrc"
       class="nv-frame"
       frameborder="0"
@@ -16,7 +17,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick } from 'vue'
+import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Loading } from '@element-plus/icons-vue'
 
@@ -25,36 +26,27 @@ const frame = ref<HTMLIFrameElement | null>(null)
 const loading = ref(true)
 
 // Derive the NetVisor page name from the Vue route path.
-function currentPage(): string {
-  return route.path.replace(/^\/nv\//, '')
-}
+const pageName = computed(() => route.path.replace(/^\/nv\//, ''))
 
-// Iframe src includes hash for the initial page.
-// Use a static ref so it doesn't re-trigger on every route change.
-const iframeSrc = ref('/api/nv/#' + currentPage())
+// Iframe src is reactive — forces reload when navigating between /nv/* pages.
+const iframeSrc = computed(() => '/api/nv/#' + pageName.value)
 
 function onLoad() {
   loading.value = false
-  // Retry postMessage several times to handle JS init timing.
+  // Retry postMessage several times to handle JS init timing in the iframe.
   let n = 0
   const retry = () => {
     sendNav()
-    if (++n < 8) setTimeout(retry, 500)
+    if (++n < 10) setTimeout(retry, 300)
   }
-  setTimeout(retry, 200)
+  setTimeout(retry, 150)
 }
 
 function sendNav() {
-  const page = currentPage()
+  const page = pageName.value
   if (!page || !frame.value?.contentWindow) return
   frame.value.contentWindow.postMessage({ type: 'nv:navigate', page }, '*')
 }
-
-// When the route changes, send postMessage to switch pages in the iframe.
-watch(() => route.path, () => {
-  if (!route.path.startsWith('/nv/')) return
-  nextTick(() => sendNav())
-})
 </script>
 
 <style scoped>
