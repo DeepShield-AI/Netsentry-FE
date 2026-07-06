@@ -198,6 +198,181 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted, onBeforeUnmount } from 'vue'
+import * as echarts from 'echarts'
+
+let charts: echarts.ECharts[] = []
+let timer: any = null
+
+function fmtBps(n: number): string {
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + ' Gbps'
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + ' Mbps'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + ' Kbps'
+  return n.toFixed(0) + ' bps'
+}
+function fmtNum(n: number): string {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'
+  return String(Math.round(n))
+}
+function setText(id: string, text: string) {
+  const el = document.getElementById(id)
+  if (el) el.textContent = text
+}
+
+function tsToLabel(ts: string): string {
+  const d = new Date(ts)
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
+function renderAreaChart(container: HTMLElement, xData: string[], yData: number[], color: string) {
+  const c = echarts.init(container)
+  charts.push(c)
+  c.setOption({
+    tooltip: { trigger: 'axis' },
+    grid: { left: 55, right: 15, top: 15, bottom: 30 },
+    xAxis: { type: 'category', data: xData, axisLabel: { fontSize: 10, interval: Math.floor(xData.length / 6) } },
+    yAxis: { type: 'value', axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+    series: [{ type: 'line', data: yData, smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
+  })
+}
+
+function renderComboChart(container: HTMLElement, xData: string[], bpsData: number[], ppsData: number[]) {
+  const c = echarts.init(container)
+  charts.push(c)
+  c.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { data: ['带宽', '包速率'], top: 0, textStyle: { fontSize: 11 } },
+    grid: { left: 50, right: 50, top: 28, bottom: 30 },
+    xAxis: { type: 'category', data: xData, axisLabel: { fontSize: 9, interval: Math.floor(xData.length / 5) } },
+    yAxis: [
+      { type: 'value', name: 'bps', nameTextStyle: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+      { type: 'value', name: 'PPS', nameTextStyle: { fontSize: 10 }, splitLine: { show: false } },
+    ],
+    series: [
+      { name: '带宽', type: 'line', data: bpsData, smooth: true, symbol: 'none', areaStyle: { opacity: 0.2, color: '#fac858' }, itemStyle: { color: '#fac858' }, lineStyle: { width: 1.5 }, yAxisIndex: 0 },
+      { name: '包速率', type: 'bar', data: ppsData, itemStyle: { color: 'rgba(84,112,198,0.4)' }, barWidth: '40%', yAxisIndex: 1 },
+    ],
+  })
+}
+
+function renderPieChart(container: HTMLElement, data: { name: string; value: number }[]) {
+  const c = echarts.init(container)
+  charts.push(c)
+  c.setOption({
+    tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
+    series: [{ type: 'pie', radius: ['28%', '58%'], label: { fontSize: 10 }, data }],
+  })
+}
+
+async function refresh() {
+  try {
+    const [bwResp, statsResp, flowsResp] = await Promise.all([
+      fetch('/traffic/bandwidth?seconds=300').then(r => r.json()).catch(() => []),
+      fetch('/stats').then(r => r.json()).catch(() => ({})),
+      fetch('/recent/flows?n=500').then(r => r.json()).catch(() => ({ items: [] })),
+    ])
+
+    const samples: any[] = Array.isArray(bwResp) ? bwResp : []
+    const flows: any[] = Array.isArray(flowsResp) ? flowsResp : (flowsResp?.items || [])
+
+    // Compute KPIs from latest sample
+    const last = samples.length ? samples[samples.length - 1] : null
+    const upBps = last ? (last.bytes_out || 0) * 8 : 0
+    const downBps = last ? (last.bytes_in || 0) * 8 : 0
+    const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
+
+    // Protocol classification from flows
+    let tcpConns = 0, udpConns = 0, icmpConns = 0
+    const srcIps = new Set<string>()
+    flows.forEach((f: any) => {
+      const proto = (f.five_tuple?.protocol || f.protocol || '').toUpperCase()
+      if (proto === 'TCP' || proto === '6') tcpConns++
+      else if (proto === 'UDP' || proto === '17') udpConns++
+      else if (proto.includes('ICMP')) icmpConns++
+      if (f.five_tuple?.src_ip) srcIps.add(f.five_tuple.src_ip)
+    })
+    const totalConns = statsResp?.capture_flow_count || flows.length
+
+    // Update stat cards
+    setText('toUpstream', fmtBps(upBps))
+    setText('toDownstream', fmtBps(downBps))
+    setText('toConnValue', fmtNum(totalConns))
+    setText('toConnTcp', fmtNum(tcpConns))
+    setText('toConnUdp', fmtNum(udpConns))
+    setText('toConnIcmp', fmtNum(icmpConns))
+    setText('toUsersCurrent', fmtNum(srcIps.size))
+    setText('toUsersPeak', fmtNum(Math.max(srcIps.size, 1)))
+    setText('toPpsValue', fmtNum(pps))
+    setText('toSynAckValue', fmtNum(statsResp?.ndpi_classified || 0))
+
+    // Render charts
+    charts.forEach(c => c.dispose())
+    charts = []
+
+    const xLabels = samples.map((s: any) => tsToLabel(s.ts))
+    const upData = samples.map((s: any) => (s.bytes_out || 0) * 8)
+    const downData = samples.map((s: any) => (s.bytes_in || 0) * 8)
+    const ppsData = samples.map((s: any) => (s.pkts_in || 0) + (s.pkts_out || 0))
+    const totalBpsData = samples.map((s: any) => ((s.bytes_in || 0) + (s.bytes_out || 0)) * 8)
+
+    // 上行趋势
+    const upEl = document.querySelector('[data-chart="upstream"] .to-chart-plot-tall')
+    if (upEl && samples.length) renderAreaChart(upEl as HTMLElement, xLabels, upData, '#91cc75')
+
+    // 下行趋势
+    const downEl = document.querySelector('[data-chart="downstream"] .to-chart-plot-tall')
+    if (downEl && samples.length) renderAreaChart(downEl as HTMLElement, xLabels, downData, '#5470c6')
+
+    // 流量概况 combo
+    const comboEl = document.querySelector('[data-chart="overview"] .to-panel-chart-combo')
+    if (comboEl && samples.length) renderComboChart(comboEl as HTMLElement, xLabels, totalBpsData, ppsData)
+
+    // 连接趋势 (use PPS as proxy for connection activity)
+    const connEl = document.querySelector('[data-chart="connections"] .to-chart-plot-tall')
+    if (connEl && samples.length) renderAreaChart(connEl as HTMLElement, xLabels, ppsData, '#ee6666')
+
+    // 流量分布饼图
+    const trafficPieEl = document.querySelector('[data-chart="downstream"]')?.nextElementSibling?.querySelector('.to-pie-wrap')
+    if (trafficPieEl) {
+      renderPieChart(trafficPieEl as HTMLElement, [
+        { name: 'TCP', value: tcpConns || 1 },
+        { name: 'UDP', value: udpConns || 1 },
+        { name: 'ICMP', value: icmpConns || 1 },
+      ].filter(d => d.value > 0))
+    }
+
+    // 连接分布饼图 (by app protocol)
+    const connPieEl = document.querySelector('[data-chart="connections"]')?.nextElementSibling?.querySelector('.to-pie-wrap')
+    if (connPieEl) {
+      const appProtoMap = new Map<string, number>()
+      flows.forEach((f: any) => {
+        const app = f.app_proto || f.session_type || 'Other'
+        appProtoMap.set(app, (appProtoMap.get(app) || 0) + 1)
+      })
+      const pieData = [...appProtoMap.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([name, value]) => ({ name, value }))
+      if (pieData.length) renderPieChart(connPieEl as HTMLElement, pieData)
+    }
+  } catch (err) {
+    console.error('traffic-overview refresh failed', err)
+  }
+}
+
+function handleResize() { charts.forEach(c => c.resize()) }
+
+onMounted(() => {
+  refresh()
+  timer = setInterval(refresh, 3000)
+  window.addEventListener('resize', handleResize)
+})
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+  charts.forEach(c => c.dispose())
+  window.removeEventListener('resize', handleResize)
+})
 </script>
 
 <style scoped>
