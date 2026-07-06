@@ -150,7 +150,9 @@ type Range = 'realtime' | 'day' | 'week' | 'month'
 const activeRange = ref<Range>('realtime')
 const historyDisabled = ref(false) // CH not configured
 
-let charts: echarts.ECharts[] = []
+// Persist chart instances across refreshes; ECharts will diff + animate
+// data updates smoothly instead of flashing the whole panel each tick.
+const charts: Map<string, echarts.ECharts> = new Map()
 let timer: any = null
 
 function fmtNum(n: number): string {
@@ -167,15 +169,26 @@ function tsToLabel(ts: string): string {
   return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function renderAreaChart(container: HTMLElement, xData: string[], yData: number[], color: string) {
-  const c = echarts.init(container)
-  charts.push(c)
+function renderAreaChart(id: string, container: HTMLElement, xData: string[], yData: number[], color: string) {
+  let c = charts.get(id)
+  if (!c) {
+    c = echarts.init(container)
+    c.setOption({
+      animation: true,
+      animationDuration: 300,
+      animationDurationUpdate: 500,
+      animationEasingUpdate: 'cubicOut',
+      tooltip: { trigger: 'axis' },
+      grid: { left: 55, right: 15, top: 15, bottom: 30 },
+      xAxis: { type: 'category', data: [], axisLabel: { fontSize: 10 } },
+      yAxis: { type: 'value', axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+      series: [{ type: 'line', data: [], smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
+    })
+    charts.set(id, c)
+  }
   c.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 55, right: 15, top: 15, bottom: 30 },
-    xAxis: { type: 'category', data: xData, axisLabel: { fontSize: 10, interval: Math.floor(xData.length / 6) } },
-    yAxis: { type: 'value', axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
-    series: [{ type: 'line', data: yData, smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
+    xAxis: { data: xData, axisLabel: { interval: Math.floor(xData.length / 6) } },
+    series: [{ data: yData }],
   })
 }
 
@@ -253,29 +266,23 @@ async function refresh() {
     pushSeries(newConnSeries, nowLabel, newConnRate)
     pushSeries(ppsSeries, nowLabel, netPps)
 
-    // Render charts
-    charts.forEach(c => c.dispose())
-    charts = []
-
+    // Render charts (incremental — no dispose, ECharts diffs data & animates)
     const bwLabels = samples.map((x: any) => tsToLabel(x.ts))
     const bwPps = samples.map((x: any) => (x.pkts_in || 0) + (x.pkts_out || 0))
 
-    // 在线用户 chart (client-side buffer, refresh cadence = 3s)
     if (usersSeries.length) {
       const el = document.querySelector('[data-chart="online-users"] .to-chart-plot-tall')
-      if (el) renderAreaChart(el as HTMLElement, usersSeries.map(p => p.t), usersSeries.map(p => p.v), '#5470c6')
+      if (el) renderAreaChart('online-users', el as HTMLElement, usersSeries.map(p => p.t), usersSeries.map(p => p.v), '#5470c6')
     }
-    // 连接新建 chart (client-side buffer of flow-count delta rate)
     if (newConnSeries.length) {
       const el = document.querySelector('[data-chart="new-connections"] .to-chart-plot-tall')
-      if (el) renderAreaChart(el as HTMLElement, newConnSeries.map(p => p.t), newConnSeries.map(p => p.v), '#91cc75')
+      if (el) renderAreaChart('new-connections', el as HTMLElement, newConnSeries.map(p => p.t), newConnSeries.map(p => p.v), '#91cc75')
     }
-    // 网络PPS chart (prefer backend 300s buffer if available, else client buffer)
     {
       const el = document.querySelector('[data-chart="network-pps"] .to-chart-plot-tall')
       if (el) {
-        if (samples.length) renderAreaChart(el as HTMLElement, bwLabels, bwPps, '#fac858')
-        else if (ppsSeries.length) renderAreaChart(el as HTMLElement, ppsSeries.map(p => p.t), ppsSeries.map(p => p.v), '#fac858')
+        if (samples.length) renderAreaChart('network-pps', el as HTMLElement, bwLabels, bwPps, '#fac858')
+        else if (ppsSeries.length) renderAreaChart('network-pps', el as HTMLElement, ppsSeries.map(p => p.t), ppsSeries.map(p => p.v), '#fac858')
       }
     }
     // SYN / SYNACK panels: no data source in this build.
@@ -323,16 +330,13 @@ async function refreshHistory(range: 'day' | 'week' | 'month') {
     setText('siSynPpsCurrent', 'N/A')
     setText('siSynAckPpsCurrent', 'N/A')
 
-    charts.forEach(c => c.dispose())
-    charts = []
-
     if (items.length) {
       const uEl = document.querySelector('[data-chart="online-users"] .to-chart-plot-tall')
-      if (uEl) renderAreaChart(uEl as HTMLElement, labels, usersData, '#5470c6')
+      if (uEl) renderAreaChart('online-users', uEl as HTMLElement, labels, usersData, '#5470c6')
       const cEl = document.querySelector('[data-chart="new-connections"] .to-chart-plot-tall')
-      if (cEl) renderAreaChart(cEl as HTMLElement, labels, newConnData, '#91cc75')
+      if (cEl) renderAreaChart('new-connections', cEl as HTMLElement, labels, newConnData, '#91cc75')
       const pEl = document.querySelector('[data-chart="network-pps"] .to-chart-plot-tall')
-      if (pEl) renderAreaChart(pEl as HTMLElement, labels, ppsData, '#fac858')
+      if (pEl) renderAreaChart('network-pps', pEl as HTMLElement, labels, ppsData, '#fac858')
     }
     for (const key of ['syn-pps', 'syn-ack-pps']) {
       const el = document.querySelector(`[data-chart="${key}"] .to-chart-plot-tall`)
@@ -353,10 +357,13 @@ function tick() {
 
 function handleResize() { charts.forEach(c => c.resize()) }
 
-// When range changes, refresh immediately and adjust polling cadence
-// (realtime = 3s, day = 30s, week/month = 5min).
+// When range changes, dispose all live charts (x-axis semantics differ so
+// they need to be re-initialised from scratch), then refresh immediately
+// and adjust polling cadence (realtime = 3s, day = 30s, week/month = 5min).
 watch(activeRange, (r) => {
   if (timer) clearInterval(timer)
+  charts.forEach(c => c.dispose())
+  charts.clear()
   tick()
   const cadence = r === 'realtime' ? 3000 : r === 'day' ? 30_000 : 5 * 60_000
   timer = setInterval(tick, cadence)
@@ -370,6 +377,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
   charts.forEach(c => c.dispose())
+  charts.clear()
   window.removeEventListener('resize', handleResize)
 })
 </script>

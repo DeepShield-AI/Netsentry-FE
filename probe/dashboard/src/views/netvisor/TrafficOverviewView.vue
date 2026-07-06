@@ -202,7 +202,10 @@ import { onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
 import { api } from '@/api/client'
 
-let charts: echarts.ECharts[] = []
+// Keep chart instances alive across refreshes so ECharts can diff & animate
+// incrementally (smooth line sliding, bars fading in) instead of the whole
+// panel flashing on every tick. Keyed by a stable chart id.
+const charts: Map<string, echarts.ECharts> = new Map()
 let timer: any = null
 
 function fmtBps(n: number): string {
@@ -226,17 +229,32 @@ function tsToLabel(ts: string): string {
   return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function renderAreaChart(container: HTMLElement, xData: string[], yData: number[], color: string, unit = '') {
-  const c = echarts.init(container)
-  charts.push(c)
+// Get-or-init an ECharts instance keyed by id. First call installs the
+// full option (axes, styles, animation config); subsequent calls only push
+// new data via setOption which triggers ECharts' internal diff/animation.
+function getChart(id: string, container: HTMLElement, baseOption: any): echarts.ECharts {
+  let c = charts.get(id)
+  if (!c) {
+    c = echarts.init(container)
+    c.setOption(baseOption)
+    charts.set(id, c)
+  }
+  return c
+}
+
+function upsertAreaChart(id: string, container: HTMLElement, xData: string[], yData: number[], color: string, unit = '') {
   const isMbps = unit === 'Mbps'
-  c.setOption({
+  const c = getChart(id, container, {
+    animation: true,
+    animationDuration: 300,
+    animationDurationUpdate: 500,
+    animationEasingUpdate: 'cubicOut',
     tooltip: {
       trigger: 'axis',
       valueFormatter: (v: any) => (isMbps ? Number(v).toFixed(2) + ' Mbps' : String(v)),
     },
     grid: { left: 55, right: 15, top: 15, bottom: 30 },
-    xAxis: { type: 'category', data: xData, axisLabel: { fontSize: 10, interval: Math.floor(xData.length / 6) } },
+    xAxis: { type: 'category', data: [], axisLabel: { fontSize: 10 } },
     yAxis: {
       type: 'value',
       axisLabel: {
@@ -245,18 +263,25 @@ function renderAreaChart(container: HTMLElement, xData: string[], yData: number[
       },
       splitLine: { lineStyle: { type: 'dashed' } },
     },
-    series: [{ type: 'line', data: yData, smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
+    series: [{ type: 'line', data: [], smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
+  })
+  // Only push the changing bits so ECharts animates the transition.
+  c.setOption({
+    xAxis: { data: xData, axisLabel: { interval: Math.floor(xData.length / 6) } },
+    series: [{ data: yData }],
   })
 }
 
-function renderComboChart(container: HTMLElement, xData: string[], bpsData: number[], ppsData: number[]) {
-  const c = echarts.init(container)
-  charts.push(c)
-  c.setOption({
+function upsertComboChart(id: string, container: HTMLElement, xData: string[], bpsData: number[], ppsData: number[]) {
+  const c = getChart(id, container, {
+    animation: true,
+    animationDuration: 300,
+    animationDurationUpdate: 500,
+    animationEasingUpdate: 'cubicOut',
     tooltip: { trigger: 'axis' },
     legend: { data: ['带宽', '包速率'], top: 0, textStyle: { fontSize: 11 } },
     grid: { left: 50, right: 50, top: 28, bottom: 30 },
-    xAxis: { type: 'category', data: xData, axisLabel: { fontSize: 9, interval: Math.floor(xData.length / 5) } },
+    xAxis: { type: 'category', data: [], axisLabel: { fontSize: 9 } },
     yAxis: [
       {
         type: 'value', name: 'Mbps', nameTextStyle: { fontSize: 10 },
@@ -266,19 +291,24 @@ function renderComboChart(container: HTMLElement, xData: string[], bpsData: numb
       { type: 'value', name: 'PPS', nameTextStyle: { fontSize: 10 }, splitLine: { show: false } },
     ],
     series: [
-      { name: '带宽', type: 'line', data: bpsData, smooth: true, symbol: 'none', areaStyle: { opacity: 0.2, color: '#fac858' }, itemStyle: { color: '#fac858' }, lineStyle: { width: 1.5 }, yAxisIndex: 0 },
-      { name: '包速率', type: 'bar', data: ppsData, itemStyle: { color: 'rgba(84,112,198,0.4)' }, barWidth: '40%', yAxisIndex: 1 },
+      { name: '带宽', type: 'line', data: [], smooth: true, symbol: 'none', areaStyle: { opacity: 0.2, color: '#fac858' }, itemStyle: { color: '#fac858' }, lineStyle: { width: 1.5 }, yAxisIndex: 0 },
+      { name: '包速率', type: 'bar', data: [], itemStyle: { color: 'rgba(84,112,198,0.4)' }, barWidth: '40%', yAxisIndex: 1 },
     ],
+  })
+  c.setOption({
+    xAxis: { data: xData, axisLabel: { interval: Math.floor(xData.length / 5) } },
+    series: [{ data: bpsData }, { data: ppsData }],
   })
 }
 
-function renderPieChart(container: HTMLElement, data: { name: string; value: number }[]) {
-  const c = echarts.init(container)
-  charts.push(c)
-  c.setOption({
+function upsertPieChart(id: string, container: HTMLElement, data: { name: string; value: number }[]) {
+  const c = getChart(id, container, {
+    animation: true,
+    animationDurationUpdate: 500,
     tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
-    series: [{ type: 'pie', radius: ['28%', '58%'], label: { fontSize: 10 }, data }],
+    series: [{ type: 'pie', radius: ['28%', '58%'], label: { fontSize: 10 }, data: [] }],
   })
+  c.setOption({ series: [{ data }] })
 }
 
 async function refresh() {
@@ -334,43 +364,41 @@ async function refresh() {
     // instantaneous value is misleading. Show pkts/flow ratio instead.
     setText('toSynAckValue', totalConns > 0 ? (pps / totalConns).toFixed(1) + ' p/s·flow' : '—')
 
-    // Render charts
-    charts.forEach(c => c.dispose())
-    charts = []
-
+    // Render charts (incremental — no dispose/re-init, ECharts diffs the data)
     const xLabels = samples.map((s: any) => tsToLabel(s.ts))
     const BITS_PER_MBIT = 1e6
-    // Convert bytes/s -> Mbps (bytes * 8 / 1e6) for chart series.
     const ppsData = samples.map((s: any) => (s.pkts_in || 0) + (s.pkts_out || 0))
     const totalMbpsData = samples.map((s: any) => (((s.bytes_in || 0) + (s.bytes_out || 0)) * 8) / BITS_PER_MBIT)
 
-    // 带宽趋势 (Mbps)
-    const upEl = document.querySelector('[data-chart="upstream"] .to-chart-plot-tall')
-    if (upEl && samples.length) renderAreaChart(upEl as HTMLElement, xLabels, totalMbpsData, '#91cc75', 'Mbps')
+    if (samples.length) {
+      // 带宽趋势 (Mbps)
+      const upEl = document.querySelector('[data-chart="upstream"] .to-chart-plot-tall')
+      if (upEl) upsertAreaChart('bandwidth', upEl as HTMLElement, xLabels, totalMbpsData, '#91cc75', 'Mbps')
 
-    // 包速率趋势 (pps)
-    const downEl = document.querySelector('[data-chart="downstream"] .to-chart-plot-tall')
-    if (downEl && samples.length) renderAreaChart(downEl as HTMLElement, xLabels, ppsData, '#5470c6')
+      // 包速率趋势 (pps)
+      const downEl = document.querySelector('[data-chart="downstream"] .to-chart-plot-tall')
+      if (downEl) upsertAreaChart('pps', downEl as HTMLElement, xLabels, ppsData, '#5470c6')
 
-    // 流量概况 combo (Mbps + PPS)
-    const comboEl = document.querySelector('[data-chart="overview"] .to-panel-chart-combo')
-    if (comboEl && samples.length) renderComboChart(comboEl as HTMLElement, xLabels, totalMbpsData, ppsData)
+      // 流量概况 combo (Mbps + PPS)
+      const comboEl = document.querySelector('[data-chart="overview"] .to-panel-chart-combo')
+      if (comboEl) upsertComboChart('overview', comboEl as HTMLElement, xLabels, totalMbpsData, ppsData)
 
-    // 连接趋势 (use PPS as proxy for connection activity)
-    const connEl = document.querySelector('[data-chart="connections"] .to-chart-plot-tall')
-    if (connEl && samples.length) renderAreaChart(connEl as HTMLElement, xLabels, ppsData, '#ee6666')
+      // 连接趋势 (PPS proxy)
+      const connEl = document.querySelector('[data-chart="connections"] .to-chart-plot-tall')
+      if (connEl) upsertAreaChart('connections', connEl as HTMLElement, xLabels, ppsData, '#ee6666')
+    }
 
-    // 流量分布饼图
+    // 流量分布饼图 (proto mix)
     const trafficPieEl = document.querySelector('[data-chart="downstream"]')?.nextElementSibling?.querySelector('.to-pie-wrap')
     if (trafficPieEl) {
-      renderPieChart(trafficPieEl as HTMLElement, [
+      upsertPieChart('traffic-pie', trafficPieEl as HTMLElement, [
         { name: 'TCP', value: tcpConns || 1 },
         { name: 'UDP', value: udpConns || 1 },
         { name: 'ICMP', value: icmpConns || 1 },
       ].filter(d => d.value > 0))
     }
 
-    // 连接分布饼图 (by app protocol)
+    // 连接分布饼图 (app-proto mix)
     const connPieEl = document.querySelector('[data-chart="connections"]')?.nextElementSibling?.querySelector('.to-pie-wrap')
     if (connPieEl) {
       const appProtoMap = new Map<string, number>()
@@ -382,7 +410,7 @@ async function refresh() {
         .sort((a, b) => b[1] - a[1])
         .slice(0, 6)
         .map(([name, value]) => ({ name, value }))
-      if (pieData.length) renderPieChart(connPieEl as HTMLElement, pieData)
+      if (pieData.length) upsertPieChart('conn-pie', connPieEl as HTMLElement, pieData)
     }
   } catch (err) {
     console.error('traffic-overview refresh failed', err)
@@ -399,6 +427,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
   charts.forEach(c => c.dispose())
+  charts.clear()
   window.removeEventListener('resize', handleResize)
 })
 </script>
