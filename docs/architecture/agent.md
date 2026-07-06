@@ -14,9 +14,10 @@
 - **Uplink 上传**：WAL 断线重传 + 配置同步 + tee store（`internal/uplink/`）
 - **告警规则持久化**：SQLite rule store（`internal/alert/rule_store.go`）
 - **PCAP 段索引**：SQLite manifest store（`internal/manifest/sqlite.go`）
+- **AI 智能体**：LLM Function Calling（16 工具，三层架构），通过 DeepShield Server 代理 LLM 请求，SSE 流式输出，多会话管理，Token 审计计费
 - 批量写 ClickHouse（含历史查询 / janitor 清理）；ClickHouse 不可用时降级内存 Noop store
 - 全流量 PCAP 取证检索（按会话/IP 提取下载）
-- HTTP API + 内置托管探针仪表盘于 `/ui/`
+- HTTP API + 内置托管探针仪表盘于 `/ui/`（含 80 个 NetVisor 原生页面）
 
 🚧 **尚未实现（M2 目标）**：进程归属切 eBPF、与 Manager 的 gRPC 心跳/配置同步。
 
@@ -55,14 +56,20 @@ curl http://localhost:7080/stats
 /api/config                                       # 配置读取 / 下发
 /api/causal/chains                                # 因果链分析
 /api/alert/rules                                  # 告警规则管理
-/api/chat                                         # AI 智能体 (LLM Function Calling, 11 工具)
+/api/chat                                         # AI 智能体 (LLM Function Calling, 16 工具)
+/api/chat/history                                  # 多会话聊天历史管理
+/api/chat/audit                                    # Token 用量审计（按用户/API Key）
+/api/chat/pricing                                  # Token 定价信息
 /ui/                                              # 内置仪表盘（需 --ui-dir）
 ```
 
 ## 包结构（`internal/`，均已实现）
 
 ```
-cmd/agent/        main 入口 + HTTP handlers（config / history / pcap / media / causal / config_sync）
+cmd/agent/        main 入口 + HTTP handlers（config / history / pcap / media / causal / chat / config_sync）
+  chat_handlers.go   AI 智能体工具执行器（16 工具 + SSE 流式输出）
+  chat_history.go    多会话历史管理（JSON 持久化）
+  chat_audit.go      Token 用量审计 + 定价管理
 internal/
   ipc/            与 Rust capture 的 SHM IPC 读取
   parser/         L2-L7 协议解析（含 HTTP2、QUIC）
@@ -77,7 +84,7 @@ internal/
   procattr/       进程归因（/proc baseline → PID/名称映射）
   manifest/       PCAP 段索引 manifest（SQLite store + scanner）
   store/          ClickHouse 写入 / 批量 / 查询 / 历史 / janitor（+ Noop 降级）
-  uplink/         探针 → Server 数据上传（WAL + tee store + config sync + heartbeat）
+  uplink/         探针 → Server 数据上传（WAL + tee store + config sync + heartbeat + LLM 代理）
   zeek/           Zeek 批处理调度 + JSON 日志解析 + ClickHouse 入库
   cache/          内存环形缓冲（recent/* 数据源）
   api/            HTTP/对外接口辅助
@@ -85,6 +92,8 @@ internal/
 pkg/
   model/          公共数据类型
   bytesize/       字节大小解析
+
+tool/llm/           独立 Go 模块：16 个工具的 OpenAI Function Calling Schema + LLM API 类型 + Call()
 ```
 
 ## 路线图

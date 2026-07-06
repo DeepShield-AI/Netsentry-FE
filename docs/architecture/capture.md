@@ -23,7 +23,7 @@ cargo build --release
 
 ## 当前状态：M1 production path 已实现
 
-**AF_PACKET v3 + PACKET_FANOUT_CPU**，目标稳定 10Gbps。
+**AF_PACKET v3 + PACKET_FANOUT_CPU + nDPI 协议识别**，目标稳定 10Gbps。
 
 ### 实现完成
 
@@ -32,7 +32,9 @@ cargo build --release
 | 抓包内核接口 | `src/afpacket/mod.rs` | TPACKET_V3 mmap ring + FANOUT + 块/帧 RAII 迭代 |
 | L2-L4 解析 | `src/parser/mod.rs` | 零拷贝手写解析（ETH+VLAN+v4/v6+TCP/UDP/ICMP）+ FNV 流哈希 |
 | 流表 | `src/flow/mod.rs` | per-core hashbrown，惰性淘汰，drain 快照 |
+| nDPI 协议识别 | `src/ndpi/` | nDPI 4.12 FFI 调用，300+ 应用层协议分类 + 风险检测 |
 | IPC | `src/ipc/{ring,wire}.rs` | mmap SHM SPSC ring + 三种 frame（Packet/FlowSnapshot/Heartbeat） |
+| 全流量 PCAP | `src/storage/` | PCAP 段文件写入 + .idx 偏移索引 + janitor 回收 |
 | Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 ring + 写 IPC |
 | 控制面 | `src/main.rs` | tokio runtime + signal + 周期日志 + Prometheus exporter |
 | 配置 | `src/config.rs` | toml 加载 + 校验（运行时由 start.sh 从 config.yaml 生成） |
