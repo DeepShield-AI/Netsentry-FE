@@ -16,11 +16,11 @@
               </div>
               <div class="to-stat-v2-body">
                 <div class="to-stat-v2-metric">
-                  <span class="to-stat-v2-key">接收</span>
+                  <span class="to-stat-v2-key">当前</span>
                   <span class="to-stat-v2-val" id="toUpstream">&mdash;</span>
                 </div>
                 <div class="to-stat-v2-metric">
-                  <span class="to-stat-v2-key">发送</span>
+                  <span class="to-stat-v2-key">峰值</span>
                   <span class="to-stat-v2-val" id="toDownstream">&mdash;</span>
                 </div>
               </div>
@@ -88,7 +88,7 @@
             <div class="to-chart-panel to-chart-panel-wide" data-chart="upstream">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
-                  <h3 class="to-panel-title">接收带宽趋势</h3>
+                  <h3 class="to-panel-title">带宽趋势</h3>
                   <span class="to-panel-stats"></span>
                 </div>
                 <button type="button" class="to-panel-menu" title="更多" aria-label="更多">&#9776;</button>
@@ -131,14 +131,14 @@
             <div class="to-chart-panel to-chart-panel-wide" data-chart="downstream">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
-                  <h3 class="to-panel-title">发送带宽趋势</h3>
+                  <h3 class="to-panel-title">包速率趋势</h3>
                   <span class="to-panel-stats"></span>
                 </div>
                 <button type="button" class="to-panel-menu" title="更多" aria-label="更多">&#9776;</button>
               </div>
               <div class="to-cat-legend" aria-hidden="true"></div>
               <div class="to-panel-chart to-panel-chart-tall">
-                <span class="to-yunit-label">Mbps</span>
+                <span class="to-yunit-label">pps</span>
                 <div class="to-chart-plot to-chart-plot-tall">
                   <div class="to-chart-ylabels" aria-hidden="true"></div>
                   <svg class="to-chart-svg" aria-hidden="true"></svg>
@@ -294,10 +294,12 @@ async function refresh() {
 
     // Compute KPIs from latest sample
     const last = samples.length ? samples[samples.length - 1] : null
-    // Passive mirror: backend puts total observed bytes into bytes_in ("接收"),
-    // bytes_out stays 0 ("发送"). Charts labeled 接收/发送 must match.
-    const upBps = last ? (last.bytes_in || 0) * 8 : 0
-    const downBps = last ? (last.bytes_out || 0) * 8 : 0
+    // Passive mirror: capture only observes one aggregate stream, so we show
+    // 当前带宽 (latest sample) and 峰值 (max over the 5-minute window) instead
+    // of an artificial up/down split.
+    const bpsSeries = samples.map((s: any) => ((s.bytes_in || 0) + (s.bytes_out || 0)) * 8)
+    const curBps = last ? ((last.bytes_in || 0) + (last.bytes_out || 0)) * 8 : 0
+    const peakBps = bpsSeries.length ? Math.max(...bpsSeries) : 0
     const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
 
     // Protocol proportions from recent-flows sample, scaled up to the true
@@ -319,8 +321,8 @@ async function refresh() {
     const icmpScaled = Math.round(icmpConns * scale)
 
     // Update stat cards
-    setText('toUpstream', fmtBps(upBps))
-    setText('toDownstream', fmtBps(downBps))
+    setText('toUpstream', fmtBps(curBps))
+    setText('toDownstream', fmtBps(peakBps))
     setText('toConnValue', fmtNum(totalConns))
     setText('toConnTcp', fmtNum(tcpScaled))
     setText('toConnUdp', fmtNum(udpScaled))
@@ -339,18 +341,16 @@ async function refresh() {
     const xLabels = samples.map((s: any) => tsToLabel(s.ts))
     const BITS_PER_MBIT = 1e6
     // Convert bytes/s -> Mbps (bytes * 8 / 1e6) for chart series.
-    const upData = samples.map((s: any) => ((s.bytes_in || 0) * 8) / BITS_PER_MBIT)
-    const downData = samples.map((s: any) => ((s.bytes_out || 0) * 8) / BITS_PER_MBIT)
     const ppsData = samples.map((s: any) => (s.pkts_in || 0) + (s.pkts_out || 0))
     const totalMbpsData = samples.map((s: any) => (((s.bytes_in || 0) + (s.bytes_out || 0)) * 8) / BITS_PER_MBIT)
 
-    // 接收带宽趋势 (Mbps)
+    // 带宽趋势 (Mbps)
     const upEl = document.querySelector('[data-chart="upstream"] .to-chart-plot-tall')
-    if (upEl && samples.length) renderAreaChart(upEl as HTMLElement, xLabels, upData, '#91cc75', 'Mbps')
+    if (upEl && samples.length) renderAreaChart(upEl as HTMLElement, xLabels, totalMbpsData, '#91cc75', 'Mbps')
 
-    // 发送带宽趋势 (Mbps)
+    // 包速率趋势 (pps)
     const downEl = document.querySelector('[data-chart="downstream"] .to-chart-plot-tall')
-    if (downEl && samples.length) renderAreaChart(downEl as HTMLElement, xLabels, downData, '#5470c6', 'Mbps')
+    if (downEl && samples.length) renderAreaChart(downEl as HTMLElement, xLabels, ppsData, '#5470c6')
 
     // 流量概况 combo (Mbps + PPS)
     const comboEl = document.querySelector('[data-chart="overview"] .to-panel-chart-combo')
