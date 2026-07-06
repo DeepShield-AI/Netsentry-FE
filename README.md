@@ -11,12 +11,12 @@ SiteGuard/
 │
 ├── probe/                     # 探针主体
 │   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别，IPC 背压自适应
-│   ├── agent/                 # Go  — L7 解析、告警、ClickHouse 入库、REST API、Dashboard 托管
+│   ├── agent/                 # Go  — L7 解析、告警、AI 智能体、ClickHouse 入库、REST API、Dashboard 托管
 │   │   └── internal/
 │   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
 │   │       ├── correlate/     #   事务关联（DNS/HTTP 配对、TCP 连接追踪、TLS 握手）
 │   │       ├── alert/         #   告警引擎（规则告警 + IP/MAC 异常）
-│   │       ├── uplink/        #   DeepShield Server 数据上传（WAL 断线重传 + 配置同步）
+│   │       ├── uplink/        #   DeepShield 大模型对接（WAL 断线重传 + 配置同步 + LLM 推理代理）
 │   │       ├── causal/        #   因果链分析（攻击链路自动关联）
 │   │       ├── ipc/           #   POSIX SHM ring buffer 消费端
 │   │       └── ml/            #   ML 推理 (gRPC)
@@ -171,8 +171,8 @@ flowfeat:     # 流特征抽取（数值向量 → ML）
 zeek:         # 深度协议分析（conn/dns/http/ssl/files → 审计）
 watchdog:     # 进程监控、重启策略、系统告警阈值
 dashboard:    # 前端构建产物目录
-deepshield:    # 数据上传 (Server 对接、断线重传、配置同步)
-llm:          # AI 智能体 (LLM 端点 / uplink 代理模式)
+deepshield:    # DeepShield 大模型对接 (数据上传、断线重传、配置同步)
+llm:          # AI 智能体 (统一连接 DeepShield 大模型，uplink 模式)
 ```
 
 通过 Dashboard `/config` 页面修改配置后会自动重启生效。
@@ -288,7 +288,7 @@ log/
 | 端点 | 说明 |
 |------|------|
 | `GET /api/uplink/status` | 上传连接状态 |
-| `POST /api/uplink/connect` | 连接到 DeepShield Server |
+| `POST /api/uplink/connect` | 连接到 DeepShield 大模型 |
 | `POST /api/uplink/disconnect` | 断开连接 |
 | `GET /api/config/sync/status` | 配置同步状态 |
 | `POST /api/config/sync/trigger` | 手动触发配置同步 |
@@ -369,14 +369,14 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
 | **存储** | ClickHouse | 列式存储，行数保留策略，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + SPSC ring buffer | capture → agent 零拷贝传输，背压降级 + 热恢复 |
-| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：15 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析）|
-| **Uplink** | Go + WAL + gzip | 探针 → DeepShield Server 数据上传，断线重传，配置同步 |
+| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：16 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析），统一连接 DeepShield 大模型 |
+| **Uplink** | Go + WAL + gzip | 探针 → DeepShield 大模型，数据上传、断线重传、配置/定价心跳、LLM 推理代理 |
 | **PCAP 联邦** | Go | 多机 PCAP 提取：协调节点扇出到对等探针，合并下载 |
 | **自动调优** | Go | 硬件感知配置生成（NIC速率/CPU/SHM/磁盘 → 最优参数） |
 
 ## AI 智能体 (LLM Agent)
 
-内置安全分析智能体，通过 LLM Function Calling 自动调用 **15 个工具函数**（三层架构）：
+内置安全分析智能体，统一连接 **DeepShield 大模型**，通过 LLM Function Calling 自动调用 **16 个工具函数**（三层架构）：
 
 | 层次 | 工具 | 说明 |
 |------|------|------|
@@ -393,6 +393,7 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | PCAP 深度 | `analyze_pcap_tshark` | tshark 包级协议解析 |
 | PCAP 深度 | `analyze_pcap_flowfeat` | PcapPlusPlus 流特征提取 |
 | PCAP 深度 | `analyze_pcap_zeek` | Zeek 协议语义分析 |
+| 深度分析 | `execute_code` | Python 沙箱（数据处理/计算，30s 超时）|
 | 可视化 | `render_chart` | 生成 ECharts 图表（前端内联渲染） |
 
 **核心设计**：`query_clickhouse` 让 LLM 直接写 SQL 查 ClickHouse，一个工具覆盖无限查询场景（如按国家分组、时间段统计、多表 JOIN 等），无需为每种需求单独开发工具。
@@ -403,32 +404,31 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 
 - SSE 流式输出，实时展示思考过程和工具调用进度
 - 多会话管理 — 独立对话线程，服务端 JSON 持久化
-- Token 消耗审计 — 按用户和 API Key 分组统计
-- 支持 **直连模式** (agent 直调 LLM API) 和 **Uplink 代理模式** (经 Server 路由)
+- Token 消耗审计 — 按用户和 API Key 分组统计，定价由 DeepShield 大模型心跳下发
+- 速率限制 — 默认 30 RPM，由 DeepShield 大模型集中管控
 
 配置：
 ```yaml
 # config/config.yaml
 llm:
-  # 直连模式
-  endpoint: http://127.0.0.1:8080/v1
-  model: chat/smart/fast
-  api_key: ""
-  # 或 Uplink 代理模式（仅需一行）
-  # uplink_mode: true
+  uplink_mode: true
+  # DeepShield 大模型集中管控：推理、定价、速率限制
+  # 探针无需配置模型端点或密钥
 ```
 
-详见 [AI 智能体文档](docs/architecture/ai-agent.md)。
+详见 [AI 智能体文档](docs/architecture/ai-agent.md) 和 [AI 能力与计费](docs/AI.md)。
 
-## DeepShield Uplink (Server 对接)
+## DeepShield 大模型对接 (Uplink)
 
-探针支持与 DeepShield Server (DeepShield 中心平台) 对接，实现：
+探针统一连接 **DeepShield 大模型**，实现：
 
+- **LLM 推理代理** — AI 智能体的所有 LLM 请求统一通过 DeepShield 大模型推理
+- **Token 定价心跳** — 倍率、基准价格、速率限制由 DeepShield 大模型下发
 - **数据上传** — 按表配置上传策略 (`full` / `summary` / `sample_N` / `none`)，gzip 压缩
 - **断线重传** — 磁盘 WAL 缓冲，失败批次自动指数退避重试
-- **心跳注册** — 探针自动向 Server 注册，定期心跳
-- **配置同步** — Server 推送配置变更，探针热更新
-- **数据拉取** — Server 可反向查询探针数据 (`/api/query`)
+- **心跳注册** — 探针自动注册，定期心跳
+- **配置同步** — 推送配置变更，探针热更新
+- **数据拉取** — 可反向查询探针数据 (`/api/query`)
 - **Dashboard 管控** — 运维页面一键连接/断开，状态实时监控
 
 ```yaml
