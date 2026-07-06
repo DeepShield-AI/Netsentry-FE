@@ -769,3 +769,25 @@ ALTER TABLE netsentry.pcap_segments     ADD COLUMN IF NOT EXISTS org_id UInt16 D
 ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
 ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
 ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- 流量分钟级聚合（供 NetVisor 系统信息 / 流量概况 的 日/周/月 曲线）
+-- Agent 每 60 秒写入一行；日=raw 1min, 周=在查询侧再聚合到 15min,
+-- 月=聚合到 1h。TTL 90d 覆盖"月"tab 30 天窗口 + 缓冲。
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS netsentry.traffic_metrics_1m
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime,     -- 分钟起点 (Unix minute aligned)
+    avg_bps        UInt64,       -- 平均比特率 (bytes*8/60)
+    max_bps        UInt64,       -- 峰值 (每秒最大 * 8)
+    avg_pps        UInt64,       -- 平均包速率
+    max_pps        UInt64,       -- 峰值包速率
+    new_conns      UInt64,       -- 该分钟内 finalize 的 flow 数
+    online_users   UInt32        -- 该分钟内出现过的不同源 IP 数
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp)
+TTL toDateTime(timestamp) + INTERVAL 90 DAY;

@@ -54,6 +54,34 @@ func parseTxQuery(r *http.Request) store.TxQuery {
 	return q
 }
 
+// historyTrafficHandler serves time-bucketed rollups of bandwidth / PPS /
+// online-users / new-connections for the NetVisor "系统信息" and "流量概况"
+// pages. Query params: range=day|week|month (default day). Response:
+// {items:[{timestamp, avg_bps, max_bps, avg_pps, max_pps, new_conns, online_users}]}.
+// Returns 503 {disabled:true} when ClickHouse is off.
+func historyTrafficHandler(ch *store.ClickHouse, tenantID, probeID string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ch == nil {
+			chDisabled(w)
+			return
+		}
+		rng := r.URL.Query().Get("range")
+		switch rng {
+		case "day", "week", "month":
+		default:
+			rng = "day"
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		buckets, err := ch.QueryTrafficHistory(ctx, tenantID, probeID, rng)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"range": rng, "items": buckets, "count": len(buckets)})
+	}
+}
+
 // chDisabled is the standard 503 payload when /history or /insights are
 // hit on a Noop-store deployment. The dashboard checks `disabled` to hide
 // the "history" tab gracefully.

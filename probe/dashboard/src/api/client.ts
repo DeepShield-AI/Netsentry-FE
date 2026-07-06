@@ -158,6 +158,23 @@ export const api = {
     getJSON<Array<{ ip: string; mac?: string; bytes: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
       '/traffic/online-users',
     ),
+  // ClickHouse-backed day/week/month traffic rollup (avg/max bps+pps,
+  // new_conns, online_users per bucket). 503 {disabled:true} when CH is off.
+  historyTraffic: (range: 'day' | 'week' | 'month' = 'day') =>
+    getJSON<{
+      disabled?: boolean
+      range?: string
+      count?: number
+      items?: Array<{
+        timestamp: string
+        avg_bps: number
+        max_bps: number
+        avg_pps: number
+        max_pps: number
+        new_conns: number
+        online_users: number
+      }>
+    }>(`/history/traffic?range=${range}`),
   trafficBandwidth: (seconds = 300) =>
     getJSON<Array<{ ts: string; bytes_in: number; bytes_out: number; pkts_in: number; pkts_out: number }>>(
       `/traffic/bandwidth?seconds=${seconds}`,

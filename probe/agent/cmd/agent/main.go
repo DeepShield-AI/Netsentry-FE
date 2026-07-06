@@ -519,6 +519,9 @@ func main() {
 	mux.HandleFunc("/traffic/top-connections", trafficTopConnectionsHandler(tsAgg))
 	mux.HandleFunc("/traffic/online-users", trafficOnlineUsersHandler(tsAgg))
 	mux.HandleFunc("/traffic/bandwidth", trafficBandwidthHandler(tsAgg))
+	// Historical (ClickHouse-backed) day/week/month traffic metrics rollup.
+	// Returns 503 {disabled:true} when ClickHouse is off.
+	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))
 	// ─── MAZU anomaly detection status ──────────────────────────────────────
 	mux.HandleFunc("/mazu/status", mazuStatusHandler(mazuEngine))
 	// ─── Intel enrichment hits (token-billed server lookups) ─────────────────
@@ -914,6 +917,52 @@ func main() {
 			}
 		}
 	}()
+
+	// Persist per-minute traffic rollup rows to ClickHouse (traffic_metrics_1m)
+	// for the NetVisor 系统信息 / 流量概况 日/周/月 charts. Aligns to wall-
+	// clock minute boundaries so buckets stay stable across restarts.
+	if chQuery != nil {
+		go func() {
+			// Sleep until the next minute boundary so subsequent ticks fall
+			// on second-0 of each minute.
+			now := time.Now()
+			next := now.Truncate(time.Minute).Add(time.Minute)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Until(next)):
+			}
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			persistOnce := func(tick time.Time) {
+				metric := tsAgg.SnapshotMinute(tick.Add(-time.Minute).Truncate(time.Minute))
+				row := store.TrafficMetric1mRow{
+					Timestamp:   metric.Timestamp,
+					AvgBps:      metric.AvgBps,
+					MaxBps:      metric.MaxBps,
+					AvgPps:      metric.AvgPps,
+					MaxPps:      metric.MaxPps,
+					NewConns:    metric.NewConns,
+					OnlineUsers: metric.OnlineUsers,
+				}
+				pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				if err := chQuery.InsertTrafficMetric1m(pctx, cfg.Agent.TenantID, cfg.Agent.ProbeID, row); err != nil {
+					slog.Warn("traffic_metrics_1m: persist failed", "err", err)
+				}
+			}
+			persistOnce(next) // write the just-completed minute
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case tick := <-t.C:
+					persistOnce(tick)
+				}
+			}
+		}()
+		slog.Info("traffic_metrics_1m: minutely rollup persistence enabled")
+	}
 
 	// 周期 stats 日志
 	go statsLogger(ctx, stats)

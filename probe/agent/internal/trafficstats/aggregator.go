@@ -11,11 +11,11 @@ import (
 
 // TopEntry represents a single entry in a "top N" ranking.
 type TopEntry struct {
-	Key       string    `json:"key"`
-	Bytes     uint64    `json:"bytes"`
-	Packets   uint64    `json:"packets"`
-	Sessions  uint32    `json:"sessions"`
-	LastSeen  time.Time `json:"last_seen"`
+	Key      string    `json:"key"`
+	Bytes    uint64    `json:"bytes"`
+	Packets  uint64    `json:"packets"`
+	Sessions uint32    `json:"sessions"`
+	LastSeen time.Time `json:"last_seen"`
 }
 
 // OnlineUser represents a user/IP currently active on the network.
@@ -57,14 +57,33 @@ type Aggregator struct {
 	bwMaxSamples int
 
 	// Current second accumulator
-	curSecond  int64
-	curBytesIn uint64
+	curSecond   int64
+	curBytesIn  uint64
 	curBytesOut uint64
-	curPktsIn  uint64
-	curPktsOut uint64
+	curPktsIn   uint64
+	curPktsOut  uint64
 
 	// TTL for online users (default 5 min)
 	userTTL time.Duration
+
+	// Per-minute accumulator (drained by SnapshotMinute). Tracks distinct src
+	// IPs and finalized-flow count seen since the last snapshot so we can
+	// persist 1-minute rows to ClickHouse (traffic_metrics_1m).
+	minuteMu       sync.Mutex
+	minuteIPs      map[string]struct{}
+	minuteNewConns uint64
+}
+
+// MinuteMetric is a 1-minute rollup of bandwidth / PPS / flow / user metrics
+// (populated by SnapshotMinute; persisted to traffic_metrics_1m).
+type MinuteMetric struct {
+	Timestamp   time.Time // minute start (UTC-aligned by caller)
+	AvgBps      uint64
+	MaxBps      uint64
+	AvgPps      uint64
+	MaxPps      uint64
+	NewConns    uint64
+	OnlineUsers uint32
 }
 
 // NewAggregator creates a new traffic stats aggregator.
@@ -77,6 +96,7 @@ func NewAggregator() *Aggregator {
 		bwSamples:      make([]BandwidthSample, 300), // 5 minutes of 1-second samples
 		bwMaxSamples:   300,
 		userTTL:        5 * time.Minute,
+		minuteIPs:      make(map[string]struct{}),
 	}
 }
 
@@ -145,6 +165,67 @@ func (a *Aggregator) RecordUser(ip, mac, hostname string, bytes uint64, packets 
 	if hostname != "" {
 		u.Hostname = hostname
 	}
+	// Feed the per-minute rollup accumulator (drained by SnapshotMinute).
+	a.minuteMu.Lock()
+	if _, ok := a.minuteIPs[ip]; !ok {
+		a.minuteIPs[ip] = struct{}{}
+	}
+	a.minuteNewConns++
+	a.minuteMu.Unlock()
+}
+
+// SnapshotMinute drains the per-minute accumulator and computes a rollup row.
+// `minuteStart` should be the wall-clock start of the covered 60-second window.
+// Bandwidth/PPS averages and peaks are derived from the last ~60 samples of
+// the internal per-second ring buffer.
+func (a *Aggregator) SnapshotMinute(minuteStart time.Time) MinuteMetric {
+	m := MinuteMetric{Timestamp: minuteStart}
+
+	// Drain per-minute counters.
+	a.minuteMu.Lock()
+	m.OnlineUsers = uint32(len(a.minuteIPs))
+	m.NewConns = a.minuteNewConns
+	a.minuteIPs = make(map[string]struct{})
+	a.minuteNewConns = 0
+	a.minuteMu.Unlock()
+
+	// Compute bandwidth/PPS avg + max from the last ≤60 seconds of samples.
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	count := a.bwMaxSamples
+	if a.bwHead < count {
+		count = a.bwHead
+	}
+	if count > 60 {
+		count = 60
+	}
+	if count == 0 {
+		return m
+	}
+	var sumBytes, sumPkts, maxBytesSec, maxPktsSec uint64
+	for i := 0; i < count; i++ {
+		idx := (a.bwHead - count + i) % a.bwMaxSamples
+		if idx < 0 {
+			idx += a.bwMaxSamples
+		}
+		s := a.bwSamples[idx]
+		bytes := s.BytesIn + s.BytesOut
+		pkts := s.PktsIn + s.PktsOut
+		sumBytes += bytes
+		sumPkts += pkts
+		if bytes > maxBytesSec {
+			maxBytesSec = bytes
+		}
+		if pkts > maxPktsSec {
+			maxPktsSec = pkts
+		}
+	}
+	n := uint64(count)
+	m.AvgBps = (sumBytes * 8) / n
+	m.MaxBps = maxBytesSec * 8
+	m.AvgPps = sumPkts / n
+	m.MaxPps = maxPktsSec
+	return m
 }
 
 // RecordBandwidth accumulates bytes/packets for bandwidth timeline.

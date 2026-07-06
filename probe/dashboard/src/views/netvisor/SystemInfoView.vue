@@ -17,9 +17,10 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
               </div>
             </div>
             <div class="si-dual-legend" aria-hidden="true"></div>
@@ -42,9 +43,10 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
               </div>
             </div>
             <div class="si-dual-legend" aria-hidden="true"></div>
@@ -67,9 +69,10 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
               </div>
             </div>
             <div class="si-panel-chart">
@@ -91,9 +94,10 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
               </div>
             </div>
             <div class="si-panel-chart">
@@ -115,9 +119,10 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
+                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
               </div>
             </div>
             <div class="si-panel-chart">
@@ -136,9 +141,14 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { api } from '@/api/client'
+
+// Time range selector shared across all panels.
+type Range = 'realtime' | 'day' | 'week' | 'month'
+const activeRange = ref<Range>('realtime')
+const historyDisabled = ref(false) // CH not configured
 
 let charts: echarts.ECharts[] = []
 let timer: any = null
@@ -278,11 +288,83 @@ async function refresh() {
   }
 }
 
+function fmtHistoryLabel(ts: string, range: Range): string {
+  const d = new Date(ts)
+  if (range === 'day') {
+    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  }
+  if (range === 'week') {
+    return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
+  }
+  // month
+  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}h`
+}
+
+async function refreshHistory(range: 'day' | 'week' | 'month') {
+  try {
+    const resp = await api.historyTraffic(range)
+    if (resp?.disabled) {
+      historyDisabled.value = true
+      // Fall back to realtime silently.
+      activeRange.value = 'realtime'
+      return
+    }
+    const items = resp?.items || []
+    const labels = items.map(it => fmtHistoryLabel(it.timestamp, range))
+    const usersData = items.map(it => it.online_users)
+    const newConnData = items.map(it => Math.round(it.new_conns / 60)) // per-minute → per-second
+    const ppsData = items.map(it => it.avg_pps)
+
+    // Current values = the latest bucket
+    const last = items.length ? items[items.length - 1] : null
+    setText('siUsersCurrent', fmtNum(last?.online_users || 0))
+    setText('siNewConnCurrent', fmtNum(last ? last.new_conns / 60 : 0))
+    setText('siNetworkPpsCurrent', fmtNum(last?.avg_pps || 0))
+    setText('siSynPpsCurrent', 'N/A')
+    setText('siSynAckPpsCurrent', 'N/A')
+
+    charts.forEach(c => c.dispose())
+    charts = []
+
+    if (items.length) {
+      const uEl = document.querySelector('[data-chart="online-users"] .to-chart-plot-tall')
+      if (uEl) renderAreaChart(uEl as HTMLElement, labels, usersData, '#5470c6')
+      const cEl = document.querySelector('[data-chart="new-connections"] .to-chart-plot-tall')
+      if (cEl) renderAreaChart(cEl as HTMLElement, labels, newConnData, '#91cc75')
+      const pEl = document.querySelector('[data-chart="network-pps"] .to-chart-plot-tall')
+      if (pEl) renderAreaChart(pEl as HTMLElement, labels, ppsData, '#fac858')
+    }
+    for (const key of ['syn-pps', 'syn-ack-pps']) {
+      const el = document.querySelector(`[data-chart="${key}"] .to-chart-plot-tall`)
+      if (el) (el as HTMLElement).innerHTML = '<div style="grid-column:1/-1;grid-row:1;display:flex;align-items:center;justify-content:center;color:#909399;font-size:12px">当前构建未采集 TCP 标志位统计</div>'
+    }
+  } catch (err) {
+    console.error('system-info history refresh failed', err)
+  }
+}
+
+function tick() {
+  if (activeRange.value === 'realtime') {
+    refresh()
+  } else {
+    refreshHistory(activeRange.value)
+  }
+}
+
 function handleResize() { charts.forEach(c => c.resize()) }
 
+// When range changes, refresh immediately and adjust polling cadence
+// (realtime = 3s, day = 30s, week/month = 5min).
+watch(activeRange, (r) => {
+  if (timer) clearInterval(timer)
+  tick()
+  const cadence = r === 'realtime' ? 3000 : r === 'day' ? 30_000 : 5 * 60_000
+  timer = setInterval(tick, cadence)
+})
+
 onMounted(() => {
-  refresh()
-  timer = setInterval(refresh, 3000)
+  tick()
+  timer = setInterval(tick, 3000)
   window.addEventListener('resize', handleResize)
 })
 onBeforeUnmount(() => {
