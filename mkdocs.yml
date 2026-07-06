@@ -78,6 +78,7 @@ nav:
       - 协议测试: architecture/flowfeat/protocol-test.md
       - 设计文档: architecture/flowfeat/design.md
     - AI 智能体 (LLM Agent): architecture/ai-agent.md
+    - AI 能力与计费: AI.md
     - 仪表盘 (Vue): architecture/dashboard.md
     - 存储设计: architecture/storage.md
   - 设计专题:
