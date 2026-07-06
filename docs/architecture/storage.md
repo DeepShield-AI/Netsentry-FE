@@ -2,7 +2,9 @@
 
 **Status**: §1–5 metadata enhancements = design proposal (M1.5 → M2);
 **§7 full-traffic PCAP store & forensic hunt = implemented & shipped**.
-**Last updated**: 2026-06-11
+**Last updated**: 2026-07-06
+
+> AI 智能体通过 `query_clickhouse`、`list_tables`、`analyze_pcap_tshark`、`analyze_pcap_flowfeat`、`analyze_pcap_zeek` 等工具直接查询本文档描述的存储层数据，详见 `docs/AI.md`。
 
 This document is a focused review of how SiteGuard currently persists nDPI
 output and a concrete plan for the next iteration. The goal is to make the

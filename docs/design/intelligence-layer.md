@@ -192,7 +192,7 @@ type DomainProfile struct {
 [输出] { verdict, confidence, reasoning, recommended_action }
 ```
 
-复用 DeepShield 已有的 LLM 网关（gateway → vLLM）。
+复用 **DeepShield 大模型**统一推理服务。
 
 ---
 

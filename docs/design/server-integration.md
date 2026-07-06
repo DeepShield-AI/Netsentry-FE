@@ -1,22 +1,23 @@
-# SiteGuard ↔ DeepShield Server 对接方案
+# SiteGuard ↔ DeepShield 大模型对接方案
 
 ## 目标
 
-SiteGuard Probe 作为 DeepShield Server 的一种 Agent 类型接入，复用 deepshield-server 已有的 HTTP REST 通道（`/api/v1/*`），实现注册、心跳、配置下发、数据上报。
+SiteGuard Probe 作为 DeepShield 大模型平台的一种 Agent 类型接入，复用 HTTP REST 通道（`/api/v1/*`），实现注册、心跳、配置下发、数据上报、**LLM 推理代理**。
 
 ## 架构总览
 
 ```
-SiteGuard Probe                          DeepShield Server
+SiteGuard Probe                          DeepShield 大模型
 ┌─────────────────┐                     ┌──────────────────────┐
 │  capture (Rust) │                     │  Gin HTTP (:30417)   │
 │       ↓ SHM     │                     │  /api/v1/agent/*     │
 │  agent (Go)     │═══ HTTP REST ══════>│  /api/v1/data/*      │
 │  - IPC reader   │     X-Api-Key       │  /api/v1/probe/*     │
-│  - L7 parser    │     JSON/gzip       │                      │
-│  - alert engine │                     │  MySQL (vtap表)      │
-│  - store (CH)   │                     │  ClickHouse (deepshield│
-│  - uplink (新)  │                     │   + siteguard 库)    │
+│  - L7 parser    │     JSON/gzip       │  /v1/chat/completions│
+│  - alert engine │                     │                      │
+│  - AI agent     │  ← LLM 推理代理 ──>│  LLM 推理 + 计费     │
+│  - store (CH)   │                     │  MySQL + ClickHouse  │
+│  - uplink       │                     │  配置/定价/速率管控  │
 └─────────────────┘                     └──────────────────────┘
 ```
 

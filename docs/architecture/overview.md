@@ -107,8 +107,9 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │ siteguard-agent (Go)                                   │  │
 │  │   - L7 解析 (DNS/HTTP/TLS/HTTP2/QUIC) + 告警引擎      │  │
 │  │   - 因果链分析 + ML 推理 + 进程归因 (/proc)           │  │
+│  │   - AI 智能体 (16 工具) → DeepShield 大模型            │  │
 │  │   - 批量写 ClickHouse / /pcap/* 取证 / 内置 dashboard  │  │
-│  │   - Uplink: WAL 断线重传 + 配置同步 (→ Server)        │  │
+│  │   - Uplink: WAL 断线重传 + 配置/定价心跳              │  │
 │  │   - 特征聚合 → ml (M2+)；与 Manager 心跳/配置 (M2+)    │  │
 │  └─────────────────────┬──────────────────────────────────┘  │
 │                        │ gRPC (M2+)                           │
@@ -297,7 +298,7 @@ agent 全流量端点：`/pcap/stats`（容量/段数）、`/pcap/files`（段�
 - `docs/STORAGE.md` — nDPI 元数据存储 + 全流量 PCAP 存储/取证检索（§7）
 - `docs/M2-DESIGN.md` — 全流量存储实现方案（自研 PCAP + .idx；路径 A Arkime 已放弃，见顶部「背景」）
 - `docs/intelligence-layer.md` — 智能层设计（实体画像/基线/IOC/LLM/RAG）
-- `docs/server-integration.md` — Server 集成设计（Uplink/配置同步/LLM 代理）
+- `docs/server-integration.md` — DeepShield 大模型对接（Uplink/配置同步/LLM 推理）
 - `docs/transaction-causal-chain.md` — 事务因果链设计
 - `docs/architecture/dashboard.md` — Dashboard 架构（含 NetVisor 80 原生页面）
 - `docs/DEVELOPMENT.md` — 开发者指南

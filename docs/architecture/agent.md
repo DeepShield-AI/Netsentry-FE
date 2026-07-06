@@ -14,7 +14,7 @@
 - **Uplink 上传**：WAL 断线重传 + 配置同步 + tee store（`internal/uplink/`）
 - **告警规则持久化**：SQLite rule store（`internal/alert/rule_store.go`）
 - **PCAP 段索引**：SQLite manifest store（`internal/manifest/sqlite.go`）
-- **AI 智能体**：LLM Function Calling（16 工具，三层架构），通过 DeepShield Server 代理 LLM 请求，SSE 流式输出，多会话管理，Token 审计计费
+- **AI 智能体**：LLM Function Calling（16 工具，三层架构），通过 DeepShield 大模型统一推理，SSE 流式输出，多会话管理，Token 审计计费
 - 批量写 ClickHouse（含历史查询 / janitor 清理）；ClickHouse 不可用时降级内存 Noop store
 - 全流量 PCAP 取证检索（按会话/IP 提取下载）
 - HTTP API + 内置托管探针仪表盘于 `/ui/`（含 80 个 NetVisor 原生页面）
@@ -84,7 +84,7 @@ internal/
   procattr/       进程归因（/proc baseline → PID/名称映射）
   manifest/       PCAP 段索引 manifest（SQLite store + scanner）
   store/          ClickHouse 写入 / 批量 / 查询 / 历史 / janitor（+ Noop 降级）
-  uplink/         探针 → Server 数据上传（WAL + tee store + config sync + heartbeat + LLM 代理）
+  uplink/         探针 → DeepShield 大模型（WAL + tee store + config sync + heartbeat）
   zeek/           Zeek 批处理调度 + JSON 日志解析 + ClickHouse 入库
   cache/          内存环形缓冲（recent/* 数据源）
   api/            HTTP/对外接口辅助

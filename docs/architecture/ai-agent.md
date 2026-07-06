@@ -8,24 +8,24 @@ SiteGuard 内置 AI 安全分析智能体，通过 LLM Function Calling 自动�
 sequenceDiagram
     participant User as 用户 (Dashboard)
     participant Agent as siteguard-agent
-    participant LLM as LLM 模型
+    participant LLM as DeepShield 大模型
     participant Tools as 本地工具
 
-    User->>Agent: POST /api/chat {messages}
-    Agent->>LLM: messages + tool schemas
+    User->>Agent: POST /api/chat {messages, stream:true}
+    Agent->>LLM: messages + 16 tool schemas
     LLM-->>Agent: tool_calls (function calling)
-    loop 最多 5 轮
-        Agent->>Tools: 执行工具 (ClickHouse / tshark / Zeek / flowfeat)
+    loop 最多 8 轮
+        Agent->>Tools: 执行工具 (ClickHouse / tshark / Zeek / flowfeat / Python / ECharts)
         Tools-->>Agent: 结构化结果
         Agent->>LLM: tool results
         LLM-->>Agent: 最终回答 or 更多 tool_calls
     end
-    Agent-->>User: {content: "分析结论 (Markdown)"}
+    Agent-->>User: SSE 流式输出 (thinking + tool_call + content + usage)
 ```
 
 ## 工具集（三层架构）
 
-智能体可调用 **14 个工具函数**，按职责分为三层：
+智能体可调用 **16 个工具函数**，按职责分为三层：
 
 ### 第1层：结构化快捷工具
 
@@ -59,13 +59,15 @@ sequenceDiagram
 - 10 秒超时
 - 输出超过 32KB 自动截断
 
-### 第3层：PCAP 深度分析
+### 第3层：深度分析
 
 | 工具 | 引擎 | 适用场景 |
 |------|------|----------|
 | `analyze_pcap_tshark` | tshark (Wireshark CLI) | 包级协议解析，display filter 精确过滤，字段提取 |
 | `analyze_pcap_flowfeat` | siteguard-flowfeat (PcapPlusPlus) | 流级统计特征提取（包间隔/字节分布/FFT 频域）|
-| `analyze_pcap_zeek` | Zeek | 协议语义分析，生成结构化日志（conn/dns/http/ssl/files）|
+| `analyze_pcap_zeek` | Zeek 7.0.3 | 协议语义分析，生成结构化日志（conn/dns/http/ssl/files）|
+| `execute_code` | Python 沙箱 | 数据处理、计算、格式化（30s 超时）|
+| `render_chart` | ECharts (前端) | 生成可视化图表（折线/柱状/饼图等）|
 
 ## 分析策略
 
@@ -94,13 +96,16 @@ sequenceDiagram
 
 ## 配置
 
-在 `config/config.yaml` 中配置 LLM 端点：
+探针统一连接 **DeepShield 大模型**，无需配置模型端点或密钥：
 
 ```yaml
 llm:
-  endpoint: http://127.0.0.1:8080/v1   # OpenAI 兼容 API
-  model: chat/smart/fast                 # 模型标识
-  api_key: ""                            # 可选 API Key
+  uplink_mode: true
+  # DeepShield 大模型集中管控：推理、定价、速率限制
+  # 探针无需配置模型端点或密钥
+  max_rounds: 8              # 最大工具调用轮数
+  max_output_chars: 16384    # execute_code 最大输出
+  stream_chunk_size: 80      # SSE 每块字符数
 ```
 
 PCAP 分析工具自动从以下配置读取路径：
@@ -116,12 +121,14 @@ PCAP 分析工具自动从以下配置读取路径：
 ```
 tool/llm/                    # 独立 Go 模块 (siteguard/tool/llm)
 ├── go.mod
-├── schema.go               # 11 个工具的 OpenAI function calling schema
+├── schema.go               # 16 个工具的 OpenAI Function Calling Schema
 ├── client.go               # LLM API 类型 (Message/ToolCall/Config) + Call() + SystemPrompt
 └── helpers.go              # 工具参数解析 (ParseFlexTime/IntArg/StringArg)
 
 probe/agent/cmd/agent/
-└── chat_handlers.go        # Tool executor + HTTP handler (依赖 agent 内部包)
+├── chat_handlers.go        # Tool executor (16 工具) + SSE 流式 HTTP handler
+├── chat_history.go         # 多会话历史管理 (JSON 持久化)
+└── chat_audit.go           # Token 用量审计 + 定价管理 (心跳下发)
 ```
 
 设计原则：
@@ -134,52 +141,60 @@ probe/agent/cmd/agent/
 
 ### `POST /api/chat`
 
-请求体：
+SSE 流式对话，支持多轮工具调用：
 
 ```json
 {
   "messages": [
     {"role": "user", "content": "过去一小时有哪些可疑外连？"}
-  ]
+  ],
+  "stream": true
 }
 ```
 
-响应：
+SSE 响应：
 
-```json
-{
-  "content": "## 可疑外连分析\n\n| 源IP | 目的IP | 端口 | 协议 | 风险 |\n..."
-}
+```
+data: {"type":"thinking","content":"正在调用 query_sessions..."}
+data: {"type":"tool_call","name":"query_sessions","status":"running"}
+data: {"type":"tool_result","name":"query_sessions","preview":"找到 15 条"}
+data: {"type":"content","content":"## 可疑外连分析\n..."}
+data: {"type":"usage","prompt_tokens":1500,"completion_tokens":800}
+data: [DONE]
 ```
 
-### 多轮对话
+### `GET /api/chat/history`
 
-前端维护完整 messages 历史，每次请求携带全部对话上下文：
+多会话历史管理（按用户独立存储）。
 
-```json
-{
-  "messages": [
-    {"role": "user", "content": "最近有没有DNS隧道？"},
-    {"role": "assistant", "content": "检测到3个可疑域名..."},
-    {"role": "user", "content": "详细分析第一个域名的流量"}
-  ]
-}
-```
+### `GET /api/chat/audit`
+
+Token 用量审计（按用户/API Key 分组统计，含费用）。
+
+### `GET /api/chat/pricing`
+
+当前 Token 定价信息（倍率、基准价格、费用示例）。
 
 ## 安全考量
 
-- 工具执行有 **60 秒超时**，防止命令挂起
-- tshark/Zeek 输出 **截断到 32KB/24KB**，防止 LLM 上下文溢出
+- PCAP 工具执行有 **60 秒超时**，代码执行 **30 秒超时**，SQL **10 秒超时**
+- tshark/Zeek 输出 **截断到 32KB**，防止 LLM 上下文溢出
 - PCAP 文件路径 **限定在 `pcap.dir` 目录下**，防止路径穿越
+- SQL 仅允许 SELECT/WITH/SHOW/DESCRIBE，禁止写操作
 - 临时目录自动清理（`defer os.RemoveAll`）
-- LLM 工具循环限制 **最多 5 轮**，防止无限递归
+- LLM 工具循环限制 **最多 8 轮**，防止无限递归
+- Token 审计记录每次请求的用户、token 数、费用
+- API Key 在审计中自动脱敏
+- 速率限制（默认 30 RPM，由 DeepShield 大模型下发）
 
 ## Dashboard 集成
 
-Dashboard 左侧菜单"AI 分析"入口，提供：
+Dashboard 左侧菜单 **"AI 分析"** 入口（路由 `/ui/#/chat`），提供：
 
-- Markdown 渲染的分析结果
-- 多轮对话上下文维持
-- 加载状态指示
+- **多会话管理** — 创建、切换、删除独立对话，历史按用户持久化
+- **SSE 流式思考** — 实时展示工具调用进度（调用中/结果预览）
+- **内联图表渲染** — LLM 通过 `render_chart` 生成 ECharts 可视化
+- **Token 用量追踪** — 每条消息显示 token 消耗
+- **运维页面** — `/ui/#/ops/tokens` 展示总用量、费用、按用户分组
 
-路由：`/ui/#/chat`
+详细计费规则参见 `docs/AI.md`。
