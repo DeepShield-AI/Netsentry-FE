@@ -153,6 +153,11 @@ export const api = {
   alertLimiter: () => getJSON<AlertLimiterStats>('/alert/limiter'),
   storeStats: () => getJSON<StoreStats>('/store/stats'),
   // Rolling per-second bandwidth samples (up to 300s). Bare array response.
+  // Currently-active users (IPs with a 5-minute activity TTL).
+  trafficOnlineUsers: () =>
+    getJSON<Array<{ ip: string; mac?: string; bytes: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
+      '/traffic/online-users',
+    ),
   trafficBandwidth: (seconds = 300) =>
     getJSON<Array<{ ts: string; bytes_in: number; bytes_out: number; pkts_in: number; pkts_out: number }>>(
       `/traffic/bandwidth?seconds=${seconds}`,

@@ -17,9 +17,9 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">日</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false">月</button>
+                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
+                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
+                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
               </div>
             </div>
             <div class="si-dual-legend" aria-hidden="true"></div>
@@ -42,9 +42,9 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">日</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false">月</button>
+                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
+                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
+                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
               </div>
             </div>
             <div class="si-dual-legend" aria-hidden="true"></div>
@@ -67,9 +67,9 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">日</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false">月</button>
+                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
+                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
+                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
               </div>
             </div>
             <div class="si-panel-chart">
@@ -91,9 +91,9 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">日</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false">月</button>
+                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
+                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
+                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
               </div>
             </div>
             <div class="si-panel-chart">
@@ -115,9 +115,9 @@
                 <span class="si-panel-stats"></span>
               </div>
               <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">日</button>
-                <button type="button" class="si-range-tab" data-range="week" aria-selected="false">周</button>
-                <button type="button" class="si-range-tab" data-range="month" aria-selected="false">月</button>
+                <button type="button" class="si-range-tab active" data-range="day" aria-selected="true">5分钟</button>
+                <button type="button" class="si-range-tab" data-range="week" aria-selected="false" disabled title="需要 ClickHouse 长期存储">周</button>
+                <button type="button" class="si-range-tab" data-range="month" aria-selected="false" disabled title="需要 ClickHouse 长期存储">月</button>
               </div>
             </div>
             <div class="si-panel-chart">
@@ -138,6 +138,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
+import { api } from '@/api/client'
 
 let charts: echarts.ECharts[] = []
 let timer: any = null
@@ -168,67 +169,109 @@ function renderAreaChart(container: HTMLElement, xData: string[], yData: number[
   })
 }
 
+// Track cumulative counters across polls to derive true per-second rates.
+let prevFlows = 0
+let prevPkts = 0
+let prevTs = 0
+// Rolling client-side buffer for rate-derived series (backend only exposes
+// 300s bandwidth samples, no history for flow/user rates yet).
+const MAX_POINTS = 300
+const usersSeries: { t: string; v: number }[] = []
+const newConnSeries: { t: string; v: number }[] = []
+const ppsSeries: { t: string; v: number }[] = []
+
+function pushSeries(buf: { t: string; v: number }[], t: string, v: number) {
+  buf.push({ t, v })
+  if (buf.length > MAX_POINTS) buf.shift()
+}
+
 async function refresh() {
   try {
-    const [bwResp, statsResp, flowsResp] = await Promise.all([
-      fetch('/traffic/bandwidth?seconds=300').then(r => r.json()).catch(() => []),
-      fetch('/stats').then(r => r.json()).catch(() => ({})),
-      fetch('/recent/flows?n=200').then(r => r.json()).catch(() => ({ items: [] })),
+    const [bwResp, statsResp, onlineUsersResp] = await Promise.all([
+      api.trafficBandwidth(300).catch(() => [] as any[]),
+      api.stats().catch(() => ({} as any)),
+      api.trafficOnlineUsers().catch(() => [] as any[]),
     ])
 
     const samples: any[] = Array.isArray(bwResp) ? bwResp : []
-    const flows: any[] = Array.isArray(flowsResp) ? flowsResp : (flowsResp?.items || [])
+    const online: any[] = Array.isArray(onlineUsersResp) ? onlineUsersResp : []
+    const s: any = statsResp || {}
 
-    // KPIs from latest sample
-    const last = samples.length ? samples[samples.length - 1] : null
-    const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
+    // ─── 在线用户 ──────────────────────────────────────────────────────────
+    // Definition: distinct IPs seen on the wire within the last 5 minutes
+    // (trafficstats.Aggregator user TTL). Sourced from /traffic/online-users.
+    const usersCurrent = online.length
 
-    // Count unique source IPs as "users"
-    const srcIps = new Set<string>()
-    flows.forEach((f: any) => { if (f.five_tuple?.src_ip) srcIps.add(f.five_tuple.src_ip) })
-    const usersCurrent = srcIps.size
+    // ─── 连接新建/s ────────────────────────────────────────────────────────
+    // Rate derived from delta of the cumulative `flows` counter (finalized
+    // flow count) between refresh calls. First poll shows 0 until we have
+    // a baseline.
+    const nowSec = Date.now() / 1000
+    const flowsCum = Number(s.flows || 0)
+    const pktsCum = Number(s.packets || 0)
+    let newConnRate = 0
+    let netPps = 0
+    if (prevTs > 0) {
+      const dt = Math.max(nowSec - prevTs, 1)
+      newConnRate = Math.max(0, (flowsCum - prevFlows) / dt)
+      netPps = Math.max(0, (pktsCum - prevPkts) / dt)
+    } else {
+      // Fall back to bandwidth-sample PPS on first frame.
+      const last = samples.length ? samples[samples.length - 1] : null
+      netPps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
+    }
+    prevTs = nowSec
+    prevFlows = flowsCum
+    prevPkts = pktsCum
 
-    // New connections per second (approximate from flow count / time window)
-    const newConnPerSec = statsResp?.capture_flow_count ? Math.round(statsResp.capture_flow_count / 300) : 0
+    // ─── 网络PPS ──────────────────────────────────────────────────────────
+    // Total packets/second observed on the capture NIC (heartbeat-delta
+    // driven; accurate). Same value shown on 流量概况 → PPS card.
 
     // Update current values
     setText('siUsersCurrent', fmtNum(usersCurrent))
-    setText('siNewConnCurrent', fmtNum(newConnPerSec))
-    setText('siNetworkPpsCurrent', fmtNum(pps))
-    setText('siSynPpsCurrent', fmtNum(statsResp?.ndpi_classified || 0))
-    setText('siSynAckPpsCurrent', fmtNum(statsResp?.dns_parsed || 0))
+    setText('siNewConnCurrent', fmtNum(newConnRate))
+    setText('siNetworkPpsCurrent', fmtNum(netPps))
+    // SYN / SYNACK counters are not tracked by the capture pipeline today.
+    setText('siSynPpsCurrent', 'N/A')
+    setText('siSynAckPpsCurrent', 'N/A')
+
+    // Push into client-side rolling buffers (rates only — bandwidth samples
+    // give us their own 300-point history so we don't need to buffer PPS).
+    const nowLabel = tsToLabel(new Date().toISOString())
+    pushSeries(usersSeries, nowLabel, usersCurrent)
+    pushSeries(newConnSeries, nowLabel, newConnRate)
+    pushSeries(ppsSeries, nowLabel, netPps)
 
     // Render charts
     charts.forEach(c => c.dispose())
     charts = []
 
-    const xLabels = samples.map((s: any) => tsToLabel(s.ts))
-    const ppsData = samples.map((s: any) => (s.pkts_in || 0) + (s.pkts_out || 0))
-    const bytesData = samples.map((s: any) => (s.bytes_in || 0) + (s.bytes_out || 0))
+    const bwLabels = samples.map((x: any) => tsToLabel(x.ts))
+    const bwPps = samples.map((x: any) => (x.pkts_in || 0) + (x.pkts_out || 0))
 
-    // Derive per-chart data from bandwidth samples
-    // online-users: use unique IPs (constant for now, show bytes as proxy)
-    const usersData = samples.map(() => usersCurrent)
-    // new-connections: use bytes rate as proxy for connection establishment
-    const newConnData = samples.map((s: any) => Math.round(((s.bytes_in || 0) + (s.bytes_out || 0)) / 1500))
-    // syn pps: approximate from pkts_out
-    const synData = samples.map((s: any) => Math.round((s.pkts_out || 0) * 0.05))
-    // synack: approximate
-    const synAckData = samples.map((s: any) => Math.round((s.pkts_in || 0) * 0.03))
-
-    const chartConfigs = [
-      { key: 'online-users', data: usersData, color: '#5470c6' },
-      { key: 'new-connections', data: newConnData, color: '#91cc75' },
-      { key: 'network-pps', data: ppsData, color: '#fac858' },
-      { key: 'syn-pps', data: synData, color: '#ee6666' },
-      { key: 'syn-ack-pps', data: synAckData, color: '#73c0de' },
-    ]
-
-    for (const cfg of chartConfigs) {
-      const panel = document.querySelector(`[data-chart="${cfg.key}"] .to-chart-plot-tall`)
-      if (panel && samples.length) {
-        renderAreaChart(panel as HTMLElement, xLabels, cfg.data, cfg.color)
+    // 在线用户 chart (client-side buffer, refresh cadence = 3s)
+    if (usersSeries.length) {
+      const el = document.querySelector('[data-chart="online-users"] .to-chart-plot-tall')
+      if (el) renderAreaChart(el as HTMLElement, usersSeries.map(p => p.t), usersSeries.map(p => p.v), '#5470c6')
+    }
+    // 连接新建 chart (client-side buffer of flow-count delta rate)
+    if (newConnSeries.length) {
+      const el = document.querySelector('[data-chart="new-connections"] .to-chart-plot-tall')
+      if (el) renderAreaChart(el as HTMLElement, newConnSeries.map(p => p.t), newConnSeries.map(p => p.v), '#91cc75')
+    }
+    // 网络PPS chart (prefer backend 300s buffer if available, else client buffer)
+    {
+      const el = document.querySelector('[data-chart="network-pps"] .to-chart-plot-tall')
+      if (el) {
+        if (samples.length) renderAreaChart(el as HTMLElement, bwLabels, bwPps, '#fac858')
+        else if (ppsSeries.length) renderAreaChart(el as HTMLElement, ppsSeries.map(p => p.t), ppsSeries.map(p => p.v), '#fac858')
       }
+    }
+    // SYN / SYNACK panels: no data source in this build.
+    for (const key of ['syn-pps', 'syn-ack-pps']) {
+      const el = document.querySelector(`[data-chart="${key}"] .to-chart-plot-tall`)
+      if (el) (el as HTMLElement).innerHTML = '<div style="grid-column:1/-1;grid-row:1;display:flex;align-items:center;justify-content:center;color:#909399;font-size:12px">当前构建未采集 TCP 标志位统计</div>'
     }
   } catch (err) {
     console.error('system-info refresh failed', err)
@@ -405,8 +448,14 @@ onBeforeUnmount(() => {
   color: #fff;
 }
 
-.si-range-tab:hover:not(.active) {
+.si-range-tab:hover:not(.active):not(:disabled) {
   background: #f5f7fa;
+}
+
+.si-range-tab:disabled {
+  color: #c0c4cc;
+  background: #fafbfc;
+  cursor: not-allowed;
 }
 
 .si-dual-legend {
