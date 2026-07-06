@@ -49,7 +49,18 @@ const latencyPieRef = ref<HTMLElement | null>(null)
 const avgLatencyRef = ref<HTMLElement | null>(null)
 const failRateRef = ref<HTMLElement | null>(null)
 
-let charts: echarts.ECharts[] = []
+const charts: Map<string, echarts.ECharts> = new Map()
+function getChart(id: string, container: HTMLElement, baseOption: any): echarts.ECharts {
+  let c = charts.get(id)
+  if (!c) {
+    c = echarts.init(container)
+    c.setOption(baseOption)
+    charts.set(id, c)
+  }
+  return c
+}
+function resizeCharts() { charts.forEach(c => c.resize()) }
+function disposeAllCharts() { charts.forEach(c => c.dispose()); charts.clear() }
 
 const BUCKETS = [
   { name: '(0, 5]', color: '#5470c6' },
@@ -116,9 +127,6 @@ function buildStackData(totals: number[], pcts: number[]) {
 }
 
 function renderCharts() {
-  charts.forEach(c => c.dispose())
-  charts = []
-
   const isRT = activeTab.value === 'realtime'
   const xData = isRT ? RT_X : HD_X
   const totals = isRT ? RT_TOTALS : HD_TOTALS
@@ -129,73 +137,72 @@ function renderCharts() {
 
   // Stacked bar trend
   if (latencyTrendRef.value) {
-    const c = echarts.init(latencyTrendRef.value)
-    charts.push(c)
-    c.setOption({
+    const c = getChart('trend', latencyTrendRef.value, {
+      animation: true, animationDurationUpdate: 500, animationEasingUpdate: 'cubicOut',
       tooltip: { trigger: 'axis' },
       legend: { show: false },
       grid: { left: 50, right: 10, top: 10, bottom: 30 },
-      xAxis: { type: 'category', data: xData },
+      xAxis: { type: 'category', data: [] },
       yAxis: { type: 'value', axisLabel: { formatter: (v: number) => `${v}k` } },
-      series: buildStackData(totals, pcts),
+      series: BUCKETS.map(b => ({ name: b.name, type: 'bar', stack: 'latency', itemStyle: { color: b.color }, data: [] })),
+    })
+    const stack = buildStackData(totals, pcts)
+    c.setOption({
+      xAxis: { data: xData },
+      series: stack.map(s => ({ data: s.data })),
     })
   }
 
   // Pie chart
   if (latencyPieRef.value) {
-    const c = echarts.init(latencyPieRef.value)
-    charts.push(c)
-    c.setOption({
+    const c = getChart('pie', latencyPieRef.value, {
+      animation: true, animationDurationUpdate: 500,
       tooltip: { trigger: 'item', formatter: '{b}: {c}%' },
-      series: [{
-        type: 'pie',
-        radius: ['40%', '70%'],
-        label: { show: false },
-        data: pieData.map(d => ({
-          ...d,
-          itemStyle: { color: BUCKETS.find(b => b.name === d.name)?.color },
-        })),
-      }],
+      series: [{ type: 'pie', radius: ['40%', '70%'], label: { show: false }, data: [] }],
+    })
+    c.setOption({
+      series: [{ data: pieData.map(d => ({ ...d, itemStyle: { color: BUCKETS.find(b => b.name === d.name)?.color } })) }],
     })
   }
 
   // Avg latency line
   if (avgLatencyRef.value) {
-    const c = echarts.init(avgLatencyRef.value)
-    charts.push(c)
-    c.setOption({
+    const c = getChart('avg', avgLatencyRef.value, {
+      animation: true, animationDurationUpdate: 500, animationEasingUpdate: 'cubicOut',
       tooltip: { trigger: 'axis' },
       grid: { left: 40, right: 10, top: 10, bottom: 30 },
-      xAxis: { type: 'category', data: xData },
+      xAxis: { type: 'category', data: [] },
       yAxis: { type: 'value' },
-      series: [{ type: 'line', smooth: true, data: avgData, itemStyle: { color: '#5470c6' } }],
+      series: [{ type: 'line', smooth: true, data: [], itemStyle: { color: '#5470c6' } }],
     })
+    c.setOption({ xAxis: { data: xData }, series: [{ data: avgData }] })
   }
 
   // Fail rate line
   if (failRateRef.value) {
-    const c = echarts.init(failRateRef.value)
-    charts.push(c)
-    c.setOption({
+    const c = getChart('fail', failRateRef.value, {
+      animation: true, animationDurationUpdate: 500, animationEasingUpdate: 'cubicOut',
       tooltip: { trigger: 'axis' },
       grid: { left: 40, right: 10, top: 10, bottom: 30 },
-      xAxis: { type: 'category', data: xData },
+      xAxis: { type: 'category', data: [] },
       yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
-      series: [{ type: 'line', smooth: true, data: failData, itemStyle: { color: '#ee6666' } }],
+      series: [{ type: 'line', smooth: true, data: [], itemStyle: { color: '#ee6666' } }],
     })
+    c.setOption({ xAxis: { data: xData }, series: [{ data: failData }] })
   }
 }
 
-watch(activeTab, () => nextTick(renderCharts))
+// Tab switch changes x-axis length so we drop instances and re-init.
+watch(activeTab, () => { disposeAllCharts(); nextTick(renderCharts) })
 
 onMounted(() => {
   nextTick(renderCharts)
-  window.addEventListener('resize', renderCharts)
+  window.addEventListener('resize', resizeCharts)
 })
 
 onBeforeUnmount(() => {
-  charts.forEach(c => c.dispose())
-  window.removeEventListener('resize', renderCharts)
+  disposeAllCharts()
+  window.removeEventListener('resize', resizeCharts)
 })
 </script>
 

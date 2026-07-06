@@ -87,7 +87,7 @@ const httpErrorRef = ref<HTMLElement | null>(null)
 const httpsHandshakeRef = ref<HTMLElement | null>(null)
 const httpsCertRef = ref<HTMLElement | null>(null)
 
-let charts: echarts.ECharts[] = []
+const charts: Map<string, echarts.ECharts> = new Map()
 
 const X_LABELS = ['12:00', '14:00', '16:00', '18:00', '20:00', '22:00', '00:00', '02:00', '04:00', '06:00', '08:00', '10:00']
 
@@ -101,55 +101,49 @@ const HTTP_ERROR = [3.2, 2.8, 3.5, 4.1, 3.0, 2.5, 5.2, 2.0, 1.8, 2.9, 3.1, 2.7]
 const HTTPS_HANDSHAKE = [28, 35, 25, 42, 32, 30, 55, 22, 18, 30, 27, 32]
 const HTTPS_CERT = [0.5, 0.3, 0.8, 0.4, 0.6, 0.7, 1.2, 0.2, 0.1, 0.4, 0.3, 0.5]
 
-function makeLineOption(xData: string[], yData: number[], color: string, unit: string) {
-  return {
-    tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${v}${unit}` },
-    grid: { left: 50, right: 16, top: 16, bottom: 30 },
-    xAxis: { type: 'category', data: xData },
-    yAxis: { type: 'value', axisLabel: { formatter: `{value}${unit}` } },
-    series: [{
-      type: 'line',
-      smooth: true,
-      data: yData,
-      areaStyle: { opacity: 0.15 },
-      itemStyle: { color },
-      lineStyle: { width: 2 },
-    }],
-  }
-}
-
-function disposeCharts() {
-  charts.forEach(c => c.dispose())
-  charts = []
-}
-
-function initChart(el: HTMLElement | null, option: any) {
+function upsertLine(id: string, el: HTMLElement | null, yData: number[], color: string, unit: string) {
   if (!el) return
-  const c = echarts.init(el)
-  charts.push(c)
-  c.setOption(option)
+  let c = charts.get(id)
+  if (!c) {
+    c = echarts.init(el)
+    c.setOption({
+      animation: true, animationDurationUpdate: 500, animationEasingUpdate: 'cubicOut',
+      tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${v}${unit}` },
+      grid: { left: 50, right: 16, top: 16, bottom: 30 },
+      xAxis: { type: 'category', data: X_LABELS },
+      yAxis: { type: 'value', axisLabel: { formatter: `{value}${unit}` } },
+      series: [{ type: 'line', smooth: true, data: [], areaStyle: { opacity: 0.15 }, itemStyle: { color }, lineStyle: { width: 2 } }],
+    })
+    charts.set(id, c)
+  }
+  c.setOption({ series: [{ data: yData }] })
 }
+
+function resizeCharts() { charts.forEach(c => c.resize()) }
 
 function renderCharts() {
-  disposeCharts()
-  initChart(tcpRetranRef.value, makeLineOption(X_LABELS, TCP_RETRAN, '#ee6666', '%'))
-  initChart(tcpConnRef.value, makeLineOption(X_LABELS, TCP_CONN, '#5470c6', 'ms'))
-  initChart(dnsLatencyRef.value, makeLineOption(X_LABELS, DNS_LATENCY, '#91cc75', 'ms'))
-  initChart(dnsFailRef.value, makeLineOption(X_LABELS, DNS_FAIL, '#fc8452', '%'))
-  initChart(httpLatencyRef.value, makeLineOption(X_LABELS, HTTP_LATENCY, '#5470c6', 'ms'))
-  initChart(httpErrorRef.value, makeLineOption(X_LABELS, HTTP_ERROR, '#ee6666', '%'))
-  initChart(httpsHandshakeRef.value, makeLineOption(X_LABELS, HTTPS_HANDSHAKE, '#9a60b4', 'ms'))
-  initChart(httpsCertRef.value, makeLineOption(X_LABELS, HTTPS_CERT, '#ff9f7f', '%'))
+  // v-show keeps hidden panels mounted, so all refs stay valid and their
+  // charts get sized correctly when their panel becomes visible.
+  upsertLine('tcp-retran',    tcpRetranRef.value,    TCP_RETRAN,     '#ee6666', '%')
+  upsertLine('tcp-conn',      tcpConnRef.value,      TCP_CONN,       '#5470c6', 'ms')
+  upsertLine('dns-latency',   dnsLatencyRef.value,   DNS_LATENCY,    '#91cc75', 'ms')
+  upsertLine('dns-fail',      dnsFailRef.value,      DNS_FAIL,       '#fc8452', '%')
+  upsertLine('http-latency',  httpLatencyRef.value,  HTTP_LATENCY,   '#5470c6', 'ms')
+  upsertLine('http-error',    httpErrorRef.value,    HTTP_ERROR,     '#ee6666', '%')
+  upsertLine('https-hand',    httpsHandshakeRef.value, HTTPS_HANDSHAKE,'#9a60b4', 'ms')
+  upsertLine('https-cert',    httpsCertRef.value,    HTTPS_CERT,     '#ff9f7f', '%')
 }
 
-watch(activeProtocol, () => nextTick(renderCharts))
+// When the visible protocol switches, echarts' hidden panels may need a
+// resize once their container gains layout dimensions.
+watch(activeProtocol, () => nextTick(() => { renderCharts(); resizeCharts() }))
 onMounted(() => {
   nextTick(renderCharts)
-  window.addEventListener('resize', renderCharts)
+  window.addEventListener('resize', resizeCharts)
 })
 onBeforeUnmount(() => {
-  disposeCharts()
-  window.removeEventListener('resize', renderCharts)
+  charts.forEach(c => c.dispose()); charts.clear()
+  window.removeEventListener('resize', resizeCharts)
 })
 </script>
 

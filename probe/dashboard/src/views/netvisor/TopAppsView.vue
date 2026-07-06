@@ -39,8 +39,20 @@ const loading = ref(false)
 const pieRef = ref<HTMLElement | null>(null)
 const barRef = ref<HTMLElement | null>(null)
 const apps = ref<any[]>([])
-let charts: echarts.ECharts[] = []
+// Persist chart instances so ECharts diffs & animates instead of flashing.
+const charts: Map<string, echarts.ECharts> = new Map()
 const COLORS = ['#5470c6','#91cc75','#fac858','#ee6666','#73c0de','#3ba272','#fc8452','#9a60b4','#ea7ccc','#ff9f7f']
+
+function getChart(id: string, container: HTMLElement, baseOption: any): echarts.ECharts {
+  let c = charts.get(id)
+  if (!c) {
+    c = echarts.init(container)
+    c.setOption(baseOption)
+    charts.set(id, c)
+  }
+  return c
+}
+function resizeCharts() { charts.forEach(c => c.resize()) }
 
 async function load() {
   loading.value = true
@@ -55,24 +67,31 @@ async function load() {
 }
 
 function renderCharts() {
-  charts.forEach(c => c.dispose()); charts = []
   const top10 = apps.value.slice(0, 10)
   if (pieRef.value) {
-    const c = echarts.init(pieRef.value); charts.push(c)
-    c.setOption({ tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
-      series: [{ type: 'pie', radius: ['35%','65%'], label: { fontSize: 11 },
-        data: top10.map((d, i) => ({ name: d.name, value: d.bytes, itemStyle: { color: COLORS[i % COLORS.length] } })) }] })
+    const c = getChart('pie', pieRef.value, {
+      animation: true, animationDurationUpdate: 500,
+      tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
+      series: [{ type: 'pie', radius: ['35%','65%'], label: { fontSize: 11 }, data: [] }],
+    })
+    c.setOption({ series: [{ data: top10.map((d, i) => ({ name: d.name, value: d.bytes, itemStyle: { color: COLORS[i % COLORS.length] } })) }] })
   }
   if (barRef.value) {
-    const c = echarts.init(barRef.value); charts.push(c)
-    c.setOption({ tooltip: { trigger: 'axis' }, grid: { left: 100, right: 20, top: 10, bottom: 20 },
-      xAxis: { type: 'value' }, yAxis: { type: 'category', data: top10.map(d => d.name).reverse(), axisLabel: { fontSize: 11 } },
-      series: [{ type: 'bar', data: top10.map((d, i) => ({ value: d.bytes, itemStyle: { color: COLORS[i % COLORS.length] } })).reverse() }] })
+    const c = getChart('bar', barRef.value, {
+      animation: true, animationDurationUpdate: 500, animationEasingUpdate: 'cubicOut',
+      tooltip: { trigger: 'axis' }, grid: { left: 100, right: 20, top: 10, bottom: 20 },
+      xAxis: { type: 'value' }, yAxis: { type: 'category', data: [], axisLabel: { fontSize: 11 } },
+      series: [{ type: 'bar', data: [] }],
+    })
+    c.setOption({
+      yAxis: { data: top10.map(d => d.name).reverse() },
+      series: [{ data: top10.map((d, i) => ({ value: d.bytes, itemStyle: { color: COLORS[i % COLORS.length] } })).reverse() }],
+    })
   }
 }
 
-onMounted(() => { load(); window.addEventListener('resize', renderCharts) })
-onBeforeUnmount(() => { charts.forEach(c => c.dispose()); window.removeEventListener('resize', renderCharts) })
+onMounted(() => { load(); window.addEventListener('resize', resizeCharts) })
+onBeforeUnmount(() => { charts.forEach(c => c.dispose()); charts.clear(); window.removeEventListener('resize', resizeCharts) })
 </script>
 
 <style scoped>
