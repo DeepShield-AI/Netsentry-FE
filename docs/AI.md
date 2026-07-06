@@ -97,18 +97,18 @@ SiteGuard 探针内置 AI 安全分析智能体，基于 LLM Function Calling �
 
 ### 定价模型
 
-SiteGuard Token 定价基于 DeepSeek 原始价格乘以倍率系数：
+SiteGuard Token 定价由 DeepShield Server 集中管控，通过心跳自动下发到探针：
 
 ```
-实际价格 = DeepSeek 基准价格 × 倍率
+实际价格 = 基准价格 × 倍率系数
 ```
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| 倍率 (multiplier) | 10 | 相对 DeepSeek 原始价格的倍率 |
-| 基准输入价格 | ¥1.0 / 百万 token | DeepSeek-V3 输入价格 |
-| 基准输出价格 | ¥2.0 / 百万 token | DeepSeek-V3 输出价格 |
-| 基准缓存命中价格 | ¥0.1 / 百万 token | DeepSeek-V3 缓存命中价格 |
+| 倍率 (multiplier) | 10 | 相对基准模型价格的倍率 |
+| 基准输入价格 | ¥1.0 / 百万 token | 底层模型输入价格 |
+| 基准输出价格 | ¥2.0 / 百万 token | 底层模型输出价格 |
+| 基准缓存命中价格 | ¥0.1 / 百万 token | 底层模型缓存命中价格 |
 
 ### 当前费率（默认 10× 倍率）
 
@@ -127,10 +127,11 @@ SiteGuard Token 定价基于 DeepSeek 原始价格乘以倍率系数：
 
 ### 计费管理
 
-- 定价由 **DeepShield Server** 集中管控，通过心跳推送到探针
-- 支持运行时动态调整，无需重启
+- 定价由 **DeepShield Server** 集中管控，通过心跳自动推送到探针
+- 支持运行时动态调整，无需重启探针
 - Dashboard 运维页面实时展示当前费率
 - Token 审计按用户和 API Key 分组统计
+- 探针本身不存储模型密钥，所有 LLM 请求经 Server 代理
 
 ---
 
@@ -189,7 +190,7 @@ GET /api/chat/audit
     "input_price_per_million": 10.0,
     "output_price_per_million": 20.0,
     "currency": "CNY",
-    "multiplier_vs_deepseek": 10
+    "multiplier": 10
   },
   "by_user": [
     {"username": "admin", "requests": 30, "total_tokens": 90000, "cost_yuan": 1.80}
@@ -210,11 +211,10 @@ GET /api/chat/pricing
     "input_price_per_million": 10.0,
     "output_price_per_million": 20.0,
     "currency": "CNY",
-    "multiplier_vs_deepseek": 10
+    "multiplier": 10
   },
-  "description": "Token 定价 = DeepSeek 原始价格 × 10",
+  "description": "Token 定价 = 基准模型价格 × 10",
   "base_reference": {
-    "provider": "DeepSeek-V3",
     "input_per_million": 1.0,
     "output_per_million": 2.0,
     "cache_hit_per_million": 0.1
@@ -237,33 +237,19 @@ GET /api/chat/pricing
 
 ## 配置
 
-### 直连模式
-
-Agent 直接调用 OpenAI 兼容 API：
-
-```yaml
-# config/config.yaml
-llm:
-  endpoint: http://127.0.0.1:8080/v1    # OpenAI 兼容 API 地址
-  model: deepseek/deepseek-chat          # 模型标识
-  api_key: sk-your-key                   # API Key
-  max_rounds: 8                          # 最大工具调用轮数
-```
-
-### Uplink 代理模式（推荐）
-
-通过 DeepShield Server 路由，无需本地配置模型和密钥：
+SiteGuard 探针通过 **DeepShield Server** 统一代理 LLM 请求，探针本身不直接连接大模型。
+所有 AI 配置由 Server 集中管控，通过心跳自动下发：
 
 ```yaml
 # config/config.yaml
 llm:
   uplink_mode: true
   # Server 端集中管控：模型选择、API Key、定价、速率限制
-  # 探针无需其他配置
+  # 探针无需配置模型端点或密钥
 ```
 
 Server 端通过心跳自动下发：
-- LLM 端点和模型配置
+- LLM 模型配置（模型选择、端点）
 - Token 定价参数（倍率、基准价格）
 - 速率限制（RPM）
 - 超参数（超时、行数限制等）
@@ -283,29 +269,30 @@ Server 端通过心跳自动下发：
 
 ---
 
-## LLM 链路
+## AI 链路
 
 ```
 ┌──────────────┐     SSE      ┌──────────────────────┐     HTTP/JSON     ┌─────────────────┐
-│  Dashboard   │ ◄──────────► │  siteguard-agent     │ ────────────────► │  LLM API        │
-│  (Vue 3)     │  /api/chat   │  (Go, :7080)         │                   │  (OpenAI 兼容)  │
-└──────────────┘              │                      │                   └─────────────────┘
-                              │  ┌─────────────────┐ │
-                              │  │ Tool Executor   │ │
-                              │  │ ├─ ClickHouse   │ │
-                              │  │ ├─ tshark       │ │
-                              │  │ ├─ Zeek         │ │
-                              │  │ ├─ flowfeat     │ │
+│  Dashboard   │ ◄──────────► │  siteguard-agent     │ ────────────────► │ DeepShield      │
+│  (Vue 3)     │  /api/chat   │  (Go, :7080)         │                   │ Server          │
+└──────────────┘              │                      │                   │  (LLM 代理)     │
+                              │  ┌─────────────────┐ │                   └─────────────────┘
+                              │  │ Tool Executor   │ │                            │
+                              │  │ ├─ ClickHouse   │ │                            ▼
+                              │  │ ├─ tshark       │ │                   ┌─────────────────┐
+                              │  │ ├─ Zeek         │ │                   │  LLM 大模型     │
+                              │  │ ├─ flowfeat     │ │                   └─────────────────┘
                               │  │ ├─ Python 沙箱  │ │
                               │  │ └─ ECharts 渲染 │ │
                               │  └─────────────────┘ │
                               └──────────────────────┘
 ```
 
-### Uplink 代理模式链路
+**关键设计**：探针不直接连接大模型，所有 LLM 请求通过 DeepShield Server 代理转发。
+Server 负责模型选择、密钥管理、定价计费和速率控制。
 
 ```
-Dashboard → Agent → DeepShield Server → LLM Provider (DeepSeek/OpenAI/...)
+Dashboard → Agent → DeepShield Server → LLM 大模型
                          ↓
               定价/配置/速率限制 (心跳推送)
 ```
