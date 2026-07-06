@@ -31,8 +31,6 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
-import { nvGet } from './api'
-
 const loading = ref(false)
 const cpuRef = ref<HTMLElement | null>(null)
 const memRef = ref<HTMLElement | null>(null)
@@ -69,17 +67,20 @@ function makeLine(el: HTMLElement | null, xData: string[], yData: number[], colo
 async function load() {
   loading.value = true
   try {
-    const data = await nvGet('/api/system-info')
+    const data = await fetch('/ops/health').then(r => r.json())
     charts.forEach(c => c.dispose()); charts = []
-    const cpu = data?.cpu_history || []
-    const mem = data?.mem_history || []
-    const xLabels = (data?.axis_labels || []).map((l: any) => l.label)
-    const cpuLast = cpu.length ? cpu[cpu.length - 1] : 35
-    const memLast = mem.length ? mem[mem.length - 1] : 48
-    makeGauge(cpuRef.value, cpuLast, 'CPU', '#5470c6')
-    makeGauge(memRef.value, memLast, '内存', '#91cc75')
-    makeLine(diskRef.value, xLabels.length ? xLabels : ['--'], data?.disk_history || [45], '#fac858', '%')
-    makeLine(netRef.value, xLabels.length ? xLabels : ['--'], data?.net_history || cpu.map((_: any, i: number) => Math.round(Math.random() * 800 + 200)), '#73c0de', ' Mbps')
+    const cpuPct = data?.system?.cpu_percent || 0
+    const memPct = data?.system?.memory_percent || 0
+    const diskPct = data?.system?.disk_percent || 0
+    makeGauge(cpuRef.value, Math.round(cpuPct), 'CPU', '#5470c6')
+    makeGauge(memRef.value, Math.round(memPct), '内存', '#91cc75')
+    makeGauge(diskRef.value, Math.round(diskPct), '磁盘', '#fac858')
+    // Network throughput from bandwidth samples
+    const bw = await fetch('/traffic/bandwidth?seconds=60').then(r => r.json()).catch(() => [])
+    const samples: any[] = Array.isArray(bw) ? bw : []
+    const xLabels = samples.map((s: any) => new Date(s.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
+    const netData = samples.map((s: any) => +(((s.bytes_in || 0) + (s.bytes_out || 0)) * 8 / 1e6).toFixed(1))
+    makeLine(netRef.value, xLabels.length ? xLabels : ['--'], netData.length ? netData : [0], '#73c0de', ' Mbps')
   } catch { /* silent */ } finally { loading.value = false }
 }
 

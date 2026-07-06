@@ -24,7 +24,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { nvGet } from './api'
 
 const loading = ref(false)
 const alerts = ref<any[]>([])
@@ -38,8 +37,16 @@ function sevType(s: string) {
 async function load() {
   loading.value = true
   try {
-    const data = await nvGet('/api/system-alerts')
-    alerts.value = data?.items || []
+    const data = await fetch('/recent/alerts?n=100').then(r => r.json())
+    const arr: any[] = Array.isArray(data) ? data : []
+    alerts.value = arr.map(a => ({
+      severity: a.level || a.severity || 'info',
+      rule_name: a.rule_name || a.rule || a.type || '',
+      message: a.message || a.detail || '',
+      source_ip: a.src_ip || a.source_ip || '',
+      created_at: a.timestamp || a.created_at || '',
+      acknowledged: a.acknowledged || false,
+    }))
   } catch { alerts.value = [] } finally { loading.value = false }
 }
 

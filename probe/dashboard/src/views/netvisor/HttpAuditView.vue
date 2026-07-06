@@ -1,36 +1,45 @@
 <template>
   <div class="nv-page">
     <el-card shadow="never">
-      <template #header><div class="card-header"><span>HTTP审计</span></div></template>
-      <div ref="chartRef" class="chart-box" />
+      <template #header><div class="card-header"><span>HTTP审计</span>
+        <el-button size="small" :icon="Refresh" circle @click="load" :loading="loading" /></div></template>
+      <el-table :data="items" stripe size="small" max-height="600">
+        <el-table-column type="index" width="50" />
+        <el-table-column prop="method" label="方法" width="70" />
+        <el-table-column prop="host" label="Host" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="url" label="URL" min-width="240" show-overflow-tooltip />
+        <el-table-column prop="status" label="状态码" width="80" />
+        <el-table-column prop="src_ip" label="源IP" min-width="120" />
+        <el-table-column prop="dst_ip" label="目的IP" min-width="120" />
+        <el-table-column prop="time" label="时间" min-width="150" />
+      </el-table>
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import * as echarts from 'echarts'
+import { ref, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
 
-const chartRef = ref<HTMLElement | null>(null)
-let chart: echarts.ECharts | null = null
+const loading = ref(false)
+const items = ref<any[]>([])
 
-function render() {
-  if (!chartRef.value) return
-  if (!chart) chart = echarts.init(chartRef.value)
-  chart.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 50, right: 20, top: 20, bottom: 30 },
-    xAxis: { type: 'category', data: ['00:00','02:00','04:00','06:00','08:00','10:00','12:00','14:00','16:00','18:00','20:00','22:00'] },
-    yAxis: { type: 'value' },
-    series: [{ type: 'line', smooth: true, data: [450,120,80,95,680,920,1050,1180,980,850,620,380], areaStyle: { opacity: 0.15 }, itemStyle: { color: '#5470c6' } }]
-  })
+async function load() {
+  loading.value = true
+  try {
+    const data = await fetch('/recent/http?n=200').then(r => r.json())
+    const arr: any[] = Array.isArray(data) ? data : []
+    items.value = arr.map(r => ({
+      method: r.method || 'GET', host: r.host || '', url: r.url || r.uri || '',
+      status: r.status_code || r.status || '', src_ip: r.src_ip || '', dst_ip: r.dst_ip || '',
+      time: r.timestamp ? new Date(r.timestamp).toLocaleString('zh-CN') : '',
+    }))
+  } catch { items.value = [] } finally { loading.value = false }
 }
 
-onMounted(() => { render(); window.addEventListener('resize', () => chart?.resize()) })
-onBeforeUnmount(() => { chart?.dispose() })
+onMounted(load)
 </script>
 
 <style scoped>
 .card-header { display: flex; align-items: center; justify-content: space-between; }
-.chart-box { height: 400px; }
 </style>

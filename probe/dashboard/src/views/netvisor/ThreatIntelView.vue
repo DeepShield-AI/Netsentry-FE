@@ -26,7 +26,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { nvGet, fmtNum } from './api'
+import { fmtNum } from './api'
 
 const loading = ref(false)
 const sources = ref<any[]>([])
@@ -37,13 +37,20 @@ const hitUsers = ref(0)
 async function load() {
   loading.value = true
   try {
-    const data = await nvGet('/api/threat-intel/overview')
-    sources.value = data?.items || []
-    totalIoc.value = sources.value.reduce((s, src) => s + (src.ioc_count || 0), 0)
-    const hits = await nvGet('/api/threat-intel/hits', { page_size: '1' }).catch(() => null)
-    hitsToday.value = hits?.total || 0
-    const byUser = await nvGet('/api/threat-intel/hits/by-user', { page_size: '1' }).catch(() => null)
-    hitUsers.value = byUser?.total || 0
+    const data = await fetch('/intel/hits').then(r => r.json())
+    const hits: any[] = data?.hits || []
+    // Group by source to build sources table
+    const srcMap: Record<string, { label: string; name: string; ioc_count: number; enabled: boolean }> = {}
+    hits.forEach(h => {
+      const src = h.source || 'unknown'
+      if (!srcMap[src]) srcMap[src] = { label: src, name: src, ioc_count: 0, enabled: data?.enabled || false }
+      srcMap[src].ioc_count++
+    })
+    sources.value = Object.values(srcMap).sort((a, b) => b.ioc_count - a.ioc_count)
+    totalIoc.value = hits.length
+    hitsToday.value = hits.length
+    const userSet = new Set(hits.map(h => h.ip || h.src_ip || '').filter(Boolean))
+    hitUsers.value = userSet.size
   } catch { /* silent */ } finally { loading.value = false }
 }
 

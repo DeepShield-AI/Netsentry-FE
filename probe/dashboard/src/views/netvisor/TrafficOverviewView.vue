@@ -16,10 +16,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
-import { nvGet, fmtBytes, fmtNum, fmtBps } from './api'
+import { fmtBytes, fmtNum, fmtBps } from './api'
 
 const loading = ref(false)
 const chartRef = ref<HTMLElement | null>(null)
@@ -30,24 +30,30 @@ const kpi = ref({ totalBytes: 0, totalPackets: 0, currentBps: 0, activeConns: 0 
 async function load() {
   loading.value = true
   try {
-    const data = await nvGet('/api/traffic-overview')
-    const ts = data?.trend?.points || []
+    const [bwResp, statsResp] = await Promise.all([
+      fetch('/traffic/bandwidth?seconds=300').then(r => r.json()),
+      fetch('/stats').then(r => r.json()),
+    ])
+    const samples: any[] = Array.isArray(bwResp) ? bwResp : []
+    const totalBytes = samples.reduce((s, p) => s + (p.bytes_in || 0) + (p.bytes_out || 0), 0)
+    const totalPkts = samples.reduce((s, p) => s + (p.pkts_in || 0) + (p.pkts_out || 0), 0)
+    const last = samples.length ? samples[samples.length - 1] : null
+    const currentBps = last ? ((last.bytes_in || 0) + (last.bytes_out || 0)) * 8 : 0
     kpi.value = {
-      totalBytes: data?.trend?.total_bytes || ts.reduce((s: number, p: any) => s + (p.value || 0), 0) * 120,
-      totalPackets: data?.trend?.total_packets || 0,
-      currentBps: ts.length ? ts[ts.length - 1].value * 8 : 0,
-      activeConns: data?.trend?.active_conns || 0,
+      totalBytes: statsResp?.total_bytes || totalBytes,
+      totalPackets: statsResp?.total_packets || totalPkts,
+      currentBps,
+      activeConns: statsResp?.active_flows || 0,
     }
-    renderChart(data)
+    renderChart(samples)
   } catch { /* silent */ } finally { loading.value = false }
 }
 
-function renderChart(data: any) {
+function renderChart(samples: any[]) {
   if (!chartRef.value) return
   if (!chart) chart = echarts.init(chartRef.value)
-  const points = data?.trend?.points || []
-  const xData = points.map((p: any) => new Date(p.ts * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }))
-  const yData = points.map((p: any) => +(p.value / 1000).toFixed(1))
+  const xData = samples.map((p: any) => new Date(p.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
+  const yData = samples.map((p: any) => +(((p.bytes_in || 0) + (p.bytes_out || 0)) * 8 / 1000).toFixed(1))
   chart.setOption({
     tooltip: { trigger: 'axis' },
     grid: { left: 60, right: 20, top: 20, bottom: 30 },

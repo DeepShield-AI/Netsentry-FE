@@ -24,7 +24,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
-import { nvGet, fmtBytes } from './api'
+import { fmtBytes } from './api'
 
 const loading = ref(false)
 const pieRef = ref<HTMLElement | null>(null)
@@ -36,8 +36,9 @@ const COLORS = ['#5470c6','#91cc75','#fac858','#ee6666','#73c0de','#3ba272','#fc
 async function load() {
   loading.value = true
   try {
-    const data = await nvGet('/api/top-domains')
-    items.value = data?.items || []
+    const data = await fetch('/traffic/top-domains?n=30').then(r => r.json())
+    const arr: any[] = Array.isArray(data) ? data : []
+    items.value = arr.map(e => ({ domain: e.key, count: e.sessions || 0, bytes: e.bytes || 0, users: e.packets || 0 }))
     renderCharts()
   } catch { items.value = [] } finally { loading.value = false }
 }

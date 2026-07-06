@@ -24,7 +24,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { nvGet, fmtBytes, fmtNum } from './api'
+import { fmtBytes, fmtNum } from './api'
 
 const loading = ref(false)
 const items = ref<any[]>([])
@@ -32,8 +32,16 @@ const items = ref<any[]>([])
 async function load() {
   loading.value = true
   try {
-    const data = await nvGet('/api/top-connections')
-    items.value = data?.items || []
+    const data = await fetch('/traffic/top-connections?n=50').then(r => r.json())
+    const arr: any[] = Array.isArray(data) ? data : []
+    items.value = arr.map(e => {
+      const parts = (e.key || '').split('→')
+      const src = (parts[0] || '').trim()
+      const dst = (parts[1] || '').trim()
+      const srcIp = src.split(':')[0] || src
+      const dstParts = dst.split(':')
+      return { src_ip: srcIp, dst_ip: dstParts[0] || dst, dst_port: dstParts[1] || '', protocol: e.key?.includes('/') ? e.key.split('/').pop() : '', bytes: e.bytes, packets: e.packets, duration: e.sessions }
+    })
   } catch { items.value = [] } finally { loading.value = false }
 }
 

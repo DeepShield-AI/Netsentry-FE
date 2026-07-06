@@ -1,7 +1,8 @@
 <template>
   <div class="nv-page">
     <el-card shadow="never">
-      <template #header><div class="card-header"><span>证书分析</span></div></template>
+      <template #header><div class="card-header"><span>证书分析</span>
+        <el-button size="small" :icon="Refresh" circle @click="load" :loading="loading" /></div></template>
       <el-row :gutter="16">
         <el-col :span="8"><div ref="pieRef" class="chart-box" /></el-col>
         <el-col :span="16"><div ref="barRef" class="chart-box" /></el-col>
@@ -21,37 +22,52 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
 
+const loading = ref(false)
 const pieRef = ref<HTMLElement | null>(null)
 const barRef = ref<HTMLElement | null>(null)
 let charts: echarts.ECharts[] = []
 
-const items = ref([
-  { domain: '*.google.com', issuer: 'GTS CA 1C3', valid_from: '2024-01-15', valid_to: '2025-04-09', status: 'valid' },
-  { domain: '*.github.com', issuer: 'DigiCert', valid_from: '2024-03-12', valid_to: '2025-03-12', status: 'valid' },
-  { domain: 'expired.example.com', issuer: "Let's Encrypt", valid_from: '2023-01-01', valid_to: '2023-04-01', status: 'expired' },
-  { domain: '*.cloudflare.com', issuer: 'DigiCert', valid_from: '2024-06-01', valid_to: '2025-06-01', status: 'valid' },
-  { domain: 'self-signed.local', issuer: 'Self', valid_from: '2024-01-01', valid_to: '2034-01-01', status: 'self_signed' },
-])
+const items = ref<any[]>([])
 
-function render() {
+async function load() {
+  loading.value = true
+  try {
+    const data = await fetch('/recent/tls?n=200').then(r => r.json())
+    const arr: any[] = Array.isArray(data) ? data : []
+    // Deduplicate by SNI and aggregate
+    const sniMap: Record<string, any> = {}
+    arr.forEach(r => {
+      const sni = r.sni || r.server_name || 'unknown'
+      if (!sniMap[sni]) sniMap[sni] = { domain: sni, issuer: r.issuer || r.cert_issuer || '-', valid_from: '-', valid_to: '-', status: 'valid', count: 0 }
+      sniMap[sni].count++
+    })
+    items.value = Object.values(sniMap).sort((a: any, b: any) => b.count - a.count)
+    renderCharts()
+  } catch { items.value = [] } finally { loading.value = false }
+}
+
+function renderCharts() {
   charts.forEach(c => c.dispose()); charts = []
-  if (pieRef.value) {
+  const top10 = items.value.slice(0, 10)
+  const COLORS = ['#5470c6','#91cc75','#fac858','#ee6666','#73c0de','#3ba272','#fc8452','#9a60b4','#ea7ccc','#ff9f7f']
+  if (pieRef.value && top10.length) {
     const c = echarts.init(pieRef.value); charts.push(c)
     c.setOption({ tooltip: { trigger: 'item' }, series: [{ type: 'pie', radius: ['40%','70%'],
-      data: [{ value: 82, name: '正常', itemStyle: { color: '#91cc75' } }, { value: 12, name: '即将过期', itemStyle: { color: '#fac858' } }, { value: 6, name: '已过期/异常', itemStyle: { color: '#ee6666' } }] }] })
+      data: top10.map((d: any, i: number) => ({ name: d.domain, value: d.count, itemStyle: { color: COLORS[i % COLORS.length] } })) }] })
   }
-  if (barRef.value) {
+  if (barRef.value && top10.length) {
     const c = echarts.init(barRef.value); charts.push(c)
-    c.setOption({ tooltip: { trigger: 'axis' }, grid: { left: 100, right: 20, top: 20, bottom: 30 },
-      xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['DigiCert','GTS CA','Let\'s Encrypt','Sectigo','Other'] },
-      series: [{ type: 'bar', data: [35, 28, 18, 12, 7], itemStyle: { color: '#5470c6' } }] })
+    c.setOption({ tooltip: { trigger: 'axis' }, grid: { left: 140, right: 20, top: 20, bottom: 30 },
+      xAxis: { type: 'value' }, yAxis: { type: 'category', data: top10.map((d: any) => d.domain).reverse(), axisLabel: { fontSize: 10, width: 120, overflow: 'truncate' } },
+      series: [{ type: 'bar', data: top10.map((d: any, i: number) => ({ value: d.count, itemStyle: { color: COLORS[i % COLORS.length] } })).reverse() }] })
   }
 }
 
-onMounted(() => { render(); window.addEventListener('resize', render) })
-onBeforeUnmount(() => { charts.forEach(c => c.dispose()); window.removeEventListener('resize', render) })
+onMounted(() => { load(); window.addEventListener('resize', renderCharts) })
+onBeforeUnmount(() => { charts.forEach(c => c.dispose()); window.removeEventListener('resize', renderCharts) })
 </script>
 
 <style scoped>
