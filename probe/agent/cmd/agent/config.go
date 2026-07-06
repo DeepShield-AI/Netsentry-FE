@@ -183,15 +183,12 @@ type AgentConfig struct {
 		} `yaml:"retention"`
 	} `yaml:"store"`
 
-	// Mazu configures the MAZU flow-digest anomaly detection engine
-	// (P4 feature extraction + Autoencoder + OCSVM).
+	// Mazu configures the MAZU flow-digest collection engine.
+	// Feature extraction runs on the agent; inference (AE+OCSVM) is server-side.
 	Mazu struct {
-		WindowSec    float64 `yaml:"window_sec"`    // detection window (default 5s)
-		SampleFlows  int     `yaml:"sample_flows"`  // max flows sampled per window (default 50)
-		DecayAlpha   float64 `yaml:"decay_alpha"`   // EWMA decay factor (default 0.7)
-		Python       string  `yaml:"python"`        // python3 binary (default "python3")
-		DetectScript string  `yaml:"detect_script"` // path to detect_once.py (auto-resolved)
-		ModelDir     string  `yaml:"model_dir"`     // path to models/ directory (auto-resolved)
+		WindowSec   float64 `yaml:"window_sec"`   // detection window (default 5s)
+		SampleFlows int     `yaml:"sample_flows"` // max flows sampled per window (default 50)
+		DecayAlpha  float64 `yaml:"decay_alpha"`  // EWMA decay factor (default 0.7)
 	} `yaml:"mazu"`
 
 	// NetVisor integrates the NetVisor controller dashboard.

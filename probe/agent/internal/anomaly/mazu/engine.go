@@ -3,26 +3,22 @@ package mazu
 import (
 	"context"
 	"fmt"
-	"log"
 	"math"
 	"math/rand"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// Engine ties Collector → window stats → optional Python AE+OCSVM.
+// Engine ties Collector → window stats extraction → uplink upload.
+// In the hybrid architecture, the agent only collects flow digests and
+// computes feature vectors (FFT + stats80). The heavy inference (AE+OCSVM)
+// is delegated to the DeepShield Server which bills per-window tokens.
 type Engine struct {
 	cfg *Config
 
 	col *Collector
 	rnd *rand.Rand
-
-	python   string
-	script   string
-	modelDir string
 
 	sampleFlows int
 	decayAlpha  float64
@@ -30,15 +26,25 @@ type Engine struct {
 	mu        sync.Mutex
 	histPrime []float64
 
+	// Pending window data for server upload
+	pendingMu   sync.Mutex
+	pendingData *WindowData
+
 	lastSummary atomic.Value // string
 }
 
+// WindowData is the feature payload extracted from one detection window.
+// It is uploaded to the server for AE+OCSVM inference.
+type WindowData struct {
+	AgentID   uint32                            `json:"agent_id"`
+	Timestamp string                            `json:"timestamp"`
+	WindowSec float64                           `json:"window_sec"`
+	Sequences [][matrixRows][matrixCols]float32 `json:"sequences"`
+	Stats80   []float64                         `json:"stats_80"`
+	FlowCount int                               `json:"flow_count"`
+}
+
 func NewEngine(cfg *Config) *Engine {
-	cwd, _ := os.Getwd()
-	exeDir := ""
-	if exe, err := os.Executable(); err == nil {
-		exeDir = filepath.Dir(exe)
-	}
 	sf := cfg.MazuSampleFlows
 	if sf <= 0 {
 		sf = 50
@@ -51,9 +57,6 @@ func NewEngine(cfg *Config) *Engine {
 		cfg:         cfg,
 		col:         NewCollector(),
 		rnd:         rand.New(rand.NewSource(time.Now().UnixNano())),
-		python:      ResolvePython(cfg.MazuPython),
-		script:      ResolveDetectScript(cfg.MazuDetectScript, cwd, exeDir),
-		modelDir:    ResolveModelDir(cfg.MazuModelDir, cwd, exeDir),
 		sampleFlows: sf,
 		decayAlpha:  da,
 	}
@@ -63,41 +66,67 @@ func (e *Engine) OnPacket(packetData []byte, ts time.Time) {
 	e.col.OnPacket(packetData, ts)
 }
 
-// RunWindow executes one detection window, then resets collector state.
-func (e *Engine) RunWindow(parent context.Context) {
+// RunWindow extracts features from the current window and prepares
+// them for server upload. The heavy inference is done server-side.
+func (e *Engine) RunWindow(_ context.Context) {
 	winSec := e.cfg.GetMazuWindowSecFloat()
-	ctx := parent
-	if ctx == nil {
-		ctx = context.Background()
-	}
 
-	hist := e.copyHist()
-	verdict, detail, newHist, sampled, err := InferOnce(ctx, e.cfg, e.col, e.rnd, hist, winSec)
-
-	e.setHist(newHist)
-	e.col.Reset()
-
+	digs := e.col.SnapshotDigests()
 	ts := time.Now().Format(time.RFC3339)
 
-	if verdict == "SKIP" && detail == "no_flow_digests" {
+	if len(digs) == 0 {
+		e.col.Reset()
 		e.lastSummary.Store(fmt.Sprintf("%s empty_window", ts))
 		return
 	}
 
-	if e.script == "" || !fileExists(e.script) {
-		log.Printf("[MAZU] detect script missing (%q); skipped inference (features computed for %d sampled flows)", e.script, sampled)
-		e.lastSummary.Store(fmt.Sprintf("%s no_script flows=%d", ts, sampled))
+	// Sample digests
+	sampledDigests := sampleDigests(digs, e.sampleFlows, e.rnd)
+
+	// Build 5×5 FVG matrices (FFT feature extraction — lightweight)
+	matrices := e.col.SequenceMatrices(sampledDigests)
+
+	// Build raw stats and compute stats80 (EWMA windowed features)
+	batchRaw := make([][]float64, len(sampledDigests))
+	for i := range sampledDigests {
+		batchRaw[i] = e.col.StatsRawForDigest(sampledDigests[i])
+	}
+
+	hist := e.copyHist()
+	stats80, newHist := windowStats80(batchRaw, winSec, e.decayAlpha, hist)
+	e.setHist(newHist)
+
+	// Reset collector for next window
+	e.col.Reset()
+
+	if len(stats80) != stats80Dim {
+		e.lastSummary.Store(fmt.Sprintf("%s stats80_dim_mismatch=%d", ts, len(stats80)))
 		return
 	}
 
-	if err != nil {
-		log.Printf("[MAZU] detect error: %v (%s)", err, detail)
-		e.lastSummary.Store(fmt.Sprintf("%s error=%v", ts, err))
-		return
+	// Store pending window data for server upload
+	wd := &WindowData{
+		Timestamp: ts,
+		WindowSec: winSec,
+		Sequences: matrices,
+		Stats80:   stats80,
+		FlowCount: len(sampledDigests),
 	}
+	e.pendingMu.Lock()
+	e.pendingData = wd
+	e.pendingMu.Unlock()
 
-	log.Printf("[MAZU] verdict=%s flows_sampled=%d detail=%s", verdict, sampled, detail)
-	e.lastSummary.Store(fmt.Sprintf("%s verdict=%s flows=%d %s", ts, verdict, sampled, detail))
+	e.lastSummary.Store(fmt.Sprintf("%s extracted flows=%d pending_upload", ts, len(sampledDigests)))
+}
+
+// TakePendingWindow atomically retrieves and clears the pending window data.
+// Returns nil if no data is pending.
+func (e *Engine) TakePendingWindow() *WindowData {
+	e.pendingMu.Lock()
+	wd := e.pendingData
+	e.pendingData = nil
+	e.pendingMu.Unlock()
+	return wd
 }
 
 func (e *Engine) copyHist() []float64 {

@@ -365,12 +365,9 @@ func main() {
 
 	// ─── MAZU anomaly detection engine ──────────────────────────────────────
 	mazuCfg := &mazu.Config{
-		MazuWindowSec:    cfg.Mazu.WindowSec,
-		MazuSampleFlows:  cfg.Mazu.SampleFlows,
-		MazuDecayAlpha:   cfg.Mazu.DecayAlpha,
-		MazuPython:       cfg.Mazu.Python,
-		MazuDetectScript: cfg.Mazu.DetectScript,
-		MazuModelDir:     cfg.Mazu.ModelDir,
+		MazuWindowSec:   cfg.Mazu.WindowSec,
+		MazuSampleFlows: cfg.Mazu.SampleFlows,
+		MazuDecayAlpha:  cfg.Mazu.DecayAlpha,
 	}
 	mazuEngine := mazu.NewEngine(mazuCfg)
 	dispatcher.SetMazuEngine(mazuEngine)
@@ -863,7 +860,7 @@ func main() {
 		}
 	}()
 
-	// MAZU periodic window detection (every window_sec seconds).
+	// MAZU periodic window feature extraction (every window_sec seconds).
 	go func() {
 		winSec := mazuCfg.GetMazuWindowSecFloat()
 		t := time.NewTicker(time.Duration(winSec * float64(time.Second)))
@@ -874,6 +871,32 @@ func main() {
 				return
 			case <-t.C:
 				mazuEngine.RunWindow(ctx)
+			}
+		}
+	}()
+
+	// MAZU window upload — sends extracted features to server for inference.
+	go func() {
+		// Upload slightly after extraction to allow pending data to settle.
+		winSec := mazuCfg.GetMazuWindowSecFloat()
+		t := time.NewTicker(time.Duration((winSec + 1) * float64(time.Second)))
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				client := uplinkManager.Client()
+				if client == nil {
+					continue
+				}
+				wd := mazuEngine.TakePendingWindow()
+				if wd == nil {
+					continue
+				}
+				if err := client.UploadMazuWindow(ctx, wd); err != nil {
+					slog.Debug("[mazu] upload failed", "err", err)
+				}
 			}
 		}
 	}()
