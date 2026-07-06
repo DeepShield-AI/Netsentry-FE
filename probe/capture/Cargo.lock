@@ -284,6 +284,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "netsentry-capture"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "chrono",
+ "core_affinity",
+ "hashbrown 0.14.5",
+ "indexmap",
+ "libc",
+ "once_cell",
+ "serde",
+ "thiserror",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "tracing",
+ "tracing-subscriber",
+ "zstd",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -428,27 +449,6 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
-]
-
-[[package]]
-name = "netsentry-capture"
-version = "0.1.0"
-dependencies = [
- "cc",
- "chrono",
- "core_affinity",
- "hashbrown 0.14.5",
- "indexmap",
- "libc",
- "once_cell",
- "serde",
- "thiserror",
- "tokio",
- "toml",
- "toml_edit",
- "tracing",
- "tracing-subscriber",
- "zstd",
 ]
 
 [[package]]
