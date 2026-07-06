@@ -169,6 +169,9 @@ func (c *Collector) OnPacket(packetData []byte, ts time.Time) {
 	maskPortsReverse := uint32(1) << (hDstPortbits & 31)
 	maskIPsReverse := uint32(1) << (hDstIPbits & 31)
 
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	sb1 := bucket(c.dstIP, hDstIP)
 	sb1.Cnt++
 	sb1.Bytes += pktLen
@@ -200,9 +203,6 @@ func (c *Collector) OnPacket(packetData []byte, ts time.Time) {
 	maybeDistinctIPs(sb5, maskIPs)
 
 	fh := hashFlow5(proto, srcIP, dstIP, sport, dport)
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	ft := c.flows[fh]
 	if ft == nil {
