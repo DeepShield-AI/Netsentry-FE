@@ -200,6 +200,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
+import { api } from '@/api/client'
 
 let charts: echarts.ECharts[] = []
 let timer: any = null
@@ -268,13 +269,13 @@ function renderPieChart(container: HTMLElement, data: { name: string; value: num
 async function refresh() {
   try {
     const [bwResp, statsResp, flowsResp] = await Promise.all([
-      fetch('/traffic/bandwidth?seconds=300').then(r => r.json()).catch(() => []),
-      fetch('/stats').then(r => r.json()).catch(() => ({})),
-      fetch('/recent/flows?n=500').then(r => r.json()).catch(() => ({ items: [] })),
+      api.trafficBandwidth(300).catch(() => [] as any[]),
+      api.stats().catch(() => ({} as any)),
+      api.recentFlows(500).catch(() => [] as any[]),
     ])
 
     const samples: any[] = Array.isArray(bwResp) ? bwResp : []
-    const flows: any[] = Array.isArray(flowsResp) ? flowsResp : (flowsResp?.items || [])
+    const flows: any[] = Array.isArray(flowsResp) ? flowsResp : ((flowsResp as any)?.items || [])
 
     // Compute KPIs from latest sample
     const last = samples.length ? samples[samples.length - 1] : null

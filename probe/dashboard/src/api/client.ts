@@ -152,6 +152,11 @@ export const api = {
   ndpiNamed: () => getJSON<NdpiNamedHistogram>('/ndpi/named'),
   alertLimiter: () => getJSON<AlertLimiterStats>('/alert/limiter'),
   storeStats: () => getJSON<StoreStats>('/store/stats'),
+  // Rolling per-second bandwidth samples (up to 300s). Bare array response.
+  trafficBandwidth: (seconds = 300) =>
+    getJSON<Array<{ ts: string; bytes_in: number; bytes_out: number; pkts_in: number; pkts_out: number }>>(
+      `/traffic/bandwidth?seconds=${seconds}`,
+    ),
   // /recent/* endpoints all return {count,total,items}; we unwrap to a
   // bare array since views never use count/total.
   recentDNS: (n = 100) =>
