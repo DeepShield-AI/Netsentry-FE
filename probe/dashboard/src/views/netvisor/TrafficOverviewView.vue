@@ -95,7 +95,7 @@
               </div>
               <div class="to-cat-legend" aria-hidden="true"></div>
               <div class="to-panel-chart to-panel-chart-tall">
-                <span class="to-yunit-label">bps</span>
+                <span class="to-yunit-label">Mbps</span>
                 <div class="to-chart-plot to-chart-plot-tall">
                   <div class="to-chart-ylabels" aria-hidden="true"></div>
                   <svg class="to-chart-svg" aria-hidden="true"></svg>
@@ -113,7 +113,7 @@
               <div class="to-combo-legend" aria-hidden="true"></div>
               <div class="to-panel-chart to-panel-chart-combo">
                 <div class="to-combo-yaxis">
-                  <span class="to-yunit-label to-yunit-left">bps</span>
+                  <span class="to-yunit-label to-yunit-left">Mbps</span>
                   <span class="to-yunit-label to-yunit-right">Session#</span>
                 </div>
                 <div class="to-combo-plot">
@@ -138,7 +138,7 @@
               </div>
               <div class="to-cat-legend" aria-hidden="true"></div>
               <div class="to-panel-chart to-panel-chart-tall">
-                <span class="to-yunit-label">bps</span>
+                <span class="to-yunit-label">Mbps</span>
                 <div class="to-chart-plot to-chart-plot-tall">
                   <div class="to-chart-ylabels" aria-hidden="true"></div>
                   <svg class="to-chart-svg" aria-hidden="true"></svg>
@@ -226,14 +226,25 @@ function tsToLabel(ts: string): string {
   return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function renderAreaChart(container: HTMLElement, xData: string[], yData: number[], color: string) {
+function renderAreaChart(container: HTMLElement, xData: string[], yData: number[], color: string, unit = '') {
   const c = echarts.init(container)
   charts.push(c)
+  const isMbps = unit === 'Mbps'
   c.setOption({
-    tooltip: { trigger: 'axis' },
+    tooltip: {
+      trigger: 'axis',
+      valueFormatter: (v: any) => (isMbps ? Number(v).toFixed(2) + ' Mbps' : String(v)),
+    },
     grid: { left: 55, right: 15, top: 15, bottom: 30 },
     xAxis: { type: 'category', data: xData, axisLabel: { fontSize: 10, interval: Math.floor(xData.length / 6) } },
-    yAxis: { type: 'value', axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+    yAxis: {
+      type: 'value',
+      axisLabel: {
+        fontSize: 10,
+        formatter: isMbps ? (v: number) => v.toFixed(v >= 10 ? 0 : 1) : undefined,
+      },
+      splitLine: { lineStyle: { type: 'dashed' } },
+    },
     series: [{ type: 'line', data: yData, smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
   })
 }
@@ -247,7 +258,11 @@ function renderComboChart(container: HTMLElement, xData: string[], bpsData: numb
     grid: { left: 50, right: 50, top: 28, bottom: 30 },
     xAxis: { type: 'category', data: xData, axisLabel: { fontSize: 9, interval: Math.floor(xData.length / 5) } },
     yAxis: [
-      { type: 'value', name: 'bps', nameTextStyle: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+      {
+        type: 'value', name: 'Mbps', nameTextStyle: { fontSize: 10 },
+        axisLabel: { fontSize: 10, formatter: (v: number) => v.toFixed(v >= 10 ? 0 : 1) },
+        splitLine: { lineStyle: { type: 'dashed' } },
+      },
       { type: 'value', name: 'PPS', nameTextStyle: { fontSize: 10 }, splitLine: { show: false } },
     ],
     series: [
@@ -320,22 +335,24 @@ async function refresh() {
     charts = []
 
     const xLabels = samples.map((s: any) => tsToLabel(s.ts))
-    const upData = samples.map((s: any) => (s.bytes_out || 0) * 8)
-    const downData = samples.map((s: any) => (s.bytes_in || 0) * 8)
+    const BITS_PER_MBIT = 1e6
+    // Convert bytes/s -> Mbps (bytes * 8 / 1e6) for chart series.
+    const upData = samples.map((s: any) => ((s.bytes_out || 0) * 8) / BITS_PER_MBIT)
+    const downData = samples.map((s: any) => ((s.bytes_in || 0) * 8) / BITS_PER_MBIT)
     const ppsData = samples.map((s: any) => (s.pkts_in || 0) + (s.pkts_out || 0))
-    const totalBpsData = samples.map((s: any) => ((s.bytes_in || 0) + (s.bytes_out || 0)) * 8)
+    const totalMbpsData = samples.map((s: any) => (((s.bytes_in || 0) + (s.bytes_out || 0)) * 8) / BITS_PER_MBIT)
 
-    // 上行趋势
+    // 接收带宽趋势 (Mbps)
     const upEl = document.querySelector('[data-chart="upstream"] .to-chart-plot-tall')
-    if (upEl && samples.length) renderAreaChart(upEl as HTMLElement, xLabels, upData, '#91cc75')
+    if (upEl && samples.length) renderAreaChart(upEl as HTMLElement, xLabels, upData, '#91cc75', 'Mbps')
 
-    // 下行趋势
+    // 发送带宽趋势 (Mbps)
     const downEl = document.querySelector('[data-chart="downstream"] .to-chart-plot-tall')
-    if (downEl && samples.length) renderAreaChart(downEl as HTMLElement, xLabels, downData, '#5470c6')
+    if (downEl && samples.length) renderAreaChart(downEl as HTMLElement, xLabels, downData, '#5470c6', 'Mbps')
 
-    // 流量概况 combo
+    // 流量概况 combo (Mbps + PPS)
     const comboEl = document.querySelector('[data-chart="overview"] .to-panel-chart-combo')
-    if (comboEl && samples.length) renderComboChart(comboEl as HTMLElement, xLabels, totalBpsData, ppsData)
+    if (comboEl && samples.length) renderComboChart(comboEl as HTMLElement, xLabels, totalMbpsData, ppsData)
 
     // 连接趋势 (use PPS as proxy for connection activity)
     const connEl = document.querySelector('[data-chart="connections"] .to-chart-plot-tall')
