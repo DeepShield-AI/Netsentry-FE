@@ -200,7 +200,7 @@ function onDownload() {
     until: range.value?.[1],
     limit_mb: limitMb.value,
   })
-  void downloadFile(url, `siteguard-${ip.value.trim()}.pcap`)
+  void downloadFile(url, `netsentry-${ip.value.trim()}.pcap`)
 }
 
 function onDownloadSession() {
@@ -218,7 +218,7 @@ function onDownloadSession() {
     until: range.value?.[1],
     limit_mb: limitMb.value,
   })
-  void downloadFile(url, `siteguard-session-${sSrcIp.value.trim()}-${sDstIp.value.trim()}.pcap`)
+  void downloadFile(url, `netsentry-session-${sSrcIp.value.trim()}-${sDstIp.value.trim()}.pcap`)
 }
 
 let timer: number | null = null

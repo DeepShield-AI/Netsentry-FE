@@ -26,7 +26,7 @@ ssh $REMOTE "cd $DEPLOY_DIR && pip3 install -r requirements.txt"
 # 4. Create systemd service
 ssh $REMOTE "cat > /etc/systemd/system/${SERVICE_NAME}.service << 'EOF'
 [Unit]
-Description=SiteGuard Traffic Tester
+Description=NetSentry Traffic Tester
 After=network.target
 
 [Service]

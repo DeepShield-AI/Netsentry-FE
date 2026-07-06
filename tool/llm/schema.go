@@ -1,6 +1,6 @@
 package llm
 
-// schema.go — OpenAI function-calling tool definitions for SiteGuard.
+// schema.go — OpenAI function-calling tool definitions for NetSentry.
 //
 // Each tool wraps one backend analysis capability so that an LLM can
 // query network traffic, alerts, protocol stats, etc. via tool calls.
@@ -159,7 +159,7 @@ var schemas = []map[string]any{
 		"type": "function",
 		"function": map[string]any{
 			"name":        "analyze_pcap_flowfeat",
-			"description": "使用 PcapPlusPlus (siteguard-flowfeat) 对 PCAP 文件提取流级特征。输出每条连接的统计特征：包数、字节数、持续时间、包间隔分布、FFT 频域特征等。适合流量行为分析和异常检测。",
+			"description": "使用 PcapPlusPlus (netsentry-flowfeat) 对 PCAP 文件提取流级特征。输出每条连接的统计特征：包数、字节数、持续时间、包间隔分布、FFT 频域特征等。适合流量行为分析和异常检测。",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -196,7 +196,7 @@ var schemas = []map[string]any{
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"sql":      map[string]any{"type": "string", "description": "只读 SQL 语句。禁止 INSERT/ALTER/DROP 等写操作。示例: SELECT src_ip, count() as cnt FROM siteguard.session_flows WHERE timestamp > now() - INTERVAL 1 HOUR GROUP BY src_ip ORDER BY cnt DESC LIMIT 10"},
+					"sql":      map[string]any{"type": "string", "description": "只读 SQL 语句。禁止 INSERT/ALTER/DROP 等写操作。示例: SELECT src_ip, count() as cnt FROM netsentry.session_flows WHERE timestamp > now() - INTERVAL 1 HOUR GROUP BY src_ip ORDER BY cnt DESC LIMIT 10"},
 					"max_rows": map[string]any{"type": "integer", "description": "最大返回行数，默认50，上限200"},
 				},
 				"required": []string{"sql"},
@@ -207,7 +207,7 @@ var schemas = []map[string]any{
 		"type": "function",
 		"function": map[string]any{
 			"name":        "list_tables",
-			"description": "列出 ClickHouse siteguard 数据库的所有表及其字段结构（字段名、类型、注释）。在写 SQL 查询前先调用此工具了解表结构。",
+			"description": "列出 ClickHouse netsentry 数据库的所有表及其字段结构（字段名、类型、注释）。在写 SQL 查询前先调用此工具了解表结构。",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{

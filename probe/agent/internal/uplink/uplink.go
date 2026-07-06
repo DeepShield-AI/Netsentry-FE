@@ -1,4 +1,4 @@
-// Package uplink implements the SiteGuard → DeepShield Server data forwarding
+// Package uplink implements the NetSentry → DeepShield Server data forwarding
 // layer. It provides:
 //
 //   - Client: an HTTP client that sends batched probe data to /api/v1/probe/data

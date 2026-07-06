@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"siteguard/probe/agent/internal/store"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // fakeStore exposes the unexported batcher behavior to tests by wrapping
@@ -155,7 +155,7 @@ func TestClickHouse_InitFailsCleanly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_, err := store.New(ctx, store.Config{
-		DSN:         "clickhouse://default:@127.0.0.1:1/siteguard?dial_timeout=200ms",
+		DSN:         "clickhouse://default:@127.0.0.1:1/netsentry?dial_timeout=200ms",
 		DialTimeout: 500 * time.Millisecond,
 	})
 	if err == nil {

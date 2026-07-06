@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // flushRecorder captures rows passed to flushFn and lets the test inject

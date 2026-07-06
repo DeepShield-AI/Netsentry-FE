@@ -6,7 +6,7 @@
 
 > NetSentry 网络智能哨兵通过 `query_clickhouse`、`list_tables`、`analyze_pcap_tshark`、`analyze_pcap_flowfeat`、`analyze_pcap_zeek` 等工具直接查询本文档描述的存储层数据，详见 `docs/AI.md`。
 
-This document is a focused review of how SiteGuard currently persists nDPI
+This document is a focused review of how NetSentry currently persists nDPI
 output and a concrete plan for the next iteration. The goal is to make the
 data **queryable for security analysts**, not just a dump. §7 documents the
 already-shipped full-traffic packet store that complements the metadata store.
@@ -37,7 +37,7 @@ finalises after a few packets):
 | DNS-specific: `query`, `query_type`, `rsp_type` | nDPI parses DNS | high | ⚠️ |
 | QUIC-specific: SNI, ALPN, version | nDPI parses QUIC | high | ⚠️ |
 
-What we currently store (`siteguard.session_flows`):
+What we currently store (`netsentry.session_flows`):
 
 ```sql
 master_proto LowCardinality(String) DEFAULT ''
@@ -64,7 +64,7 @@ only fills them for flows where the field applies, and ClickHouse stores
 the empty default very cheaply.
 
 ```sql
-ALTER TABLE siteguard.session_flows
+ALTER TABLE netsentry.session_flows
   ADD COLUMN host_name      String DEFAULT '' AFTER category,         -- DNS/HTTP host / TLS SNI
   ADD COLUMN confidence     LowCardinality(String) DEFAULT '' AFTER host_name,
   ADD COLUMN risk_score     UInt16 DEFAULT 0 AFTER ndpi_risk,
@@ -76,7 +76,7 @@ you write *"all TLS flows to `*.malicious.example`"* in one term. Adding a
 **bloom-filter skip index** on it is essentially free at our row rate:
 
 ```sql
-ALTER TABLE siteguard.session_flows
+ALTER TABLE netsentry.session_flows
   ADD INDEX idx_host host_name TYPE ngrambf_v1(4, 1024, 3, 0) GRANULARITY 1,
   ADD INDEX idx_risk risk_bits TYPE bloom_filter GRANULARITY 1;
 ```
@@ -92,7 +92,7 @@ malware family identification) and shouldn't share a row layout with HTTP
 or DNS metadata. Recommended dedicated table:
 
 ```sql
-CREATE TABLE IF NOT EXISTS siteguard.tls_handshakes
+CREATE TABLE IF NOT EXISTS netsentry.tls_handshakes
 (
     tenant_id     LowCardinality(String),
     probe_id      LowCardinality(String),
@@ -138,7 +138,7 @@ The dashboard's "Top app proto by hour" query currently scans the
 session_flows table. A materialised view turns it into an O(1) read:
 
 ```sql
-CREATE MATERIALIZED VIEW siteguard.mv_app_proto_hourly
+CREATE MATERIALIZED VIEW netsentry.mv_app_proto_hourly
 ENGINE = SummingMergeTree
 PARTITION BY toYYYYMM(hour)
 ORDER BY (tenant_id, probe_id, hour, app_proto)
@@ -153,7 +153,7 @@ SELECT
     sumState(packet_count)          AS packets_state,
     sumState(bytes_count)           AS bytes_state,
     countState()                    AS flows_state
-FROM siteguard.session_flows
+FROM netsentry.session_flows
 GROUP BY tenant_id, probe_id, hour, app_proto, category;
 ```
 
@@ -166,7 +166,7 @@ not a scan of billions of flow rows.
 Same idea for the alerts page:
 
 ```sql
-CREATE MATERIALIZED VIEW siteguard.mv_risk_hourly
+CREATE MATERIALIZED VIEW netsentry.mv_risk_hourly
 ENGINE = SummingMergeTree
 PARTITION BY toYYYYMM(hour)
 ORDER BY (tenant_id, probe_id, hour, risk_bit)
@@ -178,7 +178,7 @@ SELECT
     arrayJoin(risk_bits)     AS risk_bit,
     countState()             AS flows_state,
     uniqState(host_name)     AS hosts_state
-FROM siteguard.session_flows
+FROM netsentry.session_flows
 WHERE length(risk_bits) > 0
 GROUP BY tenant_id, probe_id, hour, risk_bit;
 ```
@@ -192,7 +192,7 @@ This gives the SOC analyst a "risks over time" heatmap with one query.
 ```sql
 -- Top 20 hosts that triggered "self-signed certificate" risk last 24h.
 SELECT host_name, count() AS hits
-FROM siteguard.session_flows
+FROM netsentry.session_flows
 WHERE timestamp >= now() - INTERVAL 24 HOUR
   AND has(risk_bits, 6)              -- NDPI_TLS_SELFSIGNED_CERTIFICATE
 GROUP BY host_name
@@ -201,7 +201,7 @@ LIMIT 20;
 
 -- All flows where the JA3 matches a known malware fingerprint.
 SELECT timestamp, src_ip, dst_ip, sni, app_proto
-FROM siteguard.tls_handshakes
+FROM netsentry.tls_handshakes
 WHERE ja3 = '6734f37431670b3ab4292b8f60f29984'  -- ex: SoftEther VPN
 ORDER BY timestamp DESC LIMIT 100;
 
@@ -209,7 +209,7 @@ ORDER BY timestamp DESC LIMIT 100;
 SELECT
     app_proto,
     sumMerge(bytes_state) / 1e9 AS gb
-FROM siteguard.mv_app_proto_hourly
+FROM netsentry.mv_app_proto_hourly
 WHERE hour >= now() - INTERVAL 7 DAY
 GROUP BY app_proto
 ORDER BY gb DESC LIMIT 20;

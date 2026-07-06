@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
 
-// SiteGuard dashboard build config.
+// NetSentry dashboard build config.
 //
 // In dev mode (npm run dev), Vite serves the SPA on :5173 and proxies
 // /api/* and /metrics to the local probe agent + capture metrics endpoint.

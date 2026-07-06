@@ -247,7 +247,7 @@ func (l *Linker) evalR1(ctx context.Context) ([]Edge, error) {
 			domain,
 			response_ips,
 			rcode
-		FROM siteguard.dns_transactions
+		FROM netsentry.dns_transactions
 		WHERE tenant_id = ? AND probe_id = ?
 			AND toString(response_ts) >= toString(?)
 			AND rcode = 0
@@ -298,7 +298,7 @@ func (l *Linker) evalR1(ctx context.Context) ([]Edge, error) {
 			src_port,
 			dst_port,
 			protocol
-		FROM siteguard.session_flows
+		FROM netsentry.session_flows
 		WHERE tenant_id = ? AND probe_id = ?
 			AND timestamp >= ?
 			AND protocol = 'TCP'
@@ -402,7 +402,7 @@ func (l *Linker) evalR8(ctx context.Context) ([]Edge, error) {
 			host,
 			path,
 			method
-		FROM siteguard.http_transactions
+		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
 			AND toString(request_ts) >= toString(?)
 		ORDER BY session_id, request_ts
@@ -496,7 +496,7 @@ func (l *Linker) evalR2(ctx context.Context) ([]Edge, error) {
 			timestamp,
 			five_tuple,
 			sni
-		FROM siteguard.tls_sessions
+		FROM netsentry.tls_sessions
 		WHERE tenant_id = ? AND probe_id = ?
 			AND toString(timestamp) >= toString(?)
 		ORDER BY timestamp DESC LIMIT 200
@@ -541,7 +541,7 @@ func (l *Linker) evalR2(ctx context.Context) ([]Edge, error) {
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
 			request_ts, client_ip, server_ip, server_port, host, path
-		FROM siteguard.http_transactions
+		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
 			AND toString(request_ts) >= toString(?)
 		ORDER BY request_ts DESC LIMIT 500
@@ -631,7 +631,7 @@ func (l *Linker) evalR3(ctx context.Context) ([]Edge, error) {
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
 			request_ts, response_ts, client_ip, host, path, status_code
-		FROM siteguard.http_transactions
+		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
 			AND toString(request_ts) >= toString(?) AND status_code = 302
 		ORDER BY response_ts DESC LIMIT 100
@@ -674,7 +674,7 @@ func (l *Linker) evalR3(ctx context.Context) ([]Edge, error) {
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
 			request_ts, client_ip, host, path
-		FROM siteguard.http_transactions
+		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ? AND toString(request_ts) >= toString(?)
 		ORDER BY request_ts DESC LIMIT 500
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
@@ -764,7 +764,7 @@ func (l *Linker) evalR4(ctx context.Context) ([]Edge, error) {
 			cityHash64(concat(toString(query_ts), domain, toString(client_ip))) AS tx_id,
 			toUInt64(0) AS session_id,
 			query_ts, response_ts, client_ip, domain, query_type, rcode
-		FROM siteguard.dns_transactions
+		FROM netsentry.dns_transactions
 		WHERE tenant_id = ? AND probe_id = ? AND toString(query_ts) >= toString(?)
 		ORDER BY client_ip, query_ts LIMIT 500
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
@@ -855,7 +855,7 @@ func (l *Linker) evalR5(ctx context.Context) ([]Edge, error) {
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
 			response_ts, client_ip, server_ip, response_content_type, path
-		FROM siteguard.http_transactions
+		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
 			AND toString(request_ts) >= toString(?)
 			AND (response_content_type IN ('application/octet-stream', 'application/x-msdownload',
@@ -898,7 +898,7 @@ func (l *Linker) evalR5(ctx context.Context) ([]Edge, error) {
 	// Fetch recent session flows (new outbound connections).
 	flowRows, err := l.db.Query(ctx, `
 		SELECT flow_hash, timestamp, src_ip, dst_ip, src_port, dst_port
-		FROM siteguard.session_flows
+		FROM netsentry.session_flows
 		WHERE tenant_id = ? AND probe_id = ? AND timestamp >= ?
 			AND protocol = 'TCP'
 		ORDER BY timestamp DESC LIMIT 500
@@ -978,7 +978,7 @@ func (l *Linker) evalR7(ctx context.Context) ([]Edge, error) {
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
 			request_ts, client_ip, host, path
-		FROM siteguard.http_transactions
+		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ? AND toString(request_ts) >= toString(?)
 		ORDER BY client_ip, request_ts LIMIT 500
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
@@ -1062,7 +1062,7 @@ func (l *Linker) insertEdges(ctx context.Context, edges []Edge) error {
 	}
 
 	batch, err := l.db.PrepareBatch(ctx, `
-		INSERT INTO siteguard.causal_edges (
+		INSERT INTO netsentry.causal_edges (
 			tenant_id, probe_id, cause_tx_id, effect_tx_id, rule_id, confidence, ts,
 			cause_type, effect_type, cause_ts, effect_ts, cause_session_id, effect_session_id
 		)

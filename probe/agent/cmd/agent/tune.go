@@ -185,7 +185,7 @@ func PrintReport(hw HWProfile, r TuneResult) {
 	bot := "╚════════════════════════════════════════════════════════════╝"
 
 	fmt.Println(hdr)
-	fmt.Println("║          SiteGuard 自动调优报告                            ║")
+	fmt.Println("║          NetSentry 自动调优报告                            ║")
 	fmt.Println(mid)
 	fmt.Println("║  硬件检测                                                  ║")
 	fmt.Println(mid)

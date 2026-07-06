@@ -1,11 +1,11 @@
-# SiteGuard — 安装指南
+# NetSentry — 安装指南
 
-一键将 SiteGuard 部署到全新 Linux 主机，自动安装全部依赖、编译、部署为 systemd 服务。
+一键将 NetSentry 部署到全新 Linux 主机，自动安装全部依赖、编译、部署为 systemd 服务。
 
 ## 一键安装
 
 ```bash
-git clone <repo-url> SiteGuard && cd SiteGuard
+git clone <repo-url> NetSentry && cd NetSentry
 sudo bash install.sh --yes
 ```
 
@@ -75,13 +75,13 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 
 ## 服务管理
 
-安装完成后 SiteGuard 以 systemd 服务运行，开机自启。
+安装完成后 NetSentry 以 systemd 服务运行，开机自启。
 
 ```bash
-systemctl status siteguard       # 查看状态
-systemctl restart siteguard      # 重启
-systemctl stop siteguard         # 停止
-journalctl -u siteguard -f       # 实时日志
+systemctl status netsentry       # 查看状态
+systemctl restart netsentry      # 重启
+systemctl stop netsentry         # 停止
+journalctl -u netsentry -f       # 实时日志
 ```
 
 手动前台启动 (开发调试)：
@@ -105,7 +105,7 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 
 ```bash
 # 服务状态
-systemctl is-active siteguard
+systemctl is-active netsentry
 
 # API 测试
 curl -s http://127.0.0.1:7080/stats | jq .
@@ -116,10 +116,10 @@ curl -s http://127.0.0.1:7080/ops/health | jq .
 curl -s http://127.0.0.1:7090/status | jq .
 
 # 编译产物
-ls -lh probe/capture/target/release/siteguard-capture \
-       bin/siteguard-agent \
-       bin/siteguard-watchdog \
-       probe/flowfeat/siteguard-flowfeat \
+ls -lh probe/capture/target/release/netsentry-capture \
+       bin/netsentry-agent \
+       bin/netsentry-watchdog \
+       probe/flowfeat/netsentry-flowfeat \
        probe/dashboard/dist/index.html
 ```
 
@@ -127,9 +127,9 @@ ls -lh probe/capture/target/release/siteguard-capture \
 
 ```bash
 # 停止并禁用服务
-sudo systemctl stop siteguard
-sudo systemctl disable siteguard
-sudo rm /etc/systemd/system/siteguard.service
+sudo systemctl stop netsentry
+sudo systemctl disable netsentry
+sudo rm /etc/systemd/system/netsentry.service
 
 # 清除编译产物
 sudo rm -rf bin probe/capture/target probe/watchdog/watchdog probe/dashboard/{dist,node_modules}
@@ -169,7 +169,7 @@ export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:$PKG_CONFIG_PATH
 需要 root 运行，或手动授权：
 
 ```bash
-sudo setcap cap_net_raw,cap_net_admin+eip probe/capture/target/release/siteguard-capture
+sudo setcap cap_net_raw,cap_net_admin+eip probe/capture/target/release/netsentry-capture
 ```
 
 ### 云服务器无法访问 Dashboard

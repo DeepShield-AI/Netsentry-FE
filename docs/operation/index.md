@@ -6,7 +6,7 @@
 
 ### Watchdog 自动监控
 
-SiteGuard 包含独立 watchdog 守护进程（`probe/watchdog/`），已实现：
+NetSentry 包含独立 watchdog 守护进程（`probe/watchdog/`），已实现：
 
 - **进程监控**：每 5s 检查 capture/agent/clickhouse 存活（进程名扫描 + HTTP 探测 + systemd 状态）
 - **自动重启**：连续 N 次失败后自动 kill+restart，带退避间隔和最大重启次数

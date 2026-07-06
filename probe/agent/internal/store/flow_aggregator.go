@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // FlowAggregator accumulates per-flow_hash snapshots and flushes one

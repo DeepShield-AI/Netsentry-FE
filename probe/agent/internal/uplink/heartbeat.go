@@ -19,7 +19,7 @@ type HeartbeatConfig struct {
 	ServerURL    string        // e.g. "http://172.19.108.186:30417"
 	APIKey       string        // X-Api-Key header
 	ProbeID      string        // local probe identifier
-	RegisterType int           // VTAP_TYPE_SITEGUARD = 100
+	RegisterType int           // VTAP_TYPE_NETSENTRY = 100
 	Interval     time.Duration // heartbeat interval (default 30s)
 }
 
@@ -49,7 +49,7 @@ func NewHeartbeat(cfg HeartbeatConfig, client *Client) *Heartbeat {
 		cfg.Interval = 30 * time.Second
 	}
 	if cfg.RegisterType == 0 {
-		cfg.RegisterType = 100 // VTAP_TYPE_SITEGUARD
+		cfg.RegisterType = 100 // VTAP_TYPE_NETSENTRY
 	}
 	return &Heartbeat{
 		cfg:    cfg,

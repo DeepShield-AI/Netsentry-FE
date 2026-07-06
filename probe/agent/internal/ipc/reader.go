@@ -44,7 +44,7 @@ type Reader struct {
 
 // Config configures the Reader.
 type Config struct {
-	ShmDir         string        // e.g. "/dev/shm/siteguard"
+	ShmDir         string        // e.g. "/dev/shm/netsentry"
 	Pattern        string        // glob; default "cap-w*.ring"
 	PollIdle       time.Duration // default 100µs
 	RescanInterval time.Duration // default 5s

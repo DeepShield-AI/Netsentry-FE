@@ -1,4 +1,4 @@
-# SiteGuard 开发者指南
+# NetSentry 开发者指南
 
 ## 环境准备
 
@@ -85,7 +85,7 @@ cd probe/dashboard && npm install && npm run dev   # → http://localhost:5173�
 
 ```bash
 docker compose -f deploy/compose/docker-compose.yml up -d   # 依赖栈 CH/PG/Redis/Kafka/MinIO
-./bin/siteguard-manager --config manager/configs/manager.yaml &   # :7090（骨架）
+./bin/netsentry-manager --config manager/configs/manager.yaml &   # :7090（骨架）
 cd console && pnpm dev                                            # :5173（骨架）
 ```
 

@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"

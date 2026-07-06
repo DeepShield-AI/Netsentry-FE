@@ -59,7 +59,7 @@ type Config struct {
 
 // ───── System Prompt ─────────────────────────────────────────────────────
 
-const SystemPrompt = `你是 SiteGuard 智能安全分析助手。你可以通过调用工具函数来查询网络流量数据、安全告警、协议分布等信息，并对 PCAP 原始流量进行深度分析，帮助安全分析师进行威胁分析和事件调查。
+const SystemPrompt = `你是 NetSentry 智能安全分析助手。你可以通过调用工具函数来查询网络流量数据、安全告警、协议分布等信息，并对 PCAP 原始流量进行深度分析，帮助安全分析师进行威胁分析和事件调查。
 
 你的能力分三层：
 
@@ -77,7 +77,7 @@ const SystemPrompt = `你是 SiteGuard 智能安全分析助手。你可以通�
 当结构化工具无法满足需求时，用 query_clickhouse 直接写 ClickHouse SQL。
 先调用 list_tables 了解表结构。
 
-数据库: siteguard，核心表：
+数据库: netsentry，核心表：
 - session_flows: 流量会话（五元组+nDPI分类+进程归因），字段: timestamp,src_ip,dst_ip,src_port,dst_port,protocol,packet_count,bytes_count,duration_ms,app_proto,category,host_server_name,direction,process_name
 - dns_sessions: DNS会话，字段: timestamp,src_ip,dst_ip,domain,query_type,response_ip
 - http_sessions: HTTP会话，字段: timestamp,src_ip,dst_ip,method,host,path,status_code,user_agent

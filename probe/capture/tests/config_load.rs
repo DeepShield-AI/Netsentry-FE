@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use siteguard_capture::config::{Config, WorkersCfg};
+use netsentry_capture::config::{Config, WorkersCfg};
 
 const VALID_CFG: &str = r#"
 [capture]
@@ -22,7 +22,7 @@ expire_seconds = 60
 snapshot_interval_ms = 1000
 
 [ipc]
-shm_dir = "/dev/shm/siteguard"
+shm_dir = "/dev/shm/netsentry"
 ring_capacity = 4096
 ring_slot_size = 2048
 
@@ -32,7 +32,7 @@ first_n = 16
 periodic_every = 1000
 
 [control]
-listen = "/var/run/siteguard/cap.sock"
+listen = "/var/run/netsentry/cap.sock"
 prometheus_port = 9201
 "#;
 

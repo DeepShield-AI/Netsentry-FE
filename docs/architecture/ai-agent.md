@@ -1,13 +1,13 @@
 # NetSentry 网络智能哨兵 (LLM Agent)
 
-SiteGuard 内置 AI 安全分析智能体，通过 LLM Function Calling 自动调用探针工具函数，实现自然语言驱动的网络安全分析。
+NetSentry 内置 AI 安全分析智能体，通过 LLM Function Calling 自动调用探针工具函数，实现自然语言驱动的网络安全分析。
 
 ## 架构概览
 
 ```mermaid
 sequenceDiagram
     participant User as 用户 (Dashboard)
-    participant Agent as siteguard-agent
+    participant Agent as netsentry-agent
     participant LLM as DeepShield 大模型
     participant Tools as 本地工具
 
@@ -64,7 +64,7 @@ sequenceDiagram
 | 工具 | 引擎 | 适用场景 |
 |------|------|----------|
 | `analyze_pcap_tshark` | tshark (Wireshark CLI) | 包级协议解析，display filter 精确过滤，字段提取 |
-| `analyze_pcap_flowfeat` | siteguard-flowfeat (PcapPlusPlus) | 流级统计特征提取（包间隔/字节分布/FFT 频域）|
+| `analyze_pcap_flowfeat` | netsentry-flowfeat (PcapPlusPlus) | 流级统计特征提取（包间隔/字节分布/FFT 频域）|
 | `analyze_pcap_zeek` | Zeek 7.0.3 | 协议语义分析，生成结构化日志（conn/dns/http/ssl/files）|
 | `execute_code` | Python 沙箱 | 数据处理、计算、格式化（30s 超时）|
 | `render_chart` | ECharts (前端) | 生成可视化图表（折线/柱状/饼图等）|
@@ -113,13 +113,13 @@ PCAP 分析工具自动从以下配置读取路径：
 | 工具 | 配置来源 | 默认路径 |
 |------|----------|----------|
 | tshark | 自动检测 (`$PATH`) | `apt install tshark` |
-| flowfeat | `flowfeat.bin_path` | `/root/SiteGuard/probe/flowfeat/siteguard-flowfeat` |
+| flowfeat | `flowfeat.bin_path` | `/root/NetSentry/probe/flowfeat/netsentry-flowfeat` |
 | Zeek | `zeek.bin_path` | `/opt/zeek/bin/zeek` |
 
 ## 模块结构
 
 ```
-tool/llm/                    # 独立 Go 模块 (siteguard/tool/llm)
+tool/llm/                    # 独立 Go 模块 (netsentry/tool/llm)
 ├── go.mod
 ├── schema.go               # 16 个工具的 OpenAI Function Calling Schema
 ├── client.go               # LLM API 类型 (Message/ToolCall/Config) + Call() + SystemPrompt

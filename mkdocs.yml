@@ -1,7 +1,7 @@
-site_name: SiteGuard Documentation
-site_description: "SiteGuard 全流量网络检测与响应 (NDR) — 技术文档"
-site_author: SiteGuard Team
-repo_url: https://github.com/siteguard/siteguard
+site_name: NetSentry Documentation
+site_description: "NetSentry 全流量网络检测与响应 (NDR) — 技术文档"
+site_author: NetSentry Team
+repo_url: https://github.com/netsentry/netsentry
 
 theme:
   name: material
@@ -102,4 +102,4 @@ nav:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/siteguard/siteguard
+      link: https://github.com/netsentry/netsentry

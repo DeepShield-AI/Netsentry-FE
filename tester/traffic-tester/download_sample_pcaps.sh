@@ -1,5 +1,5 @@
 #!/bin/bash
-# Download sample PCAPs for testing SiteGuard application analysis.
+# Download sample PCAPs for testing NetSentry application analysis.
 # Sources: Wireshark wiki sample captures (direct .pcap links).
 #
 # Also generates a synthetic multi-app PCAP via scapy (requires python3+scapy).

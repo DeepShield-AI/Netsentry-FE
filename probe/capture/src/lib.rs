@@ -1,4 +1,4 @@
-//! SiteGuard capture sidecar — library face.
+//! NetSentry capture sidecar — library face.
 //!
 //! `main.rs` and the `tests/` integration tests both depend on these modules.
 //! Keep this list in sync with `main.rs` if a new module is added.

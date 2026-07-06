@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // HistQuery is the shared filter/pagination bag for every history table.
@@ -104,12 +104,12 @@ func (c *ClickHouse) QueryFlows(ctx context.Context, q HistQuery) ([]*model.Flow
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.session_flows "+where, args...,
+		"SELECT count() FROM netsentry.session_flows "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("flows count: %w", err)
 	}
 
-	rowsQ := flowsSelectCols + "FROM siteguard.session_flows " + where +
+	rowsQ := flowsSelectCols + "FROM netsentry.session_flows " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -211,12 +211,12 @@ func (c *ClickHouse) HuntFlows(ctx context.Context, q HistQuery) ([]*model.Flow,
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.session_flows "+where, args...,
+		"SELECT count() FROM netsentry.session_flows "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("hunt count: %w", err)
 	}
 
-	rowsQ := flowsSelectCols + "FROM siteguard.session_flows " + where +
+	rowsQ := flowsSelectCols + "FROM netsentry.session_flows " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 	rows, err := c.conn.Query(ctx, rowsQ, args...)
@@ -247,14 +247,14 @@ func (c *ClickHouse) QueryDNSSessions(ctx context.Context, q HistQuery) ([]*mode
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.dns_sessions "+where, args...,
+		"SELECT count() FROM netsentry.dns_sessions "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("dns count: %w", err)
 	}
 
 	rowsQ := "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, domain, query_type, " +
 		"response_ip, process_pid, process_name, direction " +
-		"FROM siteguard.dns_sessions " + where +
+		"FROM netsentry.dns_sessions " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -304,14 +304,14 @@ func (c *ClickHouse) QueryHTTPSessions(ctx context.Context, q HistQuery) ([]*mod
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.http_sessions "+where, args...,
+		"SELECT count() FROM netsentry.http_sessions "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("http count: %w", err)
 	}
 
 	rowsQ := "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, method, host, path, " +
 		"status_code, user_agent, content_type, process_pid, process_name, direction " +
-		"FROM siteguard.http_sessions " + where +
+		"FROM netsentry.http_sessions " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -360,7 +360,7 @@ func (c *ClickHouse) QueryTLSSessions(ctx context.Context, q HistQuery) ([]*mode
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.tls_sessions "+where, args...,
+		"SELECT count() FROM netsentry.tls_sessions "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("tls count: %w", err)
 	}
@@ -368,7 +368,7 @@ func (c *ClickHouse) QueryTLSSessions(ctx context.Context, q HistQuery) ([]*mode
 	rowsQ := "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, sni, ja3_md5, cert_sha1, " +
 		"process_pid, process_name, direction, " +
 		"tls_version, cipher_suite, alpn, ja3s, cert_subject, cert_issuer, cert_not_before, cert_not_after, cert_self_signed, tcp_connect_ms, tls_handshake_ms " +
-		"FROM siteguard.tls_sessions " + where +
+		"FROM netsentry.tls_sessions " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -423,14 +423,14 @@ func (c *ClickHouse) QueryICMPSessions(ctx context.Context, q HistQuery) ([]*mod
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.icmp_sessions "+where, args...,
+		"SELECT count() FROM netsentry.icmp_sessions "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("icmp count: %w", err)
 	}
 
 	rowsQ := "SELECT timestamp, src_ip, dst_ip, icmp_type, icmp_code, icmp_seq, payload_size, " +
 		"process_pid, process_name, direction " +
-		"FROM siteguard.icmp_sessions " + where +
+		"FROM netsentry.icmp_sessions " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -484,14 +484,14 @@ func (c *ClickHouse) QueryAlerts(ctx context.Context, q HistQuery) ([]*model.Ale
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.alert_logs "+where, args...,
+		"SELECT count() FROM netsentry.alert_logs "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("alerts count: %w", err)
 	}
 
 	rowsQ := "SELECT timestamp, rule_id, rule_name, rule_type, alert_level, src_ip, dst_ip, " +
 		"protocol, domain, url, details, flow_hash " +
-		"FROM siteguard.alert_logs " + where +
+		"FROM netsentry.alert_logs " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 

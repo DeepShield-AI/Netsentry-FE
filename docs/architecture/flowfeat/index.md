@@ -1,11 +1,11 @@
-# SiteGuard flowfeat (vendored lzprobe)
+# NetSentry flowfeat (vendored lzprobe)
 
-> **本目录是 lzprobe（LizProbe）的 vendored 副本**，作为 SiteGuard 的离线流特征
-> 抽取器。下文「SiteGuard 集成」为本项目新增；其后保留上游 lzprobe 原始 README。
+> **本目录是 lzprobe（LizProbe）的 vendored 副本**，作为 NetSentry 的离线流特征
+> 抽取器。下文「NetSentry 集成」为本项目新增；其后保留上游 lzprobe 原始 README。
 
-## SiteGuard 集成
+## NetSentry 集成
 
-**作用**：对 capture 落盘的全流量 PCAP 段（`/var/lib/siteguard/pcap/cap-w*.pcap`）做
+**作用**：对 capture 落盘的全流量 PCAP 段（`/var/lib/netsentry/pcap/cap-w*.pcap`）做
 离线流特征抽取，把每连接特征向量（Zeek conn 状态/历史 + 包长/IAT/RTT 分布的分位数/
 偏度/峰度 + IAT 的 FFT top-10 + bulk 模式 + TCP 标志统计）写入 ClickHouse `flow_features`
 表，并在 dashboard `流特征` 页（`/traffic/flow-features`）定时刷新展示。
@@ -14,7 +14,7 @@
 ```
 capture → cap-w*.pcap（已封口段）
   → agent flowfeat worker（定时全量，见 agent.yaml [flowfeat]）
-      └─ 对每个新段：siteguard-flowfeat -i <seg> -j -q -o <work_dir>/out
+      └─ 对每个新段：netsentry-flowfeat -i <seg> -j -q -o <work_dir>/out
          └─ 读取 <out>/<stem>/conn.log（每连接一行 JSON）
             └─ 按五元组算 flow_hash（与 capture/.idx 对齐）→ flow_features 表
   → GET /history/flow-features → dashboard 流特征页（自动刷新）
@@ -24,20 +24,20 @@ capture → cap-w*.pcap（已封口段）
 ```bash
 cd probe/flowfeat
 make PCAPPP=/opt/pcapplusplus     # PCAPPP = PcapPlusPlus 安装前缀（include/ 与 lib/）
-# 产物：probe/flowfeat/siteguard-flowfeat
+# 产物：probe/flowfeat/netsentry-flowfeat
 ```
 然后在 `agent.yaml` 的 `flowfeat:` 段设 `enabled: true` 与 `bin_path` 指向该二进制。
 
 **超参数**（`agent.yaml [flowfeat]`，worker 通过环境变量/参数传给二进制）：
 - `interval_seconds` — 全量批处理周期
 - `max_segments_per_tick` — 每周期处理段数上限（0=全量）
-- `udp_timeout_s` — UDP 流空闲超时（经 `SITEGUARD_FF_UDP_TIMEOUT` 传入，作用于 ConnectionTracker）
-- `conn_timeout_s` — 连接清理超时（`SITEGUARD_FF_CONN_TIMEOUT`）
-- `fft_top_n` — IAT FFT top-N（`SITEGUARD_FF_FFT_TOPN`；**当前抽取器固定为 10**）
+- `udp_timeout_s` — UDP 流空闲超时（经 `NETSENTRY_FF_UDP_TIMEOUT` 传入，作用于 ConnectionTracker）
+- `conn_timeout_s` — 连接清理超时（`NETSENTRY_FF_CONN_TIMEOUT`）
+- `fft_top_n` — IAT FFT top-N（`NETSENTRY_FF_FFT_TOPN`；**当前抽取器固定为 10**）
 
 **与上游的差异**（vendored 修改）：
-- `Makefile`：PcapPlusPlus 路径改为可覆盖的 `PCAPPP` 变量；目标改名 `siteguard-flowfeat`
-- `main.cpp`：读取 `SITEGUARD_FF_*` 环境变量；UDP 流超时经 `LoggerManager::setUDPFlowTimeout` 生效
+- `Makefile`：PcapPlusPlus 路径改为可覆盖的 `PCAPPP` 变量；目标改名 `netsentry-flowfeat`
+- `main.cpp`：读取 `NETSENTRY_FF_*` 环境变量；UDP 流超时经 `LoggerManager::setUDPFlowTimeout` 生效
 - `LoggerManager`：新增 `setUDPFlowTimeout` 透传到内部 `ConnectionTracker`
 
 特征 JSON 的完整字段见 `docs/CONN_FLOW_FEATURES.md` 与 `src/LoggerManager.cpp` 的

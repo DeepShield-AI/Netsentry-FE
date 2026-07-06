@@ -365,7 +365,7 @@ def format_report(results: list[VerifyResult]) -> str:
     total = len(results)
     lines = [
         f"{'='*70}",
-        f"  SiteGuard Agent Verification Report",
+        f"  NetSentry Agent Verification Report",
         f"  {passed}/{total} checks passed",
         f"{'='*70}",
     ]
@@ -379,7 +379,7 @@ def format_report(results: list[VerifyResult]) -> str:
 
 if __name__ == "__main__":
     import argparse
-    p = argparse.ArgumentParser(description="SiteGuard Agent Verifier")
+    p = argparse.ArgumentParser(description="NetSentry Agent Verifier")
     p.add_argument("--agent", default="http://127.0.0.1:7080", help="Agent base URL")
     args = p.parse_args()
     results = run_all(args.agent)

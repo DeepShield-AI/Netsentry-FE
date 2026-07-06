@@ -6,7 +6,7 @@
 //!
 //! Keep the constants here in sync with wire.go.
 
-use siteguard_capture::ipc::wire::*;
+use netsentry_capture::ipc::wire::*;
 
 // ───── Constants must match Go side ─────────────────────────────────────
 

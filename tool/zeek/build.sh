@@ -85,4 +85,4 @@ echo
 echo "如需全局使用，添加到 PATH："
 echo "  export PATH=\"$ZEEK_PREFIX/bin:\$PATH\""
 echo
-echo "SiteGuard config/config.yaml 中已配置 bin_path: \"$ZEEK_PREFIX/bin/zeek\""
+echo "NetSentry config/config.yaml 中已配置 bin_path: \"$ZEEK_PREFIX/bin/zeek\""

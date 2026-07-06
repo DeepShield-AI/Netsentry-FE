@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // HTTPFeature is the compact representation of an HTTP session.

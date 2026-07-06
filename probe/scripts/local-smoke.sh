@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SiteGuard probe 本机烟雾测试：在 lo 上抓包 → SHM → agent /stats
+# NetSentry probe 本机烟雾测试：在 lo 上抓包 → SHM → agent /stats
 # 用法: sudo bash probe/scripts/local-smoke.sh
 #
 # 前置：
@@ -10,20 +10,20 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$ROOT/.." && pwd)"
-SHM_DIR="/dev/shm/siteguard"
-CAP_CFG="/tmp/siteguard-smoke-capture.toml"
-LOG_DIR="/tmp/siteguard-smoke"
-CH_DSN="clickhouse://default:@127.0.0.1:9000/siteguard"
+SHM_DIR="/dev/shm/netsentry"
+CAP_CFG="/tmp/netsentry-smoke-capture.toml"
+LOG_DIR="/tmp/netsentry-smoke"
+CH_DSN="clickhouse://default:@127.0.0.1:9000/netsentry"
 mkdir -p "$LOG_DIR" "$SHM_DIR"
 
 cleanup() {
-    pkill -TERM -f 'siteguard-capture' 2>/dev/null || true
-    pkill -TERM -f '/siteguard-smoke/agent' 2>/dev/null || true
+    pkill -TERM -f 'netsentry-capture' 2>/dev/null || true
+    pkill -TERM -f '/netsentry-smoke/agent' 2>/dev/null || true
     pkill -TERM -f 'http.server 8080' 2>/dev/null || true
     pkill -TERM -f 's_server -accept 8443' 2>/dev/null || true
     sleep 0.2
-    pkill -KILL -f 'siteguard-capture' 2>/dev/null || true
-    pkill -KILL -f '/siteguard-smoke/agent' 2>/dev/null || true
+    pkill -KILL -f 'netsentry-capture' 2>/dev/null || true
+    pkill -KILL -f '/netsentry-smoke/agent' 2>/dev/null || true
     pkill -KILL -f 's_server -accept 8443' 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -45,7 +45,7 @@ echo "▶ 清空旧 ring 文件..."
 rm -f "$SHM_DIR"/*.ring
 
 echo "▶ 启动 capture..."
-setsid "$ROOT/capture/target/release/siteguard-capture" --config "$CAP_CFG" \
+setsid "$ROOT/capture/target/release/netsentry-capture" --config "$CAP_CFG" \
     >"$LOG_DIR/capture.log" 2>&1 < /dev/null &
 sleep 0.5
 
@@ -57,7 +57,7 @@ if command -v clickhouse-client >/dev/null 2>&1 && \
     clickhouse-client --multiquery < "$REPO_ROOT/schema/clickhouse.sql" 2>&1 | head
     # 清空上一轮澋下的 smoke 测试数据
     for tbl in dns_sessions http_sessions tls_sessions icmp_sessions session_flows alert_logs; do
-        clickhouse-client --query "ALTER TABLE siteguard.$tbl DELETE WHERE tenant_id = 'smoke'" 2>/dev/null || true
+        clickhouse-client --query "ALTER TABLE netsentry.$tbl DELETE WHERE tenant_id = 'smoke'" 2>/dev/null || true
     done
     CH_AVAILABLE=1
 else
@@ -95,7 +95,7 @@ done
 echo "▶ 准备临时自签证书 + openssl s_server :8443..."
 TLS_DIR=$(mktemp -d)
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$TLS_DIR/k.pem" -out "$TLS_DIR/c.pem" \
-    -subj '/CN=siteguard-smoke' >/dev/null 2>&1 || true
+    -subj '/CN=netsentry-smoke' >/dev/null 2>&1 || true
 ( openssl s_server -accept 8443 -key "$TLS_DIR/k.pem" -cert "$TLS_DIR/c.pem" -www -quiet \
     >/dev/null 2>&1 & )
 TLS_SERVER_PID=$(pgrep -f 's_server -accept 8443' || true)
@@ -126,7 +126,7 @@ echo "════ AGENT /recent/tls (最近解析的 TLS — 验证 reassembly+
 curl -s 'http://127.0.0.1:17080/recent/tls?n=5' | python3 -m json.tool 2>/dev/null | head -50 || true
 echo
 echo "════ CAPTURE /metrics (Rust 生产端) ════"
-curl -s http://127.0.0.1:9201/metrics | grep -E "^siteguard"
+curl -s http://127.0.0.1:9201/metrics | grep -E "^netsentry"
 
 echo
 echo "════ AGENT /ndpi (capture-side nDPI 分类直方图) ════"
@@ -146,7 +146,7 @@ if [ "$CH_AVAILABLE" = "1" ]; then
     echo
     echo "════ ClickHouse SELECT count() — 验证落库 ════"
     for tbl in dns_sessions http_sessions tls_sessions icmp_sessions session_flows alert_logs; do
-        n=$(clickhouse-client --query "SELECT count(*) FROM siteguard.$tbl WHERE tenant_id = 'smoke'" 2>/dev/null || echo "?")
+        n=$(clickhouse-client --query "SELECT count(*) FROM netsentry.$tbl WHERE tenant_id = 'smoke'" 2>/dev/null || echo "?")
         printf "  %-16s %s\n" "$tbl" "$n"
     done
     echo
@@ -154,7 +154,7 @@ if [ "$CH_AVAILABLE" = "1" ]; then
     clickhouse-client --query "
         SELECT master_proto, app_proto, category, count() AS flows,
                sum(packet_count) AS pkts, sum(bytes_count) AS bytes
-        FROM siteguard.session_flows
+        FROM netsentry.session_flows
         WHERE tenant_id = 'smoke'
         GROUP BY master_proto, app_proto, category
         ORDER BY flows DESC LIMIT 10
@@ -163,13 +163,13 @@ if [ "$CH_AVAILABLE" = "1" ]; then
     echo "════ ClickHouse alert_logs (首样 5 条告警) ════"
     clickhouse-client --query "
         SELECT timestamp, alert_level, rule_name, details
-        FROM siteguard.alert_logs
+        FROM netsentry.alert_logs
         WHERE tenant_id = 'smoke'
         ORDER BY timestamp DESC LIMIT 5
         FORMAT PrettyCompact" 2>/dev/null || true
     echo
     echo "════ ClickHouse 样本行 (TLS) ════"
-    clickhouse-client --query "SELECT timestamp, src_ip, dst_port, sni, ja3_md5 FROM siteguard.tls_sessions WHERE tenant_id = 'smoke' ORDER BY timestamp DESC LIMIT 3 FORMAT Vertical" 2>/dev/null || true
+    clickhouse-client --query "SELECT timestamp, src_ip, dst_port, sni, ja3_md5 FROM netsentry.tls_sessions WHERE tenant_id = 'smoke' ORDER BY timestamp DESC LIMIT 3 FORMAT Vertical" 2>/dev/null || true
 fi
 
 # 清理 python http.server 和 openssl s_server

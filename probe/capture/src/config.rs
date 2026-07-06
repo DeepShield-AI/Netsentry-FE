@@ -123,7 +123,7 @@ pub struct StorageCfg {
 
 fn default_compress_level() -> i32 { 3 }
 
-fn default_storage_dir() -> PathBuf { PathBuf::from("/var/lib/siteguard/pcap") }
+fn default_storage_dir() -> PathBuf { PathBuf::from("/var/lib/netsentry/pcap") }
 fn default_max_disk_mb() -> u64 { 4096 }
 fn default_segment_mb() -> u64 { 256 }
 fn default_segment_seconds() -> u64 { 300 }

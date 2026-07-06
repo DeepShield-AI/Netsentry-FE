@@ -29,8 +29,8 @@ import (
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 
-	"siteguard/probe/agent/internal/ipc"
-	"siteguard/probe/agent/internal/reassembly"
+	"netsentry/probe/agent/internal/ipc"
+	"netsentry/probe/agent/internal/reassembly"
 )
 
 // ───── Helpers ────────────────────────────────────────────────────────

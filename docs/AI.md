@@ -1,6 +1,6 @@
-# SiteGuard AI 能力
+# NetSentry AI 能力
 
-SiteGuard 探针内置 AI 安全分析智能体，基于 LLM Function Calling 架构，支持自然语言驱动的网络安全分析、数据查询和可视化。
+NetSentry 探针内置 AI 安全分析智能体，基于 LLM Function Calling 架构，支持自然语言驱动的网络安全分析、数据查询和可视化。
 
 ---
 
@@ -52,7 +52,7 @@ SiteGuard 探针内置 AI 安全分析智能体，基于 LLM Function Calling �
 | 工具 | 引擎 | 适用场景 | 超时 |
 |------|------|----------|------|
 | `analyze_pcap_tshark` | tshark (Wireshark CLI) | 包级协议解析，display filter 精确过滤 | 60s |
-| `analyze_pcap_flowfeat` | siteguard-flowfeat (PcapPlusPlus) | 流级统计特征提取（包间隔/字节分布/FFT） | 60s |
+| `analyze_pcap_flowfeat` | netsentry-flowfeat (PcapPlusPlus) | 流级统计特征提取（包间隔/字节分布/FFT） | 60s |
 | `analyze_pcap_zeek` | Zeek 7.0.3 | 协议语义分析（conn/dns/http/ssl/files） | 60s |
 | `execute_code` | Python 沙箱 | 数据处理、计算、格式化 | 30s |
 | `render_chart` | ECharts (前端) | 生成可视化图表（折线/柱状/饼图等） | — |
@@ -97,7 +97,7 @@ SiteGuard 探针内置 AI 安全分析智能体，基于 LLM Function Calling �
 
 ### 定价模型
 
-SiteGuard Token 定价由 **DeepShield 大模型**集中管控，通过心跳自动下发到探针：
+NetSentry Token 定价由 **DeepShield 大模型**集中管控，通过心跳自动下发到探针：
 
 ```
 实际价格 = 基准价格 × 倍率系数
@@ -237,7 +237,7 @@ GET /api/chat/pricing
 
 ## 配置
 
-SiteGuard 探针统一连接 **DeepShield 大模型**，探针本身不直接连接任何第三方模型。
+NetSentry 探针统一连接 **DeepShield 大模型**，探针本身不直接连接任何第三方模型。
 所有 AI 配置由 DeepShield 大模型集中管控，通过心跳自动下发：
 
 ```yaml
@@ -272,7 +272,7 @@ DeepShield 大模型通过心跳自动下发：
 
 ```
 ┌──────────────┐     SSE      ┌──────────────────────┐     HTTP/JSON     ┌─────────────────┐
-│  Dashboard   │ ◄──────────► │  siteguard-agent     │ ────────────────► │  DeepShield     │
+│  Dashboard   │ ◄──────────► │  netsentry-agent     │ ────────────────► │  DeepShield     │
 │  (Vue 3)     │  /api/chat   │  (Go, :7080)         │                   │  大模型         │
 └──────────────┘              │                      │                   │                 │
                               │  ┌─────────────────┐ │                   │  - 模型推理     │

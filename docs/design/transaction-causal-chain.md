@@ -240,7 +240,7 @@ agent Causal Linker:
 ### 5.1 Transaction 表
 
 ```sql
-CREATE TABLE IF NOT EXISTS siteguard.transactions (
+CREATE TABLE IF NOT EXISTS netsentry.transactions (
     tx_id          UInt64,               -- 全局唯一 transaction ID
     session_id     UInt64,               -- 所属 Session
     probe_id       LowCardinality(String),
@@ -303,7 +303,7 @@ CREATE INDEX idx_tx_filehash ON transactions(file_hash) TYPE bloom_filter;
 ### 5.2 Causal Edge 表
 
 ```sql
-CREATE TABLE IF NOT EXISTS siteguard.causal_edges (
+CREATE TABLE IF NOT EXISTS netsentry.causal_edges (
     cause_tx_id    UInt64,              -- 因 transaction
     effect_tx_id   UInt64,              -- 果 transaction
     rule_id        LowCardinality(String),  -- R1/R2/.../R8
@@ -358,7 +358,7 @@ WHERE e1.cause_tx_id = :start_tx_id;
 | Suricata | ❌ Alert 级 | ❌ | ❌ |
 | Corelight | ✅ 商业增强 | ⚠️ 有限的 "community_id" | ❌ 没有 DAG |
 | ExtraHop | ✅ 商业 | ⚠️ "Activity Map" 但非因果 | ❌ |
-| **SiteGuard** | ✅ Zeek 天然支持 | ✅ 规则引擎推断 | **✅** |
+| **NetSentry** | ✅ Zeek 天然支持 | ✅ 规则引擎推断 | **✅** |
 
 ### 6.3 创新性声明
 

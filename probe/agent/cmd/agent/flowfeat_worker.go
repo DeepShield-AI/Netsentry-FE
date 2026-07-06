@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/internal/manifest"
-	"siteguard/probe/agent/internal/store"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/manifest"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // flowfeatWorker periodically runs the vendored lzprobe flow-feature extractor
@@ -179,14 +179,14 @@ func (w *flowfeatWorker) processSegment(ctx context.Context, segPath string) (in
 	}
 	defer os.RemoveAll(outDir)
 
-	// siteguard-flowfeat -i <seg> -j -o <workdir>/out  →  <out>/<stem>/conn.log
+	// netsentry-flowfeat -i <seg> -j -o <workdir>/out  →  <out>/<stem>/conn.log
 	cmd := exec.CommandContext(ctx, w.cfg.BinPath, "-i", segPath, "-j", "-q", "-o", filepath.Join(w.cfg.WorkDir, "out"))
 	// Hyperparameters are passed via environment so we don't depend on the
 	// upstream CLI parser; the vendored main.cpp reads these (see README).
 	cmd.Env = append(os.Environ(),
-		fmt.Sprintf("SITEGUARD_FF_UDP_TIMEOUT=%d", w.cfg.UDPTimeoutS),
-		fmt.Sprintf("SITEGUARD_FF_CONN_TIMEOUT=%d", w.cfg.ConnTimeoutS),
-		fmt.Sprintf("SITEGUARD_FF_FFT_TOPN=%d", w.cfg.FFTTopN),
+		fmt.Sprintf("NETSENTRY_FF_UDP_TIMEOUT=%d", w.cfg.UDPTimeoutS),
+		fmt.Sprintf("NETSENTRY_FF_CONN_TIMEOUT=%d", w.cfg.ConnTimeoutS),
+		fmt.Sprintf("NETSENTRY_FF_FFT_TOPN=%d", w.cfg.FFTTopN),
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return 0, fmt.Errorf("run extractor: %w (%s)", err, strings.TrimSpace(string(out)))

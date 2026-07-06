@@ -169,7 +169,7 @@ func fromUnified(p interface { /* opaque */
 		}
 		db := u.ClickHouse.Database
 		if db == "" {
-			db = "siteguard"
+			db = "netsentry"
 		}
 		user := u.ClickHouse.Username
 		if user == "" {

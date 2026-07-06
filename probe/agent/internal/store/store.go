@@ -41,7 +41,7 @@ import (
 	"context"
 	"sync/atomic"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // Store is the abstract persistence interface used by the dispatcher.

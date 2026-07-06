@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 const (

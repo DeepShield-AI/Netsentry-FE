@@ -148,7 +148,7 @@
                       <div class="detail-card">
                         <h4>基本信息</h4>
                         <dl>
-                          <dt>节点</dt><dd>SiteGuard 探针</dd>
+                          <dt>节点</dt><dd>NetSentry 探针</dd>
                           <dt>协议链</dt><dd>{{ [row.five_tuple.protocol, row.master_proto, row.app_proto].filter(Boolean).join(' → ') }}</dd>
                           <dt>首包时间</dt><dd class="mono">{{ fmtTs(row.timestamp) }}</dd>
                           <dt>末包时间</dt><dd class="mono">{{ fmtTsEnd(row) }}</dd>
@@ -509,7 +509,7 @@ onBeforeUnmount(() => { chart?.dispose(); window.removeEventListener('resize', h
 </script>
 
 <style scoped>
-/* ══ Sessions page — integrated with SiteGuard theme ═══════════════════ */
+/* ══ Sessions page — integrated with NetSentry theme ═══════════════════ */
 .sessions-page {
   font-size: 13px;
   color: var(--el-text-color-primary, #303030);

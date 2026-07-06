@@ -49,7 +49,7 @@ func (l *Locator) LocateSegments(ctx context.Context, sinceNs, untilNs int64) ([
 
 	query := `
 		SELECT segment_id, probe_id, name, path, store_node, ts_start, ts_end
-		FROM siteguard.pcap_segments
+		FROM netsentry.pcap_segments
 		WHERE ` + joinClauses(clauses) + `
 		ORDER BY ts_start ASC
 		LIMIT 10000
@@ -98,7 +98,7 @@ func (l *Locator) LocateSegmentsForProbe(ctx context.Context, probeID string, si
 
 	query := `
 		SELECT segment_id, probe_id, name, path, store_node, ts_start, ts_end
-		FROM siteguard.pcap_segments FINAL
+		FROM netsentry.pcap_segments FINAL
 		WHERE ` + joinClauses(clauses) + `
 		ORDER BY ts_start ASC
 		LIMIT 10000

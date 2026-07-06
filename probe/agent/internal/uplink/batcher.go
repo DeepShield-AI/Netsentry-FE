@@ -406,7 +406,7 @@ func (b *Batcher) TableStats() []TableStat {
 	return result
 }
 
-// uplinkStripFields lists SiteGuard-specific numeric fields whose column
+// uplinkStripFields lists NetSentry-specific numeric fields whose column
 // types (UInt8, UInt16, UInt64, Float32) are incompatible with the
 // deepshield-server's JSON decoder output (float64). The server only handles
 // type conversion for well-known fields (src_port, dst_port, process_pid,
@@ -447,7 +447,7 @@ var uplinkStripFields = map[string]bool{
 //   - RFC3339 timestamps → "2006-01-02 15:04:05.999" (ClickHouse DateTime format)
 //   - Complex values (maps, slices) → JSON strings
 //   - Array of strings (response_ips) → []string for Array(String) columns
-//   - SiteGuard-specific numeric fields → stripped (server uses DEFAULT)
+//   - NetSentry-specific numeric fields → stripped (server uses DEFAULT)
 func MarshalRow(v any) map[string]any {
 	data, err := json.Marshal(v)
 	if err != nil {

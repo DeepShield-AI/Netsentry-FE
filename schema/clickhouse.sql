@@ -1,5 +1,5 @@
--- SiteGuard ClickHouse schema (M0 草稿)
--- 数据库：siteguard
+-- NetSentry ClickHouse schema (M0 草稿)
+-- 数据库：netsentry
 --
 -- 设计原则：
 --   - 全部 ReplicatedMergeTree（M3 上集群时直接用，单机也无副本）
@@ -7,12 +7,12 @@
 --   - tenant_id 作为主键第一字段，保证租户查询时 partition pruning
 --   - 列存压缩：默认 ZSTD(3)；高基数列单独 CODEC
 
-CREATE DATABASE IF NOT EXISTS siteguard;
+CREATE DATABASE IF NOT EXISTS netsentry;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 流量会话（流级，从 5 元组聚合而来）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.session_flows
+CREATE TABLE IF NOT EXISTS netsentry.session_flows
 (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
@@ -50,14 +50,14 @@ SETTINGS index_granularity = 8192;
 -- older session_flows up to the current shape (e.g. `direction`, added after
 -- some deployments were initialised) so /history/* and /history/hunt queries
 -- don't fail with "Unknown expression identifier".
-ALTER TABLE siteguard.session_flows
+ALTER TABLE netsentry.session_flows
     ADD COLUMN IF NOT EXISTS direction LowCardinality(String) DEFAULT '' AFTER process_name;
-ALTER TABLE siteguard.session_flows
+ALTER TABLE netsentry.session_flows
     ADD COLUMN IF NOT EXISTS host_server_name String DEFAULT '' AFTER ndpi_final;
-ALTER TABLE siteguard.session_flows
+ALTER TABLE netsentry.session_flows
     ADD COLUMN IF NOT EXISTS segment_ids Array(UInt32) DEFAULT [] AFTER host_server_name;
-ALTER TABLE siteguard.session_flows MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
-ALTER TABLE siteguard.flow_features MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
+ALTER TABLE netsentry.session_flows MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
+ALTER TABLE netsentry.flow_features MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -69,7 +69,7 @@ ALTER TABLE siteguard.flow_features MODIFY TTL toDateTime(timestamp) + INTERVAL 
 --   - 高价值标量特征提升为独立列以便检索/聚合；完整特征向量存 `features`(JSON String)
 --     —— 特征集会随 lzprobe 演进，JSON 列保证 schema 稳定且 ML 消费方拿到全量
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.flow_features
+CREATE TABLE IF NOT EXISTS netsentry.flow_features
 (
     tenant_id        LowCardinality(String),
     probe_id         LowCardinality(String),
@@ -116,7 +116,7 @@ SETTINGS index_granularity = 8192;
 -- 与 session_flows 解耦：独立 TTL、独立查询；按协议/IP 版本分页检索。
 -- ip_version: 4 / 6 / 0(无 L3)，便于前端按 IPv4 / IPv6 分标签页。
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.l2_frames
+CREATE TABLE IF NOT EXISTS netsentry.l2_frames
 (
     tenant_id        LowCardinality(String),
     probe_id         LowCardinality(String),
@@ -153,13 +153,13 @@ TTL toDateTime(timestamp) + INTERVAL 14 DAY
 SETTINGS index_granularity = 8192;
 
 -- 迁移：为已存在的 l2_frames 表补充 media 列（CREATE IF NOT EXISTS 不会改旧表）。
-ALTER TABLE siteguard.l2_frames ADD COLUMN IF NOT EXISTS media LowCardinality(String) AFTER session_type;
+ALTER TABLE netsentry.l2_frames ADD COLUMN IF NOT EXISTS media LowCardinality(String) AFTER session_type;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- DNS 会话（包含查询/响应详情）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.dns_sessions
+CREATE TABLE IF NOT EXISTS netsentry.dns_sessions
 (
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
@@ -184,7 +184,7 @@ TTL toDateTime(timestamp) + INTERVAL 30 DAY;
 -- ─────────────────────────────────────────────────────────────────────────────
 -- HTTP 会话
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.http_sessions
+CREATE TABLE IF NOT EXISTS netsentry.http_sessions
 (
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
@@ -214,7 +214,7 @@ TTL toDateTime(timestamp) + INTERVAL 30 DAY;
 -- One row per *completed or timed-out* DNS exchange (NOT per packet).
 -- Source: agent's DNSCorrelator (correlate/dns.go). Keyed on (5-tuple, txid).
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.dns_transactions
+CREATE TABLE IF NOT EXISTS netsentry.dns_transactions
 (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
@@ -246,7 +246,7 @@ TTL toDateTime(query_ts) + INTERVAL 30 DAY;
 -- One row per *completed or timed-out* exchange. HTTP/2 / TLS are not here.
 -- Source: agent's HTTPCorrelator (correlate/http.go). FIFO matched per flow.
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.http_transactions
+CREATE TABLE IF NOT EXISTS netsentry.http_transactions
 (
     tenant_id              LowCardinality(String),
     probe_id               LowCardinality(String),
@@ -278,7 +278,7 @@ TTL toDateTime(request_ts) + INTERVAL 30 DAY;
 -- ─────────────────────────────────────────────────────────────────────────────
 -- TLS 会话（含 JA3）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.tls_sessions
+CREATE TABLE IF NOT EXISTS netsentry.tls_sessions
 (
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
@@ -299,34 +299,34 @@ PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp, ja3_md5);
 
 -- Self-healing migrations for TLS deep params + latency waterfall.
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS tls_version      LowCardinality(String) DEFAULT '' AFTER direction;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS cipher_suite     LowCardinality(String) DEFAULT '' AFTER tls_version;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS alpn             LowCardinality(String) DEFAULT '' AFTER cipher_suite;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS ja3s             FixedString(32) DEFAULT '' AFTER alpn;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS cert_subject     String DEFAULT '' AFTER ja3s;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS cert_issuer      String DEFAULT '' AFTER cert_subject;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS cert_not_before  DateTime64(3) DEFAULT toDateTime(0) AFTER cert_issuer;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS cert_not_after   DateTime64(3) DEFAULT toDateTime(0) AFTER cert_not_before;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS cert_self_signed UInt8 DEFAULT 0 AFTER cert_not_after;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS tcp_connect_ms   Float64 DEFAULT 0 AFTER cert_self_signed;
-ALTER TABLE siteguard.tls_sessions
+ALTER TABLE netsentry.tls_sessions
     ADD COLUMN IF NOT EXISTS tls_handshake_ms Float64 DEFAULT 0 AFTER tcp_connect_ms;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- ICMP 会话
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.icmp_sessions
+CREATE TABLE IF NOT EXISTS netsentry.icmp_sessions
 (
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
@@ -350,7 +350,7 @@ TTL toDateTime(timestamp) + INTERVAL 30 DAY;
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 告警日志（命中规则后的事件）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.alert_logs
+CREATE TABLE IF NOT EXISTS netsentry.alert_logs
 (
     tenant_id     LowCardinality(String),
     probe_id      LowCardinality(String),
@@ -376,7 +376,7 @@ TTL toDateTime(timestamp) + INTERVAL 180 DAY;
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Maltrail 事件（外部 sensor 上报）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.maltrail_events
+CREATE TABLE IF NOT EXISTS netsentry.maltrail_events
 (
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
@@ -400,7 +400,7 @@ ORDER BY (tenant_id, probe_id, timestamp);
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 探针进程统计（每个进程每窗口）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.process_stats
+CREATE TABLE IF NOT EXISTS netsentry.process_stats
 (
     tenant_id     LowCardinality(String),
     probe_id      LowCardinality(String),
@@ -422,7 +422,7 @@ ORDER BY (tenant_id, probe_id, process_name, timestamp);
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 探针指标时序（pps/bps/drops/cpu/mem）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.probe_metrics
+CREATE TABLE IF NOT EXISTS netsentry.probe_metrics
 (
     tenant_id        LowCardinality(String),
     probe_id         LowCardinality(String),
@@ -443,7 +443,7 @@ TTL toDateTime(timestamp) + INTERVAL 30 DAY;
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 探针健康状况（运维监控：定时采集，驱动实时+历史健康视图）
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.probe_health
+CREATE TABLE IF NOT EXISTS netsentry.probe_health
 (
     tenant_id             LowCardinality(String),
     probe_id              LowCardinality(String),
@@ -496,7 +496,7 @@ SETTINGS index_granularity = 8192;
 -- ─────────────────────────────────────────────────────────────────────────────
 
 -- Zeek conn.log — 连接级记录
-CREATE TABLE IF NOT EXISTS siteguard.zeek_conn
+CREATE TABLE IF NOT EXISTS netsentry.zeek_conn
 (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
@@ -526,7 +526,7 @@ TTL toDateTime(timestamp) + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
 
 -- Zeek dns.log — DNS 查询/响应
-CREATE TABLE IF NOT EXISTS siteguard.zeek_dns
+CREATE TABLE IF NOT EXISTS netsentry.zeek_dns
 (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
@@ -562,7 +562,7 @@ TTL toDateTime(timestamp) + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
 
 -- Zeek http.log — HTTP 请求/响应
-CREATE TABLE IF NOT EXISTS siteguard.zeek_http
+CREATE TABLE IF NOT EXISTS netsentry.zeek_http
 (
     tenant_id         LowCardinality(String),
     probe_id          LowCardinality(String),
@@ -598,7 +598,7 @@ TTL toDateTime(timestamp) + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
 
 -- Zeek ssl.log — TLS/SSL 握手
-CREATE TABLE IF NOT EXISTS siteguard.zeek_ssl
+CREATE TABLE IF NOT EXISTS netsentry.zeek_ssl
 (
     tenant_id          LowCardinality(String),
     probe_id           LowCardinality(String),
@@ -631,7 +631,7 @@ TTL toDateTime(timestamp) + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
 
 -- Zeek files.log — 文件传输记录
-CREATE TABLE IF NOT EXISTS siteguard.zeek_files
+CREATE TABLE IF NOT EXISTS netsentry.zeek_files
 (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
@@ -671,7 +671,7 @@ SETTINGS index_granularity = 8192;
 --   - 是 Session → Segment → 物理文件的索引中间层（Level 2 索引）
 --   - 用于：按时间剪枝跳过无关段、多机定位段文件、Zeek/flowfeat 处理调度
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.pcap_segments
+CREATE TABLE IF NOT EXISTS netsentry.pcap_segments
 (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
@@ -702,7 +702,7 @@ SETTINGS index_granularity = 256;
 --   - R8: Same-Session Sequence (tx_n → tx_n+1 within same session)
 --   - 支持从任意 transaction BFS 展开完整攻击链
 -- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS siteguard.causal_edges
+CREATE TABLE IF NOT EXISTS netsentry.causal_edges
 (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
@@ -726,46 +726,46 @@ ORDER BY (tenant_id, probe_id, cause_tx_id, effect_tx_id)
 TTL toDateTime(ts) + INTERVAL 90 DAY;
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- DeepShield Server 兼容列：server 对所有 siteguard.* 表执行
+-- DeepShield Server 兼容列：server 对所有 netsentry.* 表执行
 --   CREATE TABLE IF NOT EXISTS ... (received_at DateTime, agent_id UInt32, org_id UInt16, ...)
 --   ENGINE = MergeTree PARTITION BY toYYYYMMDD(received_at) ORDER BY (agent_id, received_at)
--- 如果 server 先建表，SiteGuard 的 CREATE IF NOT EXISTS 不会覆盖；
--- 如果 SiteGuard 先建表，server 的 CREATE IF NOT EXISTS 也不会覆盖。
+-- 如果 server 先建表，NetSentry 的 CREATE IF NOT EXISTS 不会覆盖；
+-- 如果 NetSentry 先建表，server 的 CREATE IF NOT EXISTS 也不会覆盖。
 -- 以下 ALTER 确保无论谁先建表，三个 server 必需列都存在。
 -- ─────────────────────────────────────────────────────────────────────────────
-ALTER TABLE siteguard.session_flows     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.session_flows     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.session_flows     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.flow_features     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.flow_features     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.flow_features     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.l2_frames         ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.l2_frames         ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.l2_frames         ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.dns_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.dns_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.dns_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.http_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.http_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.http_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.dns_transactions  ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.dns_transactions  ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.dns_transactions  ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.http_transactions ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.http_transactions ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.http_transactions ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.tls_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.tls_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.tls_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.icmp_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.icmp_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.icmp_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.alert_logs        ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.alert_logs        ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.alert_logs        ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.pcap_segments     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.pcap_segments     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.pcap_segments     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE siteguard.causal_edges      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE siteguard.causal_edges      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE siteguard.causal_edges      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.session_flows     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.session_flows     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.session_flows     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.flow_features     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.flow_features     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.flow_features     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.l2_frames         ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.l2_frames         ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.l2_frames         ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.dns_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.dns_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.dns_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.http_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.http_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.http_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.dns_transactions  ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.dns_transactions  ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.dns_transactions  ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.http_transactions ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.http_transactions ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.http_transactions ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.tls_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.tls_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.tls_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.icmp_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.icmp_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.icmp_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.alert_logs        ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.alert_logs        ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.alert_logs        ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.pcap_segments     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.pcap_segments     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.pcap_segments     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;

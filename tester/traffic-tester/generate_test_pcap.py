@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generate a synthetic multi-application PCAP for testing SiteGuard application analysis.
+Generate a synthetic multi-application PCAP for testing NetSentry application analysis.
 
 Generates flows that exercise various nDPI categories:
   - Web (HTTP, HTTPS/TLS)

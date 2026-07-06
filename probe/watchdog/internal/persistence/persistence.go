@@ -9,9 +9,9 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
-	"siteguard/probe/watchdog/internal/scrape"
-	"siteguard/probe/watchdog/internal/supervisor"
-	"siteguard/probe/watchdog/internal/sysmon"
+	"netsentry/probe/watchdog/internal/scrape"
+	"netsentry/probe/watchdog/internal/supervisor"
+	"netsentry/probe/watchdog/internal/sysmon"
 )
 
 // Writer persists health snapshots to ClickHouse.
@@ -63,7 +63,7 @@ func (w *Writer) WriteHealth(ctx context.Context, status string, sys sysmon.Snap
 		ifaceLinkUp = 1
 	}
 
-	batch, err := w.conn.PrepareBatch(ctx, `INSERT INTO siteguard.probe_health (
+	batch, err := w.conn.PrepareBatch(ctx, `INSERT INTO netsentry.probe_health (
 		tenant_id, probe_id, timestamp, status,
 		capture_alive, rx_packets, rx_bytes, parse_errors,
 		ipc_pushed, ipc_drops, flow_count,

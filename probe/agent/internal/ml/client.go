@@ -2,7 +2,7 @@ package ml
 
 // client.go — ML inference client for the probe agent.
 //
-// Connects to the siteguard-ml service (Python FastAPI + ONNX Runtime) via
+// Connects to the netsentry-ml service (Python FastAPI + ONNX Runtime) via
 // HTTP/JSON. Sends flow feature vectors and receives classification labels +
 // confidence scores. Results are injected into flow records.
 //

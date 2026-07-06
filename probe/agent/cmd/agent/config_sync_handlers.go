@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"siteguard/probe/agent/internal/uplink"
+	"netsentry/probe/agent/internal/uplink"
 )
 
 var globalConfigSync *uplink.ConfigSync

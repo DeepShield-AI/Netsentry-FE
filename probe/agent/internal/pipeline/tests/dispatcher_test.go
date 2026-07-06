@@ -12,10 +12,10 @@ import (
 	"github.com/google/gopacket/layers"
 	"github.com/miekg/dns"
 
-	"siteguard/probe/agent/internal/ipc"
-	"siteguard/probe/agent/internal/pipeline"
-	"siteguard/probe/agent/internal/reassembly"
-	"siteguard/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/ipc"
+	"netsentry/probe/agent/internal/pipeline"
+	"netsentry/probe/agent/internal/reassembly"
+	"netsentry/probe/agent/internal/store"
 )
 
 // ───── Helpers: synthesize raw ethernet frames ────────────────────────

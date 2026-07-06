@@ -4,9 +4,9 @@ import (
 	"context"
 	"log/slog"
 
-	"siteguard/probe/agent/internal/feature"
-	"siteguard/probe/agent/internal/store"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/feature"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // TeeStore implements store.Store by delegating every Push* call to both a

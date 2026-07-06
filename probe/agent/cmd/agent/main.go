@@ -1,4 +1,4 @@
-// Package main 是 SiteGuard Probe Agent 的入口。
+// Package main 是 NetSentry Probe Agent 的入口。
 //
 // 当前状态：M1。集成 IPC Reader，从 Rust capture sidecar 消费数据；
 // 暂用 logging handler 验证闭环。后续接入：L7 解析、告警引擎、ClickHouse。
@@ -21,38 +21,38 @@ import (
 	"syscall"
 	"time"
 
-	"siteguard/probe/agent/internal/alert"
-	"siteguard/probe/agent/internal/anomaly/mazu"
-	"siteguard/probe/agent/internal/cache"
-	"siteguard/probe/agent/internal/causal"
-	"siteguard/probe/agent/internal/intel"
-	"siteguard/probe/agent/internal/intel/ja3"
-	"siteguard/probe/agent/internal/ipc"
-	"siteguard/probe/agent/internal/manifest"
-	"siteguard/probe/agent/internal/ml"
-	"siteguard/probe/agent/internal/pcapfederation"
-	"siteguard/probe/agent/internal/pipeline"
-	"siteguard/probe/agent/internal/procattr"
-	"siteguard/probe/agent/internal/reassembly"
-	"siteguard/probe/agent/internal/store"
-	"siteguard/probe/agent/internal/trafficstats"
-	"siteguard/probe/agent/internal/uplink"
-	"siteguard/probe/agent/internal/vpndetect"
-	"siteguard/probe/agent/pkg/model"
-	"siteguard/tool/llm"
+	"netsentry/probe/agent/internal/alert"
+	"netsentry/probe/agent/internal/anomaly/mazu"
+	"netsentry/probe/agent/internal/cache"
+	"netsentry/probe/agent/internal/causal"
+	"netsentry/probe/agent/internal/intel"
+	"netsentry/probe/agent/internal/intel/ja3"
+	"netsentry/probe/agent/internal/ipc"
+	"netsentry/probe/agent/internal/manifest"
+	"netsentry/probe/agent/internal/ml"
+	"netsentry/probe/agent/internal/pcapfederation"
+	"netsentry/probe/agent/internal/pipeline"
+	"netsentry/probe/agent/internal/procattr"
+	"netsentry/probe/agent/internal/reassembly"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/trafficstats"
+	"netsentry/probe/agent/internal/uplink"
+	"netsentry/probe/agent/internal/vpndetect"
+	"netsentry/probe/agent/pkg/model"
+	"netsentry/tool/llm"
 )
 
 const (
-	appName    = "siteguard-agent"
+	appName    = "netsentry-agent"
 	appVersion = "0.1.0"
 )
 
 func main() {
 	var (
-		configPath   = flag.String("config", "/root/SiteGuard/config/config.yaml", "path to config file (unified or legacy agent.yaml)")
+		configPath   = flag.String("config", "/root/NetSentry/config/config.yaml", "path to config file (unified or legacy agent.yaml)")
 		listen       = flag.String("listen", ":7080", "HTTP listen address")
-		shmDir       = flag.String("shm-dir", "/dev/shm/siteguard", "directory containing capture SHM ring files")
-		chDSN        = flag.String("clickhouse-dsn", "", "ClickHouse DSN (e.g. clickhouse://default:@127.0.0.1:9000/siteguard); empty disables persistence")
+		shmDir       = flag.String("shm-dir", "/dev/shm/netsentry", "directory containing capture SHM ring files")
+		chDSN        = flag.String("clickhouse-dsn", "", "ClickHouse DSN (e.g. clickhouse://default:@127.0.0.1:9000/netsentry); empty disables persistence")
 		tenantID     = flag.String("tenant-id", "default", "tenant ID stamped into every row")
 		probeID      = flag.String("probe-id", "probe-1", "probe ID stamped into every row")
 		iface        = flag.String("iface", "", "capture network interface (used to classify link media: ethernet/wifi/cellular)")
@@ -133,11 +133,11 @@ func main() {
 		}
 		pcapPath := cfg.PCAP.Dir
 		if pcapPath == "" {
-			pcapPath = "/var/lib/siteguard/pcap"
+			pcapPath = "/var/lib/netsentry/pcap"
 		}
 		shmPath := effShmDir
 		if shmPath == "" {
-			shmPath = "/dev/shm/siteguard"
+			shmPath = "/dev/shm/netsentry"
 		}
 		hw := DetectHardware(tuneIface, pcapPath, shmPath)
 		rec := ComputeTuning(hw)
@@ -163,7 +163,7 @@ func main() {
 
 	// 结构化、分级日志（debug/info/warn/error）。级别由 agent.yaml 的
 	// agent.log_level 控制。所有日志带 svc 属性，输出形如：
-	//   time=... level=WARN svc=siteguard-agent msg="..." key=val
+	//   time=... level=WARN svc=netsentry-agent msg="..." key=val
 	logger := setupLogger(cfg.Agent.LogLevel)
 	slog.SetDefault(logger)
 
@@ -221,8 +221,8 @@ func main() {
 	// disconnect via HTTP API. When deepshield.enabled is true in config,
 	// it auto-connects at startup. The dashboard can also trigger
 	// connect/disconnect via /api/uplink/connect and /api/uplink/disconnect.
-	uplinkStatePath := "/var/lib/siteguard/uplink_state.json"
-	uplinkWALDir := "/var/lib/siteguard/wal"
+	uplinkStatePath := "/var/lib/netsentry/uplink_state.json"
+	uplinkWALDir := "/var/lib/netsentry/wal"
 	uplinkManager = uplink.NewManager(st, cfg.Agent.ProbeID, uplinkStatePath, uplinkWALDir)
 	uplinkManager.StartFlowAgg(context.Background())
 
@@ -777,7 +777,7 @@ func main() {
 
 	// ─── flowfeat：lzprobe 流特征离线抽取 worker ───────────────────────────
 	// 定时全量处理已封口的 PCAP 段，抽取每连接特征向量写入 flow_features。
-	// 需要 ClickHouse + 已构建的 siteguard-flowfeat 二进制（flowfeat.bin_path）。
+	// 需要 ClickHouse + 已构建的 netsentry-flowfeat 二进制（flowfeat.bin_path）。
 	if chQuery != nil && cfg.Flowfeat.Enabled && strings.TrimSpace(cfg.Flowfeat.BinPath) != "" {
 		fw := &flowfeatWorker{
 			cfg: flowfeatConfig{
@@ -802,7 +802,7 @@ func main() {
 	}
 
 	// ── ML inference client (M2) ──────────────────────────────────────
-	// Connects to the siteguard-ml service for flow classification.
+	// Connects to the netsentry-ml service for flow classification.
 	// Nil-safe: when disabled, all calls are no-ops.
 	var mlClient *ml.Client
 	if cfg.ML.Enabled && cfg.ML.Endpoint != "" {
@@ -1229,9 +1229,9 @@ func recentAlertsHandler(ring *cache.Ring[model.Alert]) http.HandlerFunc {
 // setupLogger builds the structured, leveled logger used everywhere via
 // slog's default. `level` comes from agent.yaml's agent.log_level — one of
 // debug / info / warn / error (unknown → info). Every record carries
-// svc=siteguard-agent and a level tag, e.g.:
+// svc=netsentry-agent and a level tag, e.g.:
 //
-//	time=2026-… level=WARN svc=siteguard-agent msg="…" key=val
+//	time=2026-… level=WARN svc=netsentry-agent msg="…" key=val
 func setupLogger(level string) *slog.Logger {
 	var lvl slog.Level
 	switch strings.ToLower(strings.TrimSpace(level)) {

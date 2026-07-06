@@ -34,7 +34,7 @@ import (
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 
-	"siteguard/probe/agent/internal/manifest"
+	"netsentry/probe/agent/internal/manifest"
 )
 
 // pcapSegment describes one segment file on disk.
@@ -209,7 +209,7 @@ func pcapExtractHandler(dir string, maxExtractMB int) http.HandlerFunc {
 		// Stream the result as an attachment. We set headers before writing
 		// any body; on a mid-stream read error we can only stop (the client
 		// still gets a valid-but-truncated pcap).
-		fname := fmt.Sprintf("siteguard-%s-%d.pcap", sanitizeIP(ipStr), time.Now().Unix())
+		fname := fmt.Sprintf("netsentry-%s-%d.pcap", sanitizeIP(ipStr), time.Now().Unix())
 		w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+fname+"\"")
 
@@ -423,7 +423,7 @@ func pcapSessionHandler(dir string, maxExtractMB int, mf manifest.ManifestStore)
 		// Chronological order across segments/workers.
 		sort.Slice(matches, func(i, j int) bool { return matches[i].tsNs < matches[j].tsNs })
 
-		fname := fmt.Sprintf("siteguard-session-%s-%s-%d.pcap",
+		fname := fmt.Sprintf("netsentry-session-%s-%s-%d.pcap",
 			sanitizeIP(q.Get("src_ip")), sanitizeIP(q.Get("dst_ip")), time.Now().Unix())
 		w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+fname+"\"")
@@ -618,7 +618,7 @@ func pcapSessionsHandler(dir string, maxExtractMB int, mf manifest.ManifestStore
 		}
 		sort.Slice(matches, func(i, j int) bool { return matches[i].tsNs < matches[j].tsNs })
 
-		fname := fmt.Sprintf("siteguard-hunt-%dsess-%d.pcap", len(specs), time.Now().Unix())
+		fname := fmt.Sprintf("netsentry-hunt-%dsess-%d.pcap", len(specs), time.Now().Unix())
 		w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+fname+"\"")
 

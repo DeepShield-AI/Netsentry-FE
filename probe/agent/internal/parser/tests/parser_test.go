@@ -14,9 +14,9 @@ import (
 	"github.com/google/gopacket/layers"
 	"github.com/miekg/dns"
 
-	"siteguard/probe/agent/internal/ipc"
-	"siteguard/probe/agent/internal/parser"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/ipc"
+	"netsentry/probe/agent/internal/parser"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // ───── FromIPC adapter ────────────────────────────────────────────────
@@ -186,7 +186,7 @@ func TestParseDNS_RejectsNonDNS(t *testing.T) {
 func buildHTTPGetFrame(t *testing.T, host, path string) []byte {
 	t.Helper()
 	httpReq := "GET " + path + " HTTP/1.1\r\nHost: " + host +
-		"\r\nUser-Agent: SiteGuardTest/1.0\r\n\r\n"
+		"\r\nUser-Agent: NetSentryTest/1.0\r\n\r\n"
 
 	eth := &layers.Ethernet{
 		SrcMAC: net.HardwareAddr{0x00, 0x11, 0x22, 0x33, 0x44, 0x55},
@@ -239,7 +239,7 @@ func TestParseHTTP_GetRequest(t *testing.T) {
 	if sess.Host != "example.com" {
 		t.Errorf("Host=%q", sess.Host)
 	}
-	if sess.UserAgent != "SiteGuardTest/1.0" {
+	if sess.UserAgent != "NetSentryTest/1.0" {
 		t.Errorf("UserAgent=%q", sess.UserAgent)
 	}
 }

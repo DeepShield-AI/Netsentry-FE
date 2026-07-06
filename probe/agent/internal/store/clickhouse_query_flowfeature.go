@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // flowFeatSelectCols is the shared column list for flow_features reads.
@@ -55,12 +55,12 @@ func (c *ClickHouse) QueryFlowFeatures(ctx context.Context, q HistQuery, flowHas
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.flow_features "+where, args...,
+		"SELECT count() FROM netsentry.flow_features "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("flow_features count: %w", err)
 	}
 
-	rowsQ := flowFeatSelectCols + "FROM siteguard.flow_features " + where +
+	rowsQ := flowFeatSelectCols + "FROM netsentry.flow_features " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 	rows, err := c.conn.Query(ctx, rowsQ, args...)

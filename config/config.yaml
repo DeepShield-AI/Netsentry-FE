@@ -2,8 +2,8 @@ global:
   tenant_id: default
   probe_id: ''
   log_level: info
-  log_dir: /root/SiteGuard/log
-  data_dir: /var/lib/siteguard
+  log_dir: /root/NetSentry/log
+  data_dir: /var/lib/netsentry
 network:
   iface: eth0
   agent_listen: ':7080'
@@ -20,22 +20,22 @@ capture:
   flow_snapshot_interval_ms: 1000
   sample_strategy: all
   prometheus_port: 9201
-  bin_path: /root/SiteGuard/probe/capture/target/release/siteguard-capture
+  bin_path: /root/NetSentry/probe/capture/target/release/netsentry-capture
   fanout_id: 49374
   sample_first_n: 10
   sample_periodic_every: 100
-  control_socket: /var/run/siteguard/capture-ctl.sock
+  control_socket: /var/run/netsentry/capture-ctl.sock
   ipc_backpressure_threshold: 10000
   max_worker_restarts: 5
 ipc:
-  shm_dir: /dev/shm/siteguard
+  shm_dir: /dev/shm/netsentry
   ring_capacity: 65536
   ring_slot_size: 2048
   poll_idle_us: 100
   rescan_interval_s: 5
 pcap:
   enabled: true
-  dir: /var/lib/siteguard/pcap
+  dir: /var/lib/netsentry/pcap
   max_disk_mb: 4096
   retention_seconds: 0
   segment_mb: 256
@@ -44,7 +44,7 @@ pcap:
   max_extract_mb: 200
 clickhouse:
   endpoint: tcp://127.0.0.1:9000
-  database: siteguard
+  database: netsentry
   username: default
   password: ''
   queue_cap: 16384
@@ -93,9 +93,9 @@ agent:
       - 7890
 flowfeat:
   enabled: false
-  bin_path: /root/SiteGuard/probe/flowfeat/siteguard-flowfeat
+  bin_path: /root/NetSentry/probe/flowfeat/netsentry-flowfeat
   interval_seconds: 300
-  work_dir: /var/lib/siteguard/flowfeat
+  work_dir: /var/lib/netsentry/flowfeat
   max_segments_per_tick: 0
   udp_timeout_s: 30
   conn_timeout_s: 3600
@@ -103,15 +103,15 @@ flowfeat:
 zeek:
   enabled: false
   bin_path: /opt/zeek/bin/zeek
-  scripts_dir: /root/SiteGuard/tool/zeek/scripts
+  scripts_dir: /root/NetSentry/tool/zeek/scripts
   interval_seconds: 300
-  work_dir: /var/lib/siteguard/zeek
+  work_dir: /var/lib/netsentry/zeek
   max_segments_per_tick: 5
   retain_logs_days: 7
   log_format: json
 watchdog:
   check_interval_s: 5
-  bin_path: /root/SiteGuard/probe/watchdog/.run/watchdog
+  bin_path: /root/NetSentry/probe/watchdog/.run/watchdog
   processes:
     capture:
       check: process_name
@@ -137,7 +137,7 @@ watchdog:
     webhook_url: ''
     silence_duration_s: 60
 dashboard:
-  dist_dir: /root/SiteGuard/probe/dashboard/dist
+  dist_dir: /root/NetSentry/probe/dashboard/dist
 deepshield:
   enabled: true
   server_url: http://server-1.deepshields.com:30417

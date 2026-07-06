@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"siteguard/probe/watchdog/internal/config"
+	"netsentry/probe/watchdog/internal/config"
 )
 
 // ProcessState tracks one monitored process.

@@ -308,7 +308,7 @@ def gen_http_get(
     dst = target or gw
     t0 = time.time()
     errors = []
-    http_req = f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: SiteGuard-Tester/1.0\r\n\r\n"
+    http_req = f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: NetSentry-Tester/1.0\r\n\r\n"
 
     for i in range(count):
         try:
@@ -345,7 +345,7 @@ def gen_http_post(
         f"Host: {host}\r\n"
         f"Content-Type: application/json\r\n"
         f"Content-Length: {len(body)}\r\n"
-        f"User-Agent: SiteGuard-Tester/1.0\r\n"
+        f"User-Agent: NetSentry-Tester/1.0\r\n"
         f"\r\n{body}"
     )
 

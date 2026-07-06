@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 
-	"siteguard/probe/agent/internal/anomaly/mazu"
+	"netsentry/probe/agent/internal/anomaly/mazu"
 )
 
 // MazuInferResponse is the server's response to a MAZU window upload.

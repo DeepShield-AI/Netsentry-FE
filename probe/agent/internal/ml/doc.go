@@ -5,7 +5,7 @@
 //   - manager/internal/ml：管理端模型仓库 + 推送到 ml server
 //
 // 职责（M2）：
-//   - 维护到 `siteguard-ml` 服务的 gRPC 连接池
+//   - 维护到 `netsentry-ml` 服务的 gRPC 连接池
 //   - 把 probe 端聚合好的流特征向量批量发给 ml server
 //   - 收回标签 + 置信度，注入到流记录
 //   - 处理模型版本切换（与 ml server 协商）

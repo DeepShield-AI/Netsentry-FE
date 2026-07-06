@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SiteGuard — 一键安装部署脚本（One-Click Install & Deploy）
+# NetSentry — 一键安装部署脚本（One-Click Install & Deploy）
 #
 # 在一台全新 Linux 主机上执行此脚本即可完成全部依赖安装、编译和部署：
 #
@@ -10,7 +10,7 @@
 #   5.  (可选) 安装 ClickHouse (持久化流特征/历史数据)
 #   6.  从源码构建 PcapPlusPlus (流特征抽取器依赖)
 #   7.  从源码构建 Zeek (深度协议分析引擎)
-#   8.  编译 SiteGuard 全部组件:
+#   8.  编译 NetSentry 全部组件:
 #         - capture (Rust, AF_PACKET + nDPI)
 #         - agent   (Go, IPC + API + ClickHouse)
 #         - flowfeat (C++, lzprobe 流特征抽取器)
@@ -37,7 +37,7 @@ set -euo pipefail
 
 # ─── globals ──────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-LOG_DIR="${SITEGUARD_LOG_DIR:-$SCRIPT_DIR/.install-logs}"
+LOG_DIR="${NETSENTRY_LOG_DIR:-$SCRIPT_DIR/.install-logs}"
 mkdir -p "$LOG_DIR"
 
 # Required versions (bumped together — keep in sync with INSTALL.md).
@@ -236,8 +236,8 @@ if [ "$need_go" = "1" ] && [ "$CHECK_ONLY" = "0" ]; then
     tar -C /usr/local -xzf "/tmp/$tarball"
     rm "/tmp/$tarball"
     # Idempotent PATH wiring for all users.
-    cat > /etc/profile.d/siteguard-go.sh <<EOF
-# Added by SiteGuard installer
+    cat > /etc/profile.d/netsentry-go.sh <<EOF
+# Added by NetSentry installer
 export PATH=\$PATH:$GO_PREFIX/bin:\$HOME/go/bin
 EOF
     export PATH="$PATH:$GO_PREFIX/bin"
@@ -433,7 +433,7 @@ EOF
                 clickhouse-client --multiquery < "$SCRIPT_DIR/schema/clickhouse.sql" \
                     >"$LOG_DIR/07-ch-schema.log" 2>&1 || \
                     warn "Schema apply produced warnings — see $LOG_DIR/07-ch-schema.log"
-                ok "Schema applied (siteguard.* tables ready)"
+                ok "Schema applied (netsentry.* tables ready)"
             fi
         else
             warn "ClickHouse did not respond within 30 s — install likely ok, check service manually"
@@ -528,7 +528,7 @@ else
 fi
 
 # ─── 10. BUILD + DEPLOY ──────────────────────────────────────────────────
-step "10/10  Build & Deploy SiteGuard"
+step "10/10  Build & Deploy NetSentry"
 
 if [ "$CHECK_ONLY" = "1" ]; then
     info "(check-only) skipping build"
@@ -550,20 +550,20 @@ else
             >"$LOG_DIR/build-capture.log" 2>&1 || {
             fail "capture build failed — see $LOG_DIR/build-capture.log"; exit 1; }
     fi
-    ok "capture → probe/capture/target/release/siteguard-capture"
+    ok "capture → probe/capture/target/release/netsentry-capture"
 
     say "▶ Building agent (Go)"
     mkdir -p bin
-    ( cd probe/agent && go build -o ../../bin/siteguard-agent ./cmd/agent ) \
+    ( cd probe/agent && go build -o ../../bin/netsentry-agent ./cmd/agent ) \
         >"$LOG_DIR/build-agent.log" 2>&1 || {
         fail "agent build failed — see $LOG_DIR/build-agent.log"; exit 1; }
-    ok "agent → bin/siteguard-agent"
+    ok "agent → bin/netsentry-agent"
 
     say "▶ Building watchdog (Go)"
-    ( cd probe/watchdog && go build -o ../../bin/siteguard-watchdog ./cmd/watchdog ) \
+    ( cd probe/watchdog && go build -o ../../bin/netsentry-watchdog ./cmd/watchdog ) \
         >"$LOG_DIR/build-watchdog.log" 2>&1 || {
         fail "watchdog build failed — see $LOG_DIR/build-watchdog.log"; exit 1; }
-    ok "watchdog → bin/siteguard-watchdog"
+    ok "watchdog → bin/netsentry-watchdog"
 
     # Flow-feature extractor (vendored lzprobe, C++). OPTIONAL: requires
     # PcapPlusPlus + libpcap + libfftw3. If PcapPlusPlus isn't found we skip it
@@ -580,7 +580,7 @@ else
     if [ -n "$ff_prefix" ]; then
         if ( cd probe/flowfeat && make PCAPPP="$ff_prefix" ) \
                 >"$LOG_DIR/build-flowfeat.log" 2>&1; then
-            ok "flowfeat → probe/flowfeat/siteguard-flowfeat (PcapPlusPlus: $ff_prefix)"
+            ok "flowfeat → probe/flowfeat/netsentry-flowfeat (PcapPlusPlus: $ff_prefix)"
         else
             info "flowfeat build failed (optional) — see $LOG_DIR/build-flowfeat.log; flow_features stays disabled"
         fi
@@ -599,10 +599,10 @@ else
     # ─── systemd service deployment ──────────────────────────────────────
     say "▶ Deploying systemd service"
 
-    UNIT_FILE="/etc/systemd/system/siteguard.service"
+    UNIT_FILE="/etc/systemd/system/netsentry.service"
     cat > "$UNIT_FILE" <<UNITEOF
 [Unit]
-Description=SiteGuard Network Security Probe
+Description=NetSentry Network Security Probe
 After=network-online.target clickhouse-server.service
 Wants=network-online.target
 
@@ -619,15 +619,15 @@ TimeoutStopSec=30
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=siteguard
+SyslogIdentifier=netsentry
 
 [Install]
 WantedBy=multi-user.target
 UNITEOF
 
     systemctl daemon-reload
-    systemctl enable siteguard.service
-    ok "systemd service installed: siteguard.service"
+    systemctl enable netsentry.service
+    ok "systemd service installed: netsentry.service"
 
     # Apply ClickHouse schema if available
     if command -v clickhouse-client >/dev/null 2>&1 && \
@@ -638,18 +638,18 @@ UNITEOF
     fi
 
     # Start the service (stop any manual instance first)
-    pkill -f 'siteguard-capture' 2>/dev/null || true
-    pkill -f 'siteguard-agent' 2>/dev/null || true
-    pkill -f 'siteguard/watchdog' 2>/dev/null || true
+    pkill -f 'netsentry-capture' 2>/dev/null || true
+    pkill -f 'netsentry-agent' 2>/dev/null || true
+    pkill -f 'netsentry/watchdog' 2>/dev/null || true
     sleep 1
 
-    say "▶ Starting SiteGuard..."
-    systemctl restart siteguard.service
+    say "▶ Starting NetSentry..."
+    systemctl restart netsentry.service
     sleep 3
-    if systemctl is-active --quiet siteguard.service; then
-        ok "SiteGuard service is RUNNING"
+    if systemctl is-active --quiet netsentry.service; then
+        ok "NetSentry service is RUNNING"
     else
-        warn "Service may still be starting (build in progress). Check: systemctl status siteguard"
+        warn "Service may still be starting (build in progress). Check: systemctl status netsentry"
     fi
 fi
 
@@ -666,13 +666,13 @@ fi
 step "Install & Deploy complete"
 
 cat <<EOF
-${GREEN}${BOLD}SiteGuard is installed and running.${RESET}
+${GREEN}${BOLD}NetSentry is installed and running.${RESET}
 
 ${BOLD}Service management:${RESET}
-    systemctl status siteguard       # 查看状态
-    systemctl restart siteguard      # 重启
-    systemctl stop siteguard         # 停止
-    journalctl -u siteguard -f       # 实时日志
+    systemctl status netsentry       # 查看状态
+    systemctl restart netsentry      # 重启
+    systemctl stop netsentry         # 停止
+    journalctl -u netsentry -f       # 实时日志
 
 ${BOLD}Dashboard:${RESET}
     http://127.0.0.1:7080/ui/

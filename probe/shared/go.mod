@@ -1,4 +1,4 @@
-module siteguard/probe/shared
+module netsentry/probe/shared
 
 go 1.24.1
 

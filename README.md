@@ -1,11 +1,11 @@
-# SiteGuard
+# NetSentry
 
 高性能网络流量探针，实时抓包、协议解析、告警检测、流特征提取，内置 **NetSentry 网络智能哨兵**（AI 安全分析）与可视化仪表盘。
 
 ## 代码结构
 
 ```
-SiteGuard/
+NetSentry/
 ├── config/
 │   └── config.yaml            # 统一配置文件（Single Source of Truth）
 │
@@ -70,7 +70,7 @@ SiteGuard/
 ### 一键安装 (推荐)
 
 ```bash
-git clone <repo-url> SiteGuard && cd SiteGuard
+git clone <repo-url> NetSentry && cd NetSentry
 sudo bash install.sh --yes          # 安装全部依赖 + 编译 + 部署 systemd 服务
 ```
 
@@ -142,10 +142,10 @@ sudo bash install.sh --skip-ndpi        # 不装 nDPI
 sudo bash install.sh --skip-zeek        # 不装 Zeek
 
 # 服务管理
-systemctl status siteguard
-systemctl restart siteguard
-systemctl stop siteguard
-journalctl -u siteguard -f              # 实时日志
+systemctl status netsentry
+systemctl restart netsentry
+systemctl stop netsentry
+journalctl -u netsentry -f              # 实时日志
 
 # 手动启动 (前台，开发调试用)
 sudo bash start.sh

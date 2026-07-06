@@ -1,8 +1,8 @@
 // End-to-end integration test against a real ClickHouse instance.
 //
-// Skipped unless the env var SITEGUARD_TEST_CH_DSN is set, e.g.:
+// Skipped unless the env var NETSENTRY_TEST_CH_DSN is set, e.g.:
 //
-//   SITEGUARD_TEST_CH_DSN=clickhouse://default:@127.0.0.1:9000/siteguard \
+//   NETSENTRY_TEST_CH_DSN=clickhouse://default:@127.0.0.1:9000/netsentry \
 //     go test -count=1 -run Integration ./internal/store/tests
 //
 // Pre-req: schema/clickhouse.sql applied on the target DB.
@@ -25,15 +25,15 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
-	"siteguard/probe/agent/internal/store"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/pkg/model"
 )
 
 func chDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("SITEGUARD_TEST_CH_DSN")
+	dsn := os.Getenv("NETSENTRY_TEST_CH_DSN")
 	if dsn == "" {
-		t.Skip("SITEGUARD_TEST_CH_DSN not set — skipping ClickHouse integration test")
+		t.Skip("NETSENTRY_TEST_CH_DSN not set — skipping ClickHouse integration test")
 	}
 	return dsn
 }
@@ -127,7 +127,7 @@ func TestIntegration_RoundTrip(t *testing.T) {
 	for _, tc := range tables {
 		var n uint64
 		row := conn.QueryRow(ctx,
-			fmt.Sprintf("SELECT count(*) FROM siteguard.%s WHERE tenant_id = ?", tc.table),
+			fmt.Sprintf("SELECT count(*) FROM netsentry.%s WHERE tenant_id = ?", tc.table),
 			tenant)
 		if err := row.Scan(&n); err != nil {
 			t.Errorf("count %s: %v", tc.table, err)
@@ -138,7 +138,7 @@ func TestIntegration_RoundTrip(t *testing.T) {
 		}
 		var got string
 		row = conn.QueryRow(ctx,
-			fmt.Sprintf("SELECT %s FROM siteguard.%s WHERE tenant_id = ? LIMIT 1", tc.col, tc.table),
+			fmt.Sprintf("SELECT %s FROM netsentry.%s WHERE tenant_id = ? LIMIT 1", tc.col, tc.table),
 			tenant)
 		if err := row.Scan(&got); err != nil {
 			t.Errorf("scan %s.%s: %v", tc.table, tc.col, err)
@@ -152,7 +152,7 @@ func TestIntegration_RoundTrip(t *testing.T) {
 	// Cleanup our test rows so the database stays clean for subsequent runs.
 	for _, tc := range tables {
 		_ = conn.Exec(ctx,
-			fmt.Sprintf("ALTER TABLE siteguard.%s DELETE WHERE tenant_id = ?", tc.table),
+			fmt.Sprintf("ALTER TABLE netsentry.%s DELETE WHERE tenant_id = ?", tc.table),
 			tenant)
 	}
 }
@@ -221,7 +221,7 @@ func TestIntegration_FlowAndAlert(t *testing.T) {
 		pkts   uint64
 	)
 	row := conn.QueryRow(ctx,
-		"SELECT master_proto, app_proto, category, ndpi_final, packet_count FROM siteguard.session_flows WHERE tenant_id = ? LIMIT 1",
+		"SELECT master_proto, app_proto, category, ndpi_final, packet_count FROM netsentry.session_flows WHERE tenant_id = ? LIMIT 1",
 		tenant)
 	if err := row.Scan(&master, &app, &cat, &final, &pkts); err != nil {
 		t.Fatalf("scan session_flows: %v", err)
@@ -238,7 +238,7 @@ func TestIntegration_FlowAndAlert(t *testing.T) {
 		level    string
 	)
 	row = conn.QueryRow(ctx,
-		"SELECT rule_id, rule_name, alert_level FROM siteguard.alert_logs WHERE tenant_id = ? LIMIT 1",
+		"SELECT rule_id, rule_name, alert_level FROM netsentry.alert_logs WHERE tenant_id = ? LIMIT 1",
 		tenant)
 	if err := row.Scan(&ruleID, &ruleName, &level); err != nil {
 		t.Fatalf("scan alert_logs: %v", err)
@@ -248,8 +248,8 @@ func TestIntegration_FlowAndAlert(t *testing.T) {
 	}
 
 	// cleanup
-	_ = conn.Exec(ctx, "ALTER TABLE siteguard.session_flows DELETE WHERE tenant_id = ?", tenant)
-	_ = conn.Exec(ctx, "ALTER TABLE siteguard.alert_logs DELETE WHERE tenant_id = ?", tenant)
+	_ = conn.Exec(ctx, "ALTER TABLE netsentry.session_flows DELETE WHERE tenant_id = ?", tenant)
+	_ = conn.Exec(ctx, "ALTER TABLE netsentry.alert_logs DELETE WHERE tenant_id = ?", tenant)
 }
 
 func TestIntegration_HighVolumeBatching(t *testing.T) {
@@ -298,11 +298,11 @@ func TestIntegration_HighVolumeBatching(t *testing.T) {
 	defer conn.Close()
 	var n uint64
 	if err := conn.QueryRow(ctx,
-		"SELECT count(*) FROM siteguard.dns_sessions WHERE tenant_id = ?", tenant).Scan(&n); err != nil {
+		"SELECT count(*) FROM netsentry.dns_sessions WHERE tenant_id = ?", tenant).Scan(&n); err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if int(n) != total {
 		t.Errorf("DB count=%d want %d", n, total)
 	}
-	_ = conn.Exec(ctx, "ALTER TABLE siteguard.dns_sessions DELETE WHERE tenant_id = ?", tenant)
+	_ = conn.Exec(ctx, "ALTER TABLE netsentry.dns_sessions DELETE WHERE tenant_id = ?", tenant)
 }

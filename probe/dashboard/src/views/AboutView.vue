@@ -42,7 +42,7 @@
         <div class="hdr"><span>Architecture</span></div>
       </template>
       <p class="muted">
-        SiteGuard's probe is a two-process design:
+        NetSentry's probe is a two-process design:
       </p>
       <ul class="muted">
         <li>

@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"siteguard/probe/agent/internal/pipeline"
-	"siteguard/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/pipeline"
+	"netsentry/probe/agent/internal/store"
 )
 
 // ─── Health snapshot model ──────────────────────────────────────────────────
@@ -188,7 +188,7 @@ func (hc *HealthCollector) collect() HealthSnapshot {
 	snap.MemTotalBytes = totalMemoryBytes()
 
 	// Disk
-	snap.DiskFreeBytes, snap.DiskTotalBytes = diskStats("/var/lib/siteguard")
+	snap.DiskFreeBytes, snap.DiskTotalBytes = diskStats("/var/lib/netsentry")
 
 	// CPU (simplified: use loadavg / numCPU as approximation)
 	snap.CPUPercent = loadAvgPercent()

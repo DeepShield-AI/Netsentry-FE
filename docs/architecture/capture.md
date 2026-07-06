@@ -1,4 +1,4 @@
-# siteguard-capture
+# netsentry-capture
 
 **Rust 高性能抓包 sidecar，运行在每个探针节点。**
 
@@ -8,7 +8,7 @@
 - L2-L4 解析（链路层 / IP / TCP / UDP / ICMP）
 - 流哈希 + 一致性绑核（同一五元组永远落同一 core）
 - **eBPF (aya)** 程序：BPF 过滤 + socket trace 做进程归属
-- 通过 **shared memory ring** 把结构化数据吐给 `siteguard-agent` (Go)
+- 通过 **shared memory ring** 把结构化数据吐给 `netsentry-agent` (Go)
 
 **不做**：L7 协议解析、告警匹配、持久化——这些由 Go agent 承担（见 ADR-003）。
 
@@ -16,7 +16,7 @@
 
 ```bash
 cargo build --release
-# 产物：target/release/siteguard-capture
+# 产物：target/release/netsentry-capture
 ```
 
 需要 Rust 1.75+ 和 Linux 5.10+ 内核（M2 起需要 5.15+ 的 AF_XDP 改进）。
@@ -56,15 +56,15 @@ cargo build --release
 cargo build --release
 
 # 准备目录与权限
-sudo mkdir -p /dev/shm/siteguard /var/run/siteguard
+sudo mkdir -p /dev/shm/netsentry /var/run/netsentry
 
 # 跑（需要 CAP_NET_RAW + CAP_NET_ADMIN）
-# capture.toml 由 start.sh 从统一配置 config/config.yaml 自动生成到 /tmp/siteguard-capture.toml
-sudo ./target/release/siteguard-capture --config /tmp/siteguard-capture.toml
+# capture.toml 由 start.sh 从统一配置 config/config.yaml 自动生成到 /tmp/netsentry-capture.toml
+sudo ./target/release/netsentry-capture --config /tmp/netsentry-capture.toml
 
 # 或者赋 capability 后免 root
-sudo setcap cap_net_raw,cap_net_admin+ep ./target/release/siteguard-capture
-./target/release/siteguard-capture --config /tmp/siteguard-capture.toml
+sudo setcap cap_net_raw,cap_net_admin+ep ./target/release/netsentry-capture
+./target/release/netsentry-capture --config /tmp/netsentry-capture.toml
 ```
 
 > **注意**：不再维护独立的 `configs/capture.toml`。所有参数统一配置在仓库根
@@ -82,13 +82,13 @@ capture 写出的 PCAP 段文件（`pcap.dir`）会被两个下游引擎消费�
 #    INFO metrics rx_packets=12345678 rx_bytes=8.5GB ipc_pushed=12345670 ipc_drops=0 ...
 
 # 2. Prometheus exporter
-curl -s http://localhost:9201/metrics | grep siteguard_capture
-#    siteguard_capture_rx_packets_total 12345678
-#    siteguard_capture_ipc_drops_total 0
+curl -s http://localhost:9201/metrics | grep netsentry_capture
+#    netsentry_capture_rx_packets_total 12345678
+#    netsentry_capture_ipc_drops_total 0
 #    ...
 
 # 3. SHM ring 文件存在
-ls -l /dev/shm/siteguard/
+ls -l /dev/shm/netsentry/
 #    cap-w0.ring  cap-w1.ring  cap-w2.ring  cap-w3.ring  （每 worker 一个）
 
 # 4. Go agent 端读 ring（M1 端实现见 probe/agent/internal/ipc/）

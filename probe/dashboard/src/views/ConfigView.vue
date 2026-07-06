@@ -267,19 +267,19 @@ const ignorePortsStr = computed({
 function ensureDefaults(o: any): any {
   // Ensure all expected nested objects exist
   if (!o) o = {}
-  o.global = { tenant_id: 'default', probe_id: '', log_level: 'info', log_dir: '/root/SiteGuard/log', data_dir: '/var/lib/siteguard', ...o.global }
+  o.global = { tenant_id: 'default', probe_id: '', log_level: 'info', log_dir: '/root/NetSentry/log', data_dir: '/var/lib/netsentry', ...o.global }
   o.network = { iface: 'eth0', agent_listen: ':7080', watchdog_listen: ':7090', ...o.network }
   o.capture = { snaplen: 1500, workers: 'auto', block_size: 1048576, block_count: 64, frame_size: 2048, block_timeout_ms: 10, flow_table_size_per_core: 65536, flow_expire_seconds: 300, flow_snapshot_interval_ms: 100, sample_strategy: 'all', prometheus_port: 9201, ...o.capture }
-  o.ipc = { shm_dir: '/dev/shm/siteguard', ring_capacity: 4096, ring_slot_size: 2048, poll_idle_us: 100, ...o.ipc }
-  o.pcap = { enabled: false, dir: '/var/lib/siteguard/pcap', max_disk_mb: 4096, retention_seconds: 0, segment_mb: 256, segment_seconds: 300, snaplen: 65535, max_extract_mb: 200, ...o.pcap }
-  o.clickhouse = { endpoint: 'tcp://127.0.0.1:9000', database: 'siteguard', username: 'default', password: '', queue_cap: 16384, batch_rows: 10000, flush_interval_ms: 500, flush_conns: 4, dial_timeout_s: 5, l2_frames: false, ...o.clickhouse }
+  o.ipc = { shm_dir: '/dev/shm/netsentry', ring_capacity: 4096, ring_slot_size: 2048, poll_idle_us: 100, ...o.ipc }
+  o.pcap = { enabled: false, dir: '/var/lib/netsentry/pcap', max_disk_mb: 4096, retention_seconds: 0, segment_mb: 256, segment_seconds: 300, snaplen: 65535, max_extract_mb: 200, ...o.pcap }
+  o.clickhouse = { endpoint: 'tcp://127.0.0.1:9000', database: 'netsentry', username: 'default', password: '', queue_cap: 16384, batch_rows: 10000, flush_interval_ms: 500, flush_conns: 4, dial_timeout_s: 5, l2_frames: false, ...o.clickhouse }
   o.clickhouse.retention = { enabled: true, interval_seconds: 300, ...o.clickhouse.retention }
   o.clickhouse.retention.max_rows = { session_flows: 5000000, flow_features: 5000000, l2_frames: 2000000, dns_sessions: 2000000, http_sessions: 2000000, tls_sessions: 1000000, icmp_sessions: 500000, dns_transactions: 2000000, http_transactions: 2000000, alert_logs: 1000000, zeek_conn: 5000000, zeek_dns: 3000000, zeek_http: 3000000, zeek_ssl: 2000000, zeek_files: 2000000, ...o.clickhouse.retention.max_rows }
   o.agent = { alert_ttl_seconds: 60, ...o.agent }
   o.agent.cache = { dns: 2048, http: 2048, icmp: 1024, tls: 2048, alerts: 1024, flows: 4096, l2_events: 512, dns_tx: 2048, http_tx: 2048, ...o.agent.cache }
   o.agent.flow_filter = { enabled: true, tcp_min_packets: 3, tcp_min_bytes: 0, ignore_ports: [], ...o.agent.flow_filter }
-  o.flowfeat = { enabled: false, bin_path: '', interval_seconds: 300, work_dir: '/var/lib/siteguard/flowfeat', ...o.flowfeat }
-  o.zeek = { enabled: false, bin_path: '/opt/zeek/bin/zeek', scripts_dir: '', interval_seconds: 300, work_dir: '/var/lib/siteguard/zeek', max_segments_per_tick: 5, retain_logs_days: 7, ...o.zeek }
+  o.flowfeat = { enabled: false, bin_path: '', interval_seconds: 300, work_dir: '/var/lib/netsentry/flowfeat', ...o.flowfeat }
+  o.zeek = { enabled: false, bin_path: '/opt/zeek/bin/zeek', scripts_dir: '', interval_seconds: 300, work_dir: '/var/lib/netsentry/zeek', max_segments_per_tick: 5, retain_logs_days: 7, ...o.zeek }
   o.watchdog = { check_interval_s: 5, ...o.watchdog }
   o.watchdog.sysmon = { disk_warn_gb: 2, disk_critical_mb: 512, ...o.watchdog.sysmon }
   o.watchdog.alerting = { webhook_url: '', silence_duration_s: 60, ...o.watchdog.alerting }

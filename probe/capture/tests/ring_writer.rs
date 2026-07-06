@@ -9,7 +9,7 @@ use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use siteguard_capture::ipc::IpcWriter;
+use netsentry_capture::ipc::IpcWriter;
 
 // Header layout — mirror of the (private) Header struct in ipc/ring.rs.
 // Same values are duplicated in probe/agent/internal/ipc/wire.go.
@@ -74,7 +74,7 @@ impl Drop for ConsumerView {
 
 fn tmp_ring_path(name: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
-    p.push(format!("siteguard-ring-test-{}-{}.ring", name, std::process::id()));
+    p.push(format!("netsentry-ring-test-{}-{}.ring", name, std::process::id()));
     let _ = std::fs::remove_file(&p);
     p
 }
@@ -103,7 +103,7 @@ fn try_push_writes_slot_bytes() {
     let path = tmp_ring_path("push");
     let w = IpcWriter::create(&path, 8, 64).unwrap();
 
-    let payload = b"hello-siteguard";
+    let payload = b"hello-netsentry";
     w.try_push(payload).expect("push should succeed");
 
     let view = ConsumerView::open(&path);

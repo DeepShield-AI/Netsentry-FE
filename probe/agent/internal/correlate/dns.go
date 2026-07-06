@@ -26,7 +26,7 @@ import (
 	"sync"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // dnsKey identifies a DNS query awaiting its response.

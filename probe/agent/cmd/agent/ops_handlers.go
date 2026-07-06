@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"siteguard/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/store"
 )
 
 // ─── Database Health ────────────────────────────────────────────────────────

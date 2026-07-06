@@ -1,4 +1,4 @@
-module siteguard/probe/watchdog
+module netsentry/probe/watchdog
 
 go 1.24.1
 

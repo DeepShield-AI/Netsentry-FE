@@ -1,5 +1,5 @@
 """
-Application-layer protocol traffic generators for testing SiteGuard's
+Application-layer protocol traffic generators for testing NetSentry's
 L7 application identification capabilities.
 
 Generates realistic protocol handshakes and data on well-known ports so
@@ -801,25 +801,25 @@ def gen_http_video(
         # HLS manifest request
         ("GET /stream/master.m3u8 HTTP/1.1\r\n"
          "Host: video.example.com\r\n"
-         "User-Agent: SiteGuard-Tester/1.0\r\n"
+         "User-Agent: NetSentry-Tester/1.0\r\n"
          "Accept: */*\r\n"
          "Connection: close\r\n\r\n").encode(),
         # HLS sub-playlist
         ("GET /stream/720p.m3u8 HTTP/1.1\r\n"
          "Host: video.example.com\r\n"
-         "User-Agent: SiteGuard-Tester/1.0\r\n"
+         "User-Agent: NetSentry-Tester/1.0\r\n"
          "Accept: */*\r\n\r\n").encode(),
         # MP4 video segment with Range request
         ("GET /stream/segment_001.mp4 HTTP/1.1\r\n"
          "Host: video.example.com\r\n"
-         "User-Agent: SiteGuard-Tester/1.0\r\n"
+         "User-Agent: NetSentry-Tester/1.0\r\n"
          "Range: bytes=0-1048575\r\n"
          "Accept: video/mp4, video/*\r\n"
          "Connection: keep-alive\r\n\r\n").encode(),
         # DASH manifest
         ("GET /stream/manifest.mpd HTTP/1.1\r\n"
          "Host: video.example.com\r\n"
-         "User-Agent: SiteGuard-Tester/1.0\r\n"
+         "User-Agent: NetSentry-Tester/1.0\r\n"
          "Accept: application/dash+xml\r\n\r\n").encode(),
     ]
 

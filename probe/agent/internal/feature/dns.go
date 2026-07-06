@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // DNSFeature is the compact representation of a DNS session, enriched with

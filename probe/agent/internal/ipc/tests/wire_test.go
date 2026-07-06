@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	"siteguard/probe/agent/internal/ipc"
+	"netsentry/probe/agent/internal/ipc"
 )
 
 // ───── Helpers (mirror what the Rust producer writes) ─────────────────

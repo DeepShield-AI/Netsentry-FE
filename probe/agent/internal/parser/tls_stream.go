@@ -21,7 +21,7 @@ package parser
 import (
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // TLS record types we care about.

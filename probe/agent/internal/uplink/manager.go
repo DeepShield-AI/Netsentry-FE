@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"siteguard/probe/agent/internal/feature"
-	"siteguard/probe/agent/internal/store"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/feature"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // Manager provides runtime control over the uplink subsystem.
@@ -217,7 +217,7 @@ func (m *Manager) Connect(req ConnectRequest) error {
 
 	walDir := m.walDir
 	if walDir == "" {
-		walDir = "/var/lib/siteguard/wal"
+		walDir = "/var/lib/netsentry/wal"
 	}
 	batcher := NewBatcher(client, req.BatchRows,
 		time.Duration(req.FlushIntervalS)*time.Second, walDir)

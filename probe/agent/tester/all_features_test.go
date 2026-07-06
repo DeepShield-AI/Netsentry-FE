@@ -3,7 +3,7 @@ package tester
 // all_features_test.go — Comprehensive unit tests for all 22 implemented
 // agent features. Run with:
 //
-//   cd /root/SiteGuard/probe/agent && go test -v ./tester/ -count=1 -timeout 120s
+//   cd /root/NetSentry/probe/agent && go test -v ./tester/ -count=1 -timeout 120s
 //
 
 import (
@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"siteguard/probe/agent/internal/alert"
-	"siteguard/probe/agent/internal/cache"
-	"siteguard/probe/agent/internal/intel/ja3"
-	"siteguard/probe/agent/internal/ml"
-	"siteguard/probe/agent/internal/parser"
-	"siteguard/probe/agent/internal/procattr"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/alert"
+	"netsentry/probe/agent/internal/cache"
+	"netsentry/probe/agent/internal/intel/ja3"
+	"netsentry/probe/agent/internal/ml"
+	"netsentry/probe/agent/internal/parser"
+	"netsentry/probe/agent/internal/procattr"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // ═══════════════════════════════════════════════════════════════════════════

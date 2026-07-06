@@ -1,12 +1,12 @@
-# SiteGuard 智能分析层设计
+# NetSentry 智能分析层设计
 
 > 状态：设计草案（2026-06）
-> 目标读者：SiteGuard / DeepShield-Server 开发者
+> 目标读者：NetSentry / DeepShield-Server 开发者
 > 前置文档：`server-integration.md`（传输/注册层，已实现）
 
 ## 0. 背景与问题陈述
 
-当前 SiteGuard 已经打通"采集 → 解析 → 本地存储 → 上传 Server"的**管道层**，但停留在
+当前 NetSentry 已经打通"采集 → 解析 → 本地存储 → 上传 Server"的**管道层**，但停留在
 传输孤立事务记录的阶段，缺少**语义化与研判能力**：
 
 - Agent 上传的是裸 session（dns/http/tls 全量），体积大、分析价值低

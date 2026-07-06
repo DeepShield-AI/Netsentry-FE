@@ -1,4 +1,4 @@
-// Package config provides the unified configuration loader for all SiteGuard
+// Package config provides the unified configuration loader for all NetSentry
 // components. It reads config/config.yaml (single source of truth) and exposes
 // typed structs to agent, watchdog, and any future Go services.
 package config
@@ -181,7 +181,7 @@ type MLConfig struct {
 }
 
 // DefaultConfigPath is the default location for the unified config.
-const DefaultConfigPath = "/root/SiteGuard/config/config.yaml"
+const DefaultConfigPath = "/root/NetSentry/config/config.yaml"
 
 // Load reads and parses the unified config file.
 func Load(path string) (*Config, error) {
@@ -205,10 +205,10 @@ func applyDefaults(c *Config) {
 		c.Global.LogLevel = "info"
 	}
 	if c.Global.LogDir == "" {
-		c.Global.LogDir = "/root/SiteGuard/log"
+		c.Global.LogDir = "/root/NetSentry/log"
 	}
 	if c.Global.DataDir == "" {
-		c.Global.DataDir = "/var/lib/siteguard"
+		c.Global.DataDir = "/var/lib/netsentry"
 	}
 	if c.Global.TenantID == "" {
 		c.Global.TenantID = "default"
@@ -223,7 +223,7 @@ func applyDefaults(c *Config) {
 		c.Network.Iface = "eth0"
 	}
 	if c.IPC.ShmDir == "" {
-		c.IPC.ShmDir = "/dev/shm/siteguard"
+		c.IPC.ShmDir = "/dev/shm/netsentry"
 	}
 	if c.IPC.RingCapacity == 0 {
 		c.IPC.RingCapacity = 4096
@@ -238,7 +238,7 @@ func applyDefaults(c *Config) {
 		c.IPC.RescanIntervalS = 5
 	}
 	if c.ClickHouse.Database == "" {
-		c.ClickHouse.Database = "siteguard"
+		c.ClickHouse.Database = "netsentry"
 	}
 	if c.ClickHouse.Username == "" {
 		c.ClickHouse.Username = "default"

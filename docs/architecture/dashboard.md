@@ -1,6 +1,6 @@
-# SiteGuard Probe — Dashboard
+# NetSentry Probe — Dashboard
 
-Vue 3 + Element Plus + ECharts SPA that visualises a single SiteGuard probe
+Vue 3 + Element Plus + ECharts SPA that visualises a single NetSentry probe
 in real time. It talks **only** to the local probe agent's HTTP API
 (`:7080` by default). Mostly read-only (live stats, sessions, transactions,
 forensics); the **系统配置 / Config** page is the exception — it pushes probe
@@ -66,7 +66,7 @@ Hash-routed (`createWebHashHistory`), lazy-loaded. Current nav:
              │ HTTP/JSON
              ▼
 ┌────────────────────────────────────────────────────────────┐
-│ siteguard-agent (Go)        :7080                          │
+│ netsentry-agent (Go)        :7080                          │
 │   /stats /recent/* /ndpi /ndpi/named /alert/limiter ...    │
 └────────────────────────────────────────────────────────────┘
 ```
@@ -112,7 +112,7 @@ The output is a static SPA with `base: '/ui/'`, served by the Go agent when
 started with `--ui-dir`:
 
 ```bash
-bin/siteguard-agent --listen :7080 --ui-dir probe/dashboard/dist
+bin/netsentry-agent --listen :7080 --ui-dir probe/dashboard/dist
 # → http://127.0.0.1:7080/ui/
 ```
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/store"
 )
 
 // flowFeaturesHandler serves the flow_features table (lzprobe flow-feature

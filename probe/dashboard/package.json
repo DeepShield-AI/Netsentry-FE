@@ -1,7 +1,7 @@
 {
-  "name": "siteguard-dashboard",
+  "name": "netsentry-dashboard",
   "version": "0.1.0",
-  "description": "SiteGuard probe live dashboard — Vue 3 + Element Plus + ECharts",
+  "description": "NetSentry probe live dashboard — Vue 3 + Element Plus + ECharts",
   "private": true,
   "type": "module",
   "scripts": {

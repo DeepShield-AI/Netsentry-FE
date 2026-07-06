@@ -1,10 +1,10 @@
-# siteguard-agent
+# netsentry-agent
 
 **Go 主体进程**，运行在每个探针节点。承担除高速抓包外的所有工作。
 
 ## 职责（当前已实现）
 
-- 从 Rust `siteguard-capture` 经 SHM IPC 读结构化包/流快照
+- 从 Rust `netsentry-capture` 经 SHM IPC 读结构化包/流快照
 - L7 协议解析（DNS / HTTP / TLS / HTTP2 / QUIC 元数据等）+ TCP 流重组 + 会话关联
 - 告警引擎（内存索引 + 限流器）、时间窗异常检测、威胁情报匹配
 - **因果链分析**：攻击链路自动关联，横向移动检测（`internal/causal/`）
@@ -24,8 +24,8 @@
 ## 编译 & 运行
 
 ```bash
-go build -o ../../bin/siteguard-agent ./cmd/agent
-sudo ../../bin/siteguard-agent --config ../../config/config.yaml \
+go build -o ../../bin/netsentry-agent ./cmd/agent
+sudo ../../bin/netsentry-agent --config ../../config/config.yaml \
     --listen :7080 --ui-dir ../dashboard/dist   # 加 --ui-dir 才会托管 /ui/
 ```
 

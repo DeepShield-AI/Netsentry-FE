@@ -30,7 +30,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"siteguard/probe/agent/internal/ipc"
+	"netsentry/probe/agent/internal/ipc"
 )
 
 const (

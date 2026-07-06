@@ -1,6 +1,6 @@
-# SiteGuard Traffic Tester
+# NetSentry Traffic Tester
 
-多层协议发包测试工具，用于验证 SiteGuard 探针的协议解析能力。支持 **L2 链路层**、**L3 网络层**、**L7 协议层** 和 **应用层** 四个层级的协议模拟。
+多层协议发包测试工具，用于验证 NetSentry 探针的协议解析能力。支持 **L2 链路层**、**L3 网络层**、**L7 协议层** 和 **应用层** 四个层级的协议模拟。
 
 ## 功能
 
@@ -89,7 +89,7 @@ curl -X POST http://localhost:8900/api/batch \
 # 查询最近 5 分钟检测到的应用层协议
 clickhouse-client --query "
 SELECT dst_port, session_type, app_proto, count() as flows, sum(packet_count) as pkts
-FROM siteguard.session_flows
+FROM netsentry.session_flows
 WHERE timestamp >= now() - 300
   AND dst_port IN (25,110,143,21,22,23,3389,5900,3306,5432,6379,27017,1883,5672,5060,123,161,554,88,389,80)
 GROUP BY dst_port, session_type, app_proto
@@ -106,7 +106,7 @@ curl http://localhost:7080/ndpi/named | python3 -m json.tool
 
 ```ini
 [Unit]
-Description=SiteGuard Traffic Tester
+Description=NetSentry Traffic Tester
 After=network.target
 
 [Service]

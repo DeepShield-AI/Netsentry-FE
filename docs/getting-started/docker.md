@@ -1,6 +1,6 @@
 # Docker 部署
 
-Docker Compose 用于启动开发依赖栈（ClickHouse 等），SiteGuard 进程本身仍以系统服务运行。
+Docker Compose 用于启动开发依赖栈（ClickHouse 等），NetSentry 进程本身仍以系统服务运行。
 
 ## 启动依赖栈
 
@@ -36,8 +36,8 @@ docker compose up -d clickhouse
 # ClickHouse HTTP 接口
 curl http://127.0.0.1:8123/ping
 
-# 查看 SiteGuard 表
-clickhouse-client -q "SHOW TABLES FROM siteguard"
+# 查看 NetSentry 表
+clickhouse-client -q "SHOW TABLES FROM netsentry"
 ```
 
 ## 与 install.sh 的区别
@@ -47,4 +47,4 @@ clickhouse-client -q "SHOW TABLES FROM siteguard"
 | `install.sh --yes` | 生产部署，ClickHouse 直接装在系统上 |
 | Docker Compose | 开发/测试，依赖栈容器化便于重置 |
 
-两者可混合使用：Docker 起 ClickHouse，`install.sh --skip-clickhouse` 安装 SiteGuard 本体。
+两者可混合使用：Docker 起 ClickHouse，`install.sh --skip-clickhouse` 安装 NetSentry 本体。

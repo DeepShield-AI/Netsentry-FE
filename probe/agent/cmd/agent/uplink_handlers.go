@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/http"
 
-	"siteguard/probe/agent/internal/uplink"
+	"netsentry/probe/agent/internal/uplink"
 )
 
 // uplinkManager is set in main.go when the uplink subsystem is initialized.

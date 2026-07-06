@@ -34,7 +34,7 @@ type WAL struct {
 // NewWAL creates a WAL rooted at dir. The directory is created if needed.
 func NewWAL(dir string) (*WAL, error) {
 	if dir == "" {
-		dir = "/var/lib/siteguard/wal"
+		dir = "/var/lib/netsentry/wal"
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, fmt.Errorf("wal: mkdir %s: %w", dir, err)

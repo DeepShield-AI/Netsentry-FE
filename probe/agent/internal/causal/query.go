@@ -145,7 +145,7 @@ func queryEdges(ctx context.Context, db driver.Conn, tenantID, probeID string, t
 			SELECT cause_tx_id, effect_tx_id, rule_id, confidence, ts,
 			       cause_type, effect_type, cause_ts, effect_ts,
 			       cause_session_id, effect_session_id
-			FROM siteguard.causal_edges
+			FROM netsentry.causal_edges
 			WHERE tenant_id = ? AND probe_id = ? AND cause_tx_id = ?
 			LIMIT 50
 		`
@@ -154,7 +154,7 @@ func queryEdges(ctx context.Context, db driver.Conn, tenantID, probeID string, t
 			SELECT cause_tx_id, effect_tx_id, rule_id, confidence, ts,
 			       cause_type, effect_type, cause_ts, effect_ts,
 			       cause_session_id, effect_session_id
-			FROM siteguard.causal_edges
+			FROM netsentry.causal_edges
 			WHERE tenant_id = ? AND probe_id = ? AND effect_tx_id = ?
 			LIMIT 50
 		`
@@ -189,7 +189,7 @@ func fetchNodeInfo(ctx context.Context, db driver.Conn, tenantID, probeID string
 		SELECT
 			cause_type, cause_ts, cause_session_id,
 			effect_type, effect_ts, effect_session_id
-		FROM siteguard.causal_edges
+		FROM netsentry.causal_edges
 		WHERE tenant_id = ? AND probe_id = ?
 			AND (cause_tx_id = ? OR effect_tx_id = ?)
 		LIMIT 1

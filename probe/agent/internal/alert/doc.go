@@ -8,5 +8,5 @@
 //   - 规则更新走原子指针替换，零停机
 //   - **绝对不每包查 SQL**（NetVisor 的反例）
 //
-// 迁移参考：/root/SiteGuard-planning/asset-migration.md §1.4
+// 迁移参考：/root/NetSentry-planning/asset-migration.md §1.4
 package alert

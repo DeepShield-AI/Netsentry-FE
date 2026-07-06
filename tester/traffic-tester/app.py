@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SiteGuard Traffic Tester — Web UI + API for generating test network traffic.
+NetSentry Traffic Tester — Web UI + API for generating test network traffic.
 
 Supports L2 (ARP, LLDP, STP, VLAN, EAPOL, broadcast storm, MAC flood)
 and L3 (ICMP, ICMPv6, IGMP, IP fragmentation, TTL sweep, DHCP) protocols.
@@ -713,7 +713,7 @@ def api_pcap_delete():
 # ─── Main ──────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="SiteGuard Traffic Tester")
+    parser = argparse.ArgumentParser(description="NetSentry Traffic Tester")
     parser.add_argument("--port", type=int, default=8900, help="HTTP port")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address")
     parser.add_argument("--iface", default="eth0", help="Default network interface")

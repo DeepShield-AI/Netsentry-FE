@@ -23,8 +23,8 @@ import (
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 
-	"siteguard/probe/agent/internal/manifest"
-	"siteguard/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/manifest"
+	"netsentry/probe/agent/internal/store"
 )
 
 // pcapSessionByIDHandler extracts a session's packets using segment_ids
@@ -132,7 +132,7 @@ func pcapSessionByIDHandler(dir string, maxExtractMB int, mf manifest.ManifestSt
 		sort.Slice(matches, func(i, j int) bool { return matches[i].tsNs < matches[j].tsNs })
 
 		// 5. Stream as .pcap.
-		fname := fmt.Sprintf("siteguard-session-by-id-%s-%d.pcap", hashStr, time.Now().Unix())
+		fname := fmt.Sprintf("netsentry-session-by-id-%s-%d.pcap", hashStr, time.Now().Unix())
 		w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+fname+"\"")
 
@@ -195,7 +195,7 @@ func pcapSessionByIDHandler(dir string, maxExtractMB int, mf manifest.ManifestSt
 func querySegmentIDsForFlow(ctx context.Context, ch *store.ClickHouse, flowHash uint64) ([]uint32, error) {
 	row := ch.Conn().QueryRow(ctx, `
 		SELECT segment_ids
-		FROM siteguard.session_flows
+		FROM netsentry.session_flows
 		WHERE flow_hash = ?
 		ORDER BY timestamp DESC
 		LIMIT 1

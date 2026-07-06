@@ -150,10 +150,10 @@
 
       <div class="footer-note muted small">
         <template v-if="mode === 'history'">
-          正在浏览 <code>siteguard.alert_logs</code> 历史告警（跨重启保留 180 天）。
+          正在浏览 <code>netsentry.alert_logs</code> 历史告警（跨重启保留 180 天）。
         </template>
         <template v-else>
-          显示进程内环（启动以来最近 500 条）。切换到“历史”可查询 <code>siteguard.alert_logs</code> 全量记录。
+          显示进程内环（启动以来最近 500 条）。切换到“历史”可查询 <code>netsentry.alert_logs</code> 全量记录。
         </template>
       </div>
     </el-card>

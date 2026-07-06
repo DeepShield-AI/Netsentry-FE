@@ -27,7 +27,7 @@ fn main() {
         for inc in &include_dirs {
             build.include(inc);
         }
-        build.compile("siteguard_ndpi_shim");
+        build.compile("netsentry_ndpi_shim");
 
         // Try pkg-config first.
         let used_pkgcfg = std::process::Command::new("pkg-config")

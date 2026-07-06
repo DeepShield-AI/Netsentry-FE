@@ -1,6 +1,6 @@
-# SiteGuard ClickHouse Schema
+# NetSentry ClickHouse Schema
 
-本目录包含 SiteGuard 探针系统的全部 ClickHouse 数据库表定义。
+本目录包含 NetSentry 探针系统的全部 ClickHouse 数据库表定义。
 
 ---
 
@@ -201,7 +201,7 @@ Dashboard 侧边栏「运维管理」分为三个子页面，各自关注不同�
 
 ```
                     ┌─────────────┐
-  网络流量 ───────►│   Capture   │───────► /var/lib/siteguard/pcap/
+  网络流量 ───────►│   Capture   │───────► /var/lib/netsentry/pcap/
                     │ (AF_PACKET) │          (全流量 PCAP 段)
                     └──────┬──────┘
                            │ IPC Ring (SHM)
@@ -212,7 +212,7 @@ Dashboard 侧边栏「运维管理」分为三个子页面，各自关注不同�
                            │ Batch INSERT
                     ┌──────▼──────┐
                     │ ClickHouse  │
-                    │  siteguard  │
+                    │  netsentry  │
                     └─────────────┘
 ```
 
@@ -222,26 +222,26 @@ Dashboard 侧边栏「运维管理」分为三个子页面，各自关注不同�
 
 ```sql
 -- 最近 1 小时告警
-SELECT * FROM siteguard.alert_logs
+SELECT * FROM netsentry.alert_logs
 WHERE timestamp > now() - INTERVAL 1 HOUR
 ORDER BY timestamp DESC LIMIT 100;
 
 -- 探针健康趋势（最近 30 分钟）
 SELECT timestamp, status, cpu_percent, rx_packets, ipc_drops
-FROM siteguard.probe_health
+FROM netsentry.probe_health
 WHERE timestamp > now() - INTERVAL 30 MINUTE
 ORDER BY timestamp;
 
 -- 各协议流量 Top-10（按字节）
 SELECT app_proto, sum(bytes_count) AS total_bytes
-FROM siteguard.session_flows
+FROM netsentry.session_flows
 WHERE timestamp > now() - INTERVAL 1 HOUR AND app_proto != ''
 GROUP BY app_proto
 ORDER BY total_bytes DESC LIMIT 10;
 
 -- 流特征中重传率最高的连接
 SELECT src_ip, dst_ip, dst_port, up_rexmt_data_pkts, down_rexmt_data_pkts
-FROM siteguard.flow_features
+FROM netsentry.flow_features
 WHERE timestamp > now() - INTERVAL 1 HOUR
 ORDER BY (up_rexmt_data_pkts + down_rexmt_data_pkts) DESC
 LIMIT 20;
@@ -249,7 +249,7 @@ LIMIT 20;
 -- 数据库健康：各表占用空间
 SELECT table, sum(rows) AS rows, formatReadableSize(sum(bytes)) AS size
 FROM system.parts
-WHERE database = 'siteguard' AND active = 1
+WHERE database = 'netsentry' AND active = 1
 GROUP BY table ORDER BY sum(bytes) DESC;
 
 -- ClickHouse 自身状态

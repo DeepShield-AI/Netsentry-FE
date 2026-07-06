@@ -1,12 +1,12 @@
 [package]
-name = "siteguard-capture"
+name = "netsentry-capture"
 version = "0.1.0"
 edition = "2021"
-description = "SiteGuard high-speed packet capture sidecar (AF_PACKET v3 M1, AF_XDP M2)"
+description = "NetSentry high-speed packet capture sidecar (AF_PACKET v3 M1, AF_XDP M2)"
 license = "Proprietary"
 
 [[bin]]
-name = "siteguard-capture"
+name = "netsentry-capture"
 path = "src/main.rs"
 
 [features]

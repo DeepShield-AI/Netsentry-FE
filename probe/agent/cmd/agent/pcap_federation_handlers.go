@@ -23,9 +23,9 @@ import (
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcapgo"
 
-	"siteguard/probe/agent/internal/manifest"
-	"siteguard/probe/agent/internal/pcapfederation"
-	"siteguard/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/manifest"
+	"netsentry/probe/agent/internal/pcapfederation"
+	"netsentry/probe/agent/internal/store"
 )
 
 // pcapSegmentExtractHandler serves packets from specific local segments
@@ -334,7 +334,7 @@ func pcapSessionFederatedHandler(
 		merged := pcapfederation.MergePackets(localPackets, allRemotePackets)
 
 		// Stream merged result as pcap.
-		fname := fmt.Sprintf("siteguard-federated-%s-%s-%d.pcap",
+		fname := fmt.Sprintf("netsentry-federated-%s-%s-%d.pcap",
 			sanitizeIP(q.Get("src_ip")), sanitizeIP(q.Get("dst_ip")), time.Now().Unix())
 		w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+fname+"\"")
@@ -418,7 +418,7 @@ func localExtractAndStream(
 	if vals, ok := q["dst_ip"]; ok && len(vals) > 0 {
 		dstIPStr = vals[0]
 	}
-	fname := fmt.Sprintf("siteguard-session-%s-%s-%d.pcap",
+	fname := fmt.Sprintf("netsentry-session-%s-%s-%d.pcap",
 		sanitizeIP(srcIPStr), sanitizeIP(dstIPStr), time.Now().Unix())
 	w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+fname+"\"")

@@ -1,6 +1,6 @@
 # Zeek — 源码构建
 
-SiteGuard 集成 Zeek 作为**离线 PCAP 深度协议分析引擎**，与 flowfeat 互补：
+NetSentry 集成 Zeek 作为**离线 PCAP 深度协议分析引擎**，与 flowfeat 互补：
 
 - **flowfeat**：提取数值特征向量（统计 + 频域）→ 喂 ML 模型
 - **Zeek**：提取结构化协议日志（conn/dns/http/ssl/files/...）→ 可读审计 + 威胁情报关联
@@ -10,7 +10,7 @@ SiteGuard 集成 Zeek 作为**离线 PCAP 深度协议分析引擎**，与 flowf
 ```
 third_party/zeek/
 ├── src/                  # Zeek 7.0 源码（git clone --recursive）
-├── scripts/              # SiteGuard 自定义 Zeek 策略脚本
+├── scripts/              # NetSentry 自定义 Zeek 策略脚本
 │   └── local.zeek
 ├── build.sh              # 编译脚本（./build.sh → /opt/zeek/）
 └── README.md
@@ -47,7 +47,7 @@ sudo make install
 
 安装后 Zeek 位于 `/opt/zeek/bin/zeek`。
 
-## SiteGuard 中的使用模式
+## NetSentry 中的使用模式
 
 Zeek 以 **offline batch mode** 运行：
 1. capture 进程写出 PCAP 段文件（每 `segment_seconds` 封存一个）
@@ -68,9 +68,9 @@ PCAP segment → zeek -r → JSON logs → agent ingest → ClickHouse → Dashb
 zeek:
   enabled: true
   bin_path: "/opt/zeek/bin/zeek"
-  scripts_dir: "/root/SiteGuard/third_party/zeek/scripts"
+  scripts_dir: "/root/NetSentry/third_party/zeek/scripts"
   interval_seconds: 300
-  work_dir: "/var/lib/siteguard/zeek"
+  work_dir: "/var/lib/netsentry/zeek"
   log_format: "json"
   max_segments_per_tick: 5
 ```

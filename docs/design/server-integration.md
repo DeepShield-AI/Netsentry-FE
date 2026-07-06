@@ -1,13 +1,13 @@
-# SiteGuard ↔ DeepShield 大模型对接方案
+# NetSentry ↔ DeepShield 大模型对接方案
 
 ## 目标
 
-SiteGuard Probe 作为 DeepShield 大模型平台的一种 Agent 类型接入，复用 HTTP REST 通道（`/api/v1/*`），实现注册、心跳、配置下发、数据上报、**LLM 推理代理**。
+NetSentry Probe 作为 DeepShield 大模型平台的一种 Agent 类型接入，复用 HTTP REST 通道（`/api/v1/*`），实现注册、心跳、配置下发、数据上报、**LLM 推理代理**。
 
 ## 架构总览
 
 ```
-SiteGuard Probe                          DeepShield 大模型
+NetSentry Probe                          DeepShield 大模型
 ┌─────────────────┐                     ┌──────────────────────┐
 │  capture (Rust) │                     │  Gin HTTP (:30417)   │
 │       ↓ SHM     │                     │  /api/v1/agent/*     │
@@ -27,14 +27,14 @@ SiteGuard Probe                          DeepShield 大模型
 
 #### 1.1 API Key 预分配
 
-管理员在 DeepShield Server 的 MySQL `api_keys` 表中为 SiteGuard 探针创建密钥：
+管理员在 DeepShield Server 的 MySQL `api_keys` 表中为 NetSentry 探针创建密钥：
 
 ```sql
 INSERT INTO api_keys (user_id, org_id, team_id, key_hash, label, created_at)
-VALUES (1, 1, NULL, SHA2('sk-sg-<probe-id>-001', 256), 'siteguard-probe-1', NOW());
+VALUES (1, 1, NULL, SHA2('sk-sg-<probe-id>-001', 256), 'netsentry-probe-1', NOW());
 ```
 
-SiteGuard 配置文件中填写：
+NetSentry 配置文件中填写：
 
 ```yaml
 # config/config.yaml 新增 section
@@ -52,7 +52,7 @@ deepshield:
 #### 1.2 注册流程
 
 ```
-SiteGuard Agent 启动
+NetSentry Agent 启动
   │
   ├─ 读取 config.yaml → deepshield.server_url + api_key
   │
@@ -66,12 +66,12 @@ SiteGuard Agent 启动
   │     "arch": "x86_64",
   │     "os": "linux",
   │     "kernel_version": "5.15.0-...",
-  │     "process_name": "siteguard-agent",
+  │     "process_name": "netsentry-agent",
   │     "revision": "0.1.0",
   │     "cpu_num": 8,
   │     "memory_size": 17179869184,
   │     "boot_time": 1719600000,
-  │     "type": 100          ← 新增 Agent 类型：VTAP_TYPE_SITEGUARD
+  │     "type": 100          ← 新增 Agent 类型：VTAP_TYPE_NETSENTRY
   │   }
   │
   ├─ Response:
@@ -137,13 +137,13 @@ SiteGuard Agent 启动
   }
 ```
 
-**Server 端新增**：在 `deepshield.go` 的 `handleConfig` 中，根据 `vtap.type == 100` 返回 SiteGuard 专属配置模板（从 `vtap_group_config` 表或硬编码默认值）。
+**Server 端新增**：在 `deepshield.go` 的 `handleConfig` 中，根据 `vtap.type == 100` 返回 NetSentry 专属配置模板（从 `vtap_group_config` 表或硬编码默认值）。
 
 **Agent 端实现**：新增 `internal/uplink/config.go`，拉取配置后通过原子热更新机制应用到 alert engine / capture 参数。
 
 ### 第 4 层：数据上报
 
-SiteGuard 有两类数据需要上报：
+NetSentry 有两类数据需要上报：
 
 #### 4.1 遥测指标（复用 /api/v1/data/metric）
 
@@ -171,7 +171,7 @@ SiteGuard 有两类数据需要上报：
 
 #### 4.2 流量日志（新增 /api/v1/probe/data）
 
-SiteGuard 的核心数据是结构化流量会话（session_flows、dns_sessions、http_sessions 等），数据量大、schema 固定，不适合用通用 metric/trace 端点。新增专用批量上报端点：
+NetSentry 的核心数据是结构化流量会话（session_flows、dns_sessions、http_sessions 等），数据量大、schema 固定，不适合用通用 metric/trace 端点。新增专用批量上报端点：
 
 ```
 POST /api/v1/probe/data
@@ -203,8 +203,8 @@ Body:
 1. 在 `deepshield.go` 注册路由：`g.POST("/probe/data", a.handleProbeData)`
 2. 新增 `deepshield_probe.go` 实现 `handleProbeData`：
    - 解析 JSON body（支持 gzip/zstd）
-   - 按 table name 分发写入 ClickHouse `siteguard.*` 库
-   - 复用 `Store.insert` 模式，但目标表为 `siteguard.session_flows` 等
+   - 按 table name 分发写入 ClickHouse `netsentry.*` 库
+   - 复用 `Store.insert` 模式，但目标表为 `netsentry.session_flows` 等
 3. ClickHouse 建库：在 Server 初始化时执行 `schema/clickhouse.sql`（已存在）
 
 **Agent 端新增**：`internal/uplink/uplink.go`
@@ -304,9 +304,9 @@ type TeeStore struct {
 | `controller/http/router/agent/deepshield.go` | 新增 `/probe/data` 路由 | 1 行 |
 | `controller/http/router/agent/deepshield_probe.go` | **新文件**：handleProbeData + ClickHouse 写入 | ~150 行 |
 | `controller/http/router/agent/deepshield_lifecycle.go` | `RegisterRequest.Type` 支持 100 | 0（已支持 int） |
-| `controller/http/router/agent/deepshield_clickhouse.go` | 新增 `siteguard.*` 表的 insert 方法 | ~80 行 |
-| `controller/config/config.go` | 新增 `siteguard_database` 配置项 | ~5 行 |
-| `schema/clickhouse.sql` | 复用 SiteGuard 已有 schema | 0（直接导入） |
+| `controller/http/router/agent/deepshield_clickhouse.go` | 新增 `netsentry.*` 表的 insert 方法 | ~80 行 |
+| `controller/config/config.go` | 新增 `netsentry_database` 配置项 | ~5 行 |
+| `schema/clickhouse.sql` | 复用 NetSentry 已有 schema | 0（直接导入） |
 
 ## Agent 端改动清单
 
@@ -334,7 +334,7 @@ pipeline dispatcher
   ├─→ flow snapshot ─→ store.PushFlow()
   │
   ↓ (TeeStore 拦截)
-  ├──→ local ClickHouse (siteguard.* 库)     ← 本地查询、Dashboard
+  ├──→ local ClickHouse (netsentry.* 库)     ← 本地查询、Dashboard
   └──→ uplink batcher ──→ HTTP POST /probe/data  ← 集中存储、跨探针查询
                          HTTP POST /data/metric   ← 指标
                          HTTP POST /data/event    ← 告警 + 健康
@@ -344,7 +344,7 @@ pipeline dispatcher
 
 ```go
 // deepshield-server: controller/trisolaris/vtap/vtap_discovery.go
-const VTAP_TYPE_SITEGUARD = 100  // SiteGuard 网络流量探针
+const VTAP_TYPE_NETSENTRY = 100  // NetSentry 网络流量探针
 ```
 
 此类型不在 DeepFlow 的资源匹配链中（`registerVTapByHost` 等），注册时直接使用 HTTP REST 路径的 `handleRegister`，不走 gRPC 资源匹配。
@@ -354,14 +354,14 @@ const VTAP_TYPE_SITEGUARD = 100  // SiteGuard 网络流量探针
 - **本地优先**：Agent 本地 ClickHouse 始终写入，断网不影响本地分析
 - **uplink 退避**：HTTP 失败时指数退避（1s → 2s → 4s → ... → 60s 上限）
 - **缓冲上限**：uplink batcher 每表最多缓冲 50000 行，溢出时丢弃最旧行并计数
-- **配置缓存**：拉取的配置持久化到 `/var/lib/siteguard/uplink_config.json`，断网时用上次配置
+- **配置缓存**：拉取的配置持久化到 `/var/lib/netsentry/uplink_config.json`，断网时用上次配置
 
 ## 部署步骤
 
 ### Server 端
 
-1. 在 ClickHouse 执行 `schema/clickhouse.sql` 创建 `siteguard` 库
-2. 在 MySQL `api_keys` 表插入 SiteGuard 探针的 API Key
+1. 在 ClickHouse 执行 `schema/clickhouse.sql` 创建 `netsentry` 库
+2. 在 MySQL `api_keys` 表插入 NetSentry 探针的 API Key
 3. 重新编译 deepshield-server（新增 `deepshield_probe.go`）
 4. 部署到服务器
 
@@ -369,7 +369,7 @@ const VTAP_TYPE_SITEGUARD = 100  // SiteGuard 网络流量探针
 
 1. 更新 `config/config.yaml`，填写 `deepshield.server_url` + `api_key`
 2. 重新编译 agent（新增 `internal/uplink/` 包）
-3. 重启 siteguard 服务
+3. 重启 netsentry 服务
 
 ### 验证
 
@@ -387,12 +387,12 @@ curl -H "X-Api-Key: sk-sg-xxx" http://<server>:30417/api/v1/probe/data \
   -d '{"agent_id":42,"org_id":1,"tables":{"alert_logs":[{...}]}}'
 
 # 4. 在 Server 端 ClickHouse 查询
-clickhouse-client -q "SELECT * FROM siteguard.alert_logs WHERE probe_id='test' ORDER BY timestamp DESC LIMIT 10"
+clickhouse-client -q "SELECT * FROM netsentry.alert_logs WHERE probe_id='test' ORDER BY timestamp DESC LIMIT 10"
 ```
 
 ## 后续扩展
 
 - **配置热更新**：Server 主动推送配置变更（通过 long-poll `/agent/remote_exec/poll`）
 - **告警规则下发**：Server 管理告警规则，通过 `/agent/config` 下发给 Agent
-- **多探针联邦**：Server 作为多 SiteGuard 探针的汇聚点，支持跨探针流量关联查询
+- **多探针联邦**：Server 作为多 NetSentry 探针的汇聚点，支持跨探针流量关联查询
 - **PCAP 联邦**：Server 可代理 PCAP 提取请求到指定探针的 `/pcap/extract` 端点

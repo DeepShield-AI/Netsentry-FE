@@ -1,4 +1,4 @@
-// SiteGuard-specific adapter: bridge between the binary `ipc.PacketFrame`
+// NetSentry-specific adapter: bridge between the binary `ipc.PacketFrame`
 // (from Rust capture via SHM) and NetVisor-style `model.Packet`.
 //
 // NetVisor parser was written against `*model.Packet` with stringified IPs
@@ -16,8 +16,8 @@ import (
 	"net"
 	"time"
 
-	"siteguard/probe/agent/internal/ipc"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/ipc"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // FromIPC converts an IPC PacketFrame into a model.Packet without copying

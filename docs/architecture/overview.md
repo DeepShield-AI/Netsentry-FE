@@ -1,4 +1,4 @@
-# SiteGuard Architecture
+# NetSentry Architecture
 
 **Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成；M2 集中管控为目标态设计
 **Last updated**: 2026-07-06
@@ -27,7 +27,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │ 探针节点（单机）                                                  │
 │                                                                    │
 │  ┌──────────────────────────────────────────────────────────┐    │
-│  │ siteguard-capture (Rust)                                   │    │
+│  │ netsentry-capture (Rust)                                   │    │
 │  │   - L2-L4 零拷贝解析 + FNV 流哈希（per-core 流表）         │    │
 │  │   - nDPI 协议分类：master / app / category / ndpi_risk     │    │
 │  │   - 全流量 PCAP 段文件 + .idx 偏移索引（[storage] 开关）   │    │
@@ -35,7 +35,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │          │ SHM ring（FlowSnapshot/Packet）    │ 写盘（storage on）  │
 │          ▼                                    ▼                    │
 │  ┌────────────────────────────┐     ┌───────────────────────────┐ │
-│  │ siteguard-agent (Go) :7080 │     │ /var/lib/siteguard/pcap/  │ │
+│  │ netsentry-agent (Go) :7080 │     │ /var/lib/netsentry/pcap/  │ │
 │  │   - L7 解析 DNS/HTTP/TLS    │     │   cap-w*.pcap(.idx)       │ │
 │  │   - 告警引擎 (Hyperscan)    │ 读  └────────────┬──────────────┘ │
 │  │   - MAZU 异常 / 威胁情报    │◄─── /pcap/* ─────┘                │
@@ -48,7 +48,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  └───────┬─────────────────────────────┬────────────────────────┘ │
 │                                                                    │
 │  ┌────────────────────────────────────────────────────────────┐  │
-│  │ siteguard-watchdog (Go) :7090                               │  │
+│  │ netsentry-watchdog (Go) :7090                               │  │
 │  │   - 监控 capture/agent 进程存活（/proc 扫描 + HTTP 探测）   │  │
 │  │   - 异常自动重启（退避 + 次数限制）                          │  │
 │  │   - 系统资源采集（CPU/内存/磁盘/网卡）+ 告警/持久化         │  │
@@ -72,13 +72,13 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│              SiteGuard Console (浏览器, M2+)                      │
+│              NetSentry Console (浏览器, M2+)                      │
 │           Vue 3 + TS + ECharts，多租户、RBAC、审计               │
 └────────────────────────┬─────────────────────────────────────────┘
                          │ HTTPS + WebSocket (REST/JSON)
                          ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│           SiteGuard Manager (集中控制面, M2+)                    │
+│           NetSentry Manager (集中控制面, M2+)                    │
 │   Go + gRPC + PostgreSQL                                         │
 │   - 探针纳管、配置下发、健康监控                                 │
 │   - 规则中心、威胁情报、ML 模型分发                              │
@@ -93,10 +93,10 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
       │ 批量写/查询        │ 告警流
       ▼                  │
 ┌─────┴──────────────────┴──────────────────────────────────────┐
-│         SiteGuard Probe（10G 探针，每节点）                   │
+│         NetSentry Probe（10G 探针，每节点）                   │
 │                                                                │
 │  ┌────────────────────────────────────────────────────────┐  │
-│  │ siteguard-capture (Rust)                               │  │
+│  │ netsentry-capture (Rust)                               │  │
 │  │   - 抓包：AF_PACKET v3（现）/ AF_XDP (M2+)             │  │
 │  │   - L2-L4 解析 + 流哈希 + nDPI 分类                    │  │
 │  │   - 全流量 PCAP 段文件 + .idx 偏移索引                 │  │
@@ -104,7 +104,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  └─────────────────────┬──────────────────────────────────┘  │
 │                        │ shared memory ring                  │
 │  ┌─────────────────────┴──────────────────────────────────┐  │
-│  │ siteguard-agent (Go)                                   │  │
+│  │ netsentry-agent (Go)                                   │  │
 │  │   - L7 解析 (DNS/HTTP/TLS/HTTP2/QUIC) + 告警引擎      │  │
 │  │   - 因果链分析 + ML 推理 + 进程归因 (/proc)           │  │
 │  │   - NetSentry 哨兵 (16 工具) → DeepShield 大模型          │  │
@@ -114,7 +114,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  └─────────────────────┬──────────────────────────────────┘  │
 │                        │ gRPC (M2+)                           │
 │  ┌─────────────────────┴──────────────────────────────────┐  │
-│  │ siteguard-ml (Python + ONNX Runtime, M2+)              │  │
+│  │ netsentry-ml (Python + ONNX Runtime, M2+)              │  │
 │  │   - 应用分类、异常检测；模型版本由 Manager 推送        │  │
 │  └────────────────────────────────────────────────────────┘  │
 └────────────────────────────────────────────────────────────────┘
@@ -171,7 +171,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 ### ADR-004：fork-style 重建而非 fork-then-evolve NetVisor
 
-**决定**：SiteGuard 是新仓库，从 NetVisor 选择性继承资产，不直接 fork。
+**决定**：NetSentry 是新仓库，从 NetVisor 选择性继承资产，不直接 fork。
 
 **理由**：
 - NetVisor 当前架构 bug 太多（每包 spawn goroutine、每包 sqlite 查告警）
@@ -232,7 +232,7 @@ Rust capture per-core worker（同一批包）
 
 ```
 agent 告警引擎命中
-  → Kafka topic: siteguard.alerts
+  → Kafka topic: netsentry.alerts
   → Manager 告警关联引擎
   → ClickHouse alerts 表 + PostgreSQL alert_state 表
   → WebSocket 推送 Console 实时刷新

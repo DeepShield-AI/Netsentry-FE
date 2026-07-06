@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"siteguard/probe/agent/internal/cache"
+	"netsentry/probe/agent/internal/cache"
 )
 
 func TestRing_CapacityRounding(t *testing.T) {

@@ -1,10 +1,10 @@
--- SiteGuard PostgreSQL schema (M0 草稿)
+-- NetSentry PostgreSQL schema (M0 草稿)
 -- 用途：配置、规则、用户、租户、审计——强一致场景
 --
 -- 流量数据全部走 ClickHouse，本库只放低频写入、强事务性的数据。
 
-CREATE SCHEMA IF NOT EXISTS siteguard;
-SET search_path TO siteguard, public;
+CREATE SCHEMA IF NOT EXISTS netsentry;
+SET search_path TO netsentry, public;
 
 -- ─── 租户 ────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS tenants (

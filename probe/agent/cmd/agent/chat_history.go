@@ -17,7 +17,7 @@ var (
 
 func getChatHistoryDir() string {
 	chatHistoryOnce.Do(func() {
-		chatHistoryDir = filepath.Join(os.TempDir(), "siteguard-chat-history")
+		chatHistoryDir = filepath.Join(os.TempDir(), "netsentry-chat-history")
 		os.MkdirAll(chatHistoryDir, 0755)
 	})
 	return chatHistoryDir

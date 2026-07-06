@@ -431,7 +431,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "siteguard-capture"
+name = "netsentry-capture"
 version = "0.1.0"
 dependencies = [
  "cc",

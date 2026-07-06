@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/internal/store"
-	"siteguard/tool/llm"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/tool/llm"
 )
 
 // ───── Tool executor: runs tool calls against local queries ──────────────
@@ -23,7 +23,7 @@ import (
 type pcapToolsConfig struct {
 	PcapDir     string // PCAP segment directory
 	TsharkBin   string // path to tshark binary
-	FlowfeatBin string // path to siteguard-flowfeat binary
+	FlowfeatBin string // path to netsentry-flowfeat binary
 	ZeekBin     string // path to zeek binary
 	ZeekScripts string // default zeek scripts dir
 }
@@ -273,7 +273,7 @@ func (te *toolExecutor) getTopTalkers(args map[string]any) string {
 
 	query := fmt.Sprintf(
 		`SELECT %s AS val, count() AS cnt, sum(bytes_count) AS total_bytes
-		 FROM siteguard.session_flows
+		 FROM netsentry.session_flows
 		 WHERE timestamp >= '%s' AND timestamp <= '%s'
 		   AND tenant_id = '%s'
 		 GROUP BY val ORDER BY cnt DESC LIMIT %d`,
@@ -447,7 +447,7 @@ func (te *toolExecutor) analyzeTshark(args map[string]any) string {
 
 func (te *toolExecutor) analyzeFlowfeat(args map[string]any) string {
 	if te.pcap.FlowfeatBin == "" {
-		return `{"error":"siteguard-flowfeat 未配置"}`
+		return `{"error":"netsentry-flowfeat 未配置"}`
 	}
 	pcapFile, err := te.resolvePcapFile(llm.StringArg(args, "pcap_file", ""))
 	if err != nil {
@@ -653,7 +653,7 @@ func (te *toolExecutor) listTables(args map[string]any) string {
 	if table != "" {
 		// Return columns for a specific table
 		rows, err := te.chQuery.RawQuery(ctx,
-			fmt.Sprintf("DESCRIBE TABLE siteguard.%s", table), 200)
+			fmt.Sprintf("DESCRIBE TABLE netsentry.%s", table), 200)
 		if err != nil {
 			return fmt.Sprintf(`{"error":"查询表结构失败: %s"}`, err.Error())
 		}
@@ -666,12 +666,12 @@ func (te *toolExecutor) listTables(args map[string]any) string {
 
 	// List all tables with row counts
 	rows, err := te.chQuery.RawQuery(ctx,
-		"SELECT name, total_rows, total_bytes FROM system.tables WHERE database = 'siteguard' ORDER BY name", 100)
+		"SELECT name, total_rows, total_bytes FROM system.tables WHERE database = 'netsentry' ORDER BY name", 100)
 	if err != nil {
 		return fmt.Sprintf(`{"error":"查询表列表失败: %s"}`, err.Error())
 	}
 	result, _ := json.Marshal(map[string]any{
-		"database": "siteguard",
+		"database": "netsentry",
 		"tables":   rows,
 	})
 	return string(result)
@@ -753,7 +753,7 @@ func (te *toolExecutor) executeCode(args map[string]any) string {
 	input := llm.StringArg(args, "input", "")
 
 	// Create temp script file
-	tmpFile, err := os.CreateTemp("", "siteguard-code-*.py")
+	tmpFile, err := os.CreateTemp("", "netsentry-code-*.py")
 	if err != nil {
 		return fmt.Sprintf(`{"error":"创建临时文件失败: %s"}`, err.Error())
 	}

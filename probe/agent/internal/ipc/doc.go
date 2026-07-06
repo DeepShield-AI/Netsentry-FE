@@ -2,7 +2,7 @@
 //
 // 数据通路（M1 已实现）：
 //
-//	Rust capture worker N  ──写──►  /dev/shm/siteguard/cap-wN.ring  ──读──►  Go agent
+//	Rust capture worker N  ──写──►  /dev/shm/netsentry/cap-wN.ring  ──读──►  Go agent
 //
 // 关键类型：
 //   - Ring        : 单个 SHM SPSC ring 的低层读端（mmap + atomic）
@@ -15,7 +15,7 @@
 //
 // 用法示例：
 //
-//	r := ipc.New(ipc.Config{ShmDir: "/dev/shm/siteguard"}, myHandler)
+//	r := ipc.New(ipc.Config{ShmDir: "/dev/shm/netsentry"}, myHandler)
 //	ctx, cancel := context.WithCancel(context.Background())
 //	go func() { _ = r.Start(ctx) }()
 //	// ... cancel() to stop

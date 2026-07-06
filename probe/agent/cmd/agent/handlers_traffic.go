@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"siteguard/probe/agent/internal/anomaly/mazu"
-	"siteguard/probe/agent/internal/intel"
-	"siteguard/probe/agent/internal/trafficstats"
+	"netsentry/probe/agent/internal/anomaly/mazu"
+	"netsentry/probe/agent/internal/intel"
+	"netsentry/probe/agent/internal/trafficstats"
 )
 
 func trafficTopDomainsHandler(agg *trafficstats.Aggregator) http.HandlerFunc {

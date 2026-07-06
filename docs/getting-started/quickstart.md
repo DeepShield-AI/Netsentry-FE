@@ -1,6 +1,6 @@
 # 快速开始
 
-本指南带你在 5 分钟内完成 SiteGuard 的首次部署和基本验证。
+本指南带你在 5 分钟内完成 NetSentry 的首次部署和基本验证。
 
 ## 前提条件
 
@@ -11,7 +11,7 @@
 ## 一键部署
 
 ```bash
-git clone <repo-url> SiteGuard && cd SiteGuard
+git clone <repo-url> NetSentry && cd NetSentry
 sudo bash install.sh --yes
 ```
 

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // TLSFeature is the compact representation of a TLS session.

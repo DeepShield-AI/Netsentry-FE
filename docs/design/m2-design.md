@@ -41,7 +41,7 @@
                             │  AF_PACKET v3 + PACKET_FANOUT
                             ▼
   ┌──────────────────────────────────────────────────────────────┐
-  │ SiteGuard Capture (Rust)                                       │
+  │ NetSentry Capture (Rust)                                       │
   │   • L2-L4 零拷贝解析 + FNV 流哈希(flow_hash) + per-core 流表   │
   │   • nDPI 协议分类：master / app / category / ndpi_risk         │
   │   • 全流量 PCAP 段文件 cap-w*.pcap  + .idx 偏移索引（可选开关）│
@@ -49,7 +49,7 @@
          │ SHM ring（FlowSnapshot/Packet）       │ 写盘（[storage].enabled）
          ▼                                       ▼
   ┌────────────────────────────┐      ┌──────────────────────────────┐
-  │ SiteGuard Agent (Go) :7080 │      │ /var/lib/siteguard/pcap/     │
+  │ NetSentry Agent (Go) :7080 │      │ /var/lib/netsentry/pcap/     │
   │   • L7 解析 / 告警 / 异常   │ 读   │   cap-w{id}-{ms}.pcap(.idx)  │
   │   • 批量写 / 查询 ClickHouse│◄──── │   每包 32B 定长索引记录       │
   │   • /history/hunt 字段检索  │/pcap/*   {flow_hash,offset,ts,len} │

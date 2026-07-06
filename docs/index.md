@@ -1,4 +1,4 @@
-# SiteGuard 文档
+# NetSentry 文档
 
 <div class="grid cards" markdown>
 
@@ -40,7 +40,7 @@
 
 ## 项目概览
 
-**SiteGuard** 是一个面向 10 Gbps 国产化商业 NDR（网络检测与响应）产品，具备：
+**NetSentry** 是一个面向 10 Gbps 国产化商业 NDR（网络检测与响应）产品，具备：
 
 - **高性能抓包**：Rust AF_PACKET v3 + nDPI 协议识别
 - **全流量存储**：PCAP 段文件 + .idx 偏移索引 + 多机联邦提取
@@ -70,9 +70,9 @@ watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
 
 | 组件 | 端口 | 职责 |
 |------|------|------|
-| `siteguard-capture` | SHM IPC | 高速抓包 + nDPI + PCAP 写盘 |
-| `siteguard-agent` | `:7080` | L7 解析 + 告警 + NetSentry 网络智能哨兵 + ClickHouse + REST API + Dashboard |
-| `siteguard-watchdog` | `:7090` | 进程监控 + 自动重启 + 健康持久化 |
+| `netsentry-capture` | SHM IPC | 高速抓包 + nDPI + PCAP 写盘 |
+| `netsentry-agent` | `:7080` | L7 解析 + 告警 + NetSentry 网络智能哨兵 + ClickHouse + REST API + Dashboard |
+| `netsentry-watchdog` | `:7090` | 进程监控 + 自动重启 + 健康持久化 |
 
 ## 文档结构
 

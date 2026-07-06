@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"siteguard/probe/agent/internal/uplink"
+	"netsentry/probe/agent/internal/uplink"
 )
 
 // Enricher asynchronously queries the DeepShield Server's intel lookup API

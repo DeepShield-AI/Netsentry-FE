@@ -61,7 +61,7 @@ type AgentConfig struct {
 	// All extractor hyperparameters are configurable here.
 	Flowfeat struct {
 		Enabled         bool   `yaml:"enabled"`               // off by default (needs the built binary + ClickHouse)
-		BinPath         string `yaml:"bin_path"`              // path to the siteguard-flowfeat binary; empty disables
+		BinPath         string `yaml:"bin_path"`              // path to the netsentry-flowfeat binary; empty disables
 		IntervalSeconds int    `yaml:"interval_seconds"`      // full-batch cadence
 		WorkDir         string `yaml:"work_dir"`              // scratch dir for per-segment conn.log + processed-state file
 		MaxSegsPerTick  int    `yaml:"max_segments_per_tick"` // 0 = process every new sealed segment each tick
@@ -72,7 +72,7 @@ type AgentConfig struct {
 	} `yaml:"flowfeat"`
 
 	// ML controls the inference client that sends flow feature vectors to
-	// the siteguard-ml service (Python FastAPI + ONNX Runtime).
+	// the netsentry-ml service (Python FastAPI + ONNX Runtime).
 	ML struct {
 		Enabled        bool   `yaml:"enabled"`
 		Endpoint       string `yaml:"endpoint"`         // e.g. "http://127.0.0.1:8500"
@@ -215,18 +215,18 @@ func DefaultAgentConfig() AgentConfig {
 	c.Agent.ProbeID = "" // resolved to probe-<hostname> at use site
 	c.Agent.LogLevel = "info"
 
-	c.IPC.ShmDir = "/dev/shm/siteguard"
+	c.IPC.ShmDir = "/dev/shm/netsentry"
 	c.IPC.PollIdleUs = 100
 	c.IPC.RescanIntervalS = 5
 
-	c.PCAP.Dir = "/var/lib/siteguard/pcap"
+	c.PCAP.Dir = "/var/lib/netsentry/pcap"
 	c.PCAP.MaxExtractMB = 200
 	c.PCAP.RetentionDays = 3
 
 	c.Flowfeat.Enabled = false
 	c.Flowfeat.BinPath = ""
 	c.Flowfeat.IntervalSeconds = 300
-	c.Flowfeat.WorkDir = "/var/lib/siteguard/flowfeat"
+	c.Flowfeat.WorkDir = "/var/lib/netsentry/flowfeat"
 	c.Flowfeat.MaxSegsPerTick = 0
 	c.Flowfeat.UDPTimeoutS = 30
 	c.Flowfeat.ConnTimeoutS = 3600
@@ -276,7 +276,7 @@ func DefaultAgentConfig() AgentConfig {
 
 	c.Store.L2Frames = true
 	c.Store.ClickHouse.Endpoint = "tcp://127.0.0.1:9000"
-	c.Store.ClickHouse.Database = "siteguard"
+	c.Store.ClickHouse.Database = "netsentry"
 	c.Store.ClickHouse.Username = "default"
 	c.Store.ClickHouse.Password = ""
 	c.Store.ClickHouse.QueueCap = 4096
@@ -503,7 +503,7 @@ func (c AgentConfig) dsn() string {
 	}
 	db := c.Store.ClickHouse.Database
 	if db == "" {
-		db = "siteguard"
+		db = "netsentry"
 	}
 	pass := url.QueryEscape(c.Store.ClickHouse.Password)
 	return fmt.Sprintf("clickhouse://%s:%s@%s/%s", url.QueryEscape(user), pass, hostport, db)

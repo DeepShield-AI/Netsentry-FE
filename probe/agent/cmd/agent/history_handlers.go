@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"siteguard/probe/agent/internal/store"
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // parseTxQuery extracts shared filter/pagination params from the URL.

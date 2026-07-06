@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"siteguard/probe/agent/internal/vpndetect"
+	"netsentry/probe/agent/internal/vpndetect"
 )
 
 // Global VPN detector instance, set during startup.

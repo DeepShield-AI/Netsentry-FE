@@ -1,4 +1,4 @@
-# SiteGuard Roadmap
+# NetSentry Roadmap
 
 **目标**：10 Gbps 国产化商业 NDR 产品，18 个月内 GA。
 
@@ -14,12 +14,12 @@
 **收尾 NetVisor v1.5，作为开发热身和现金流支持。**
 
 - [x] 立项书 + 团队组建
-- [x] SiteGuard monorepo 骨架（v0.0.1 skeleton）
+- [x] NetSentry monorepo 骨架（v0.0.1 skeleton）
 - [ ] NetVisor 架构 bug 修复（每包 goroutine、SQLite 写、告警 SQL）
 - [ ] NetVisor C++ 中间层删除，Go 重写 split/pcap_parser
-- [ ] NetVisor 测试 fixture 抢救到 SiteGuard tests/
+- [ ] NetVisor 测试 fixture 抢救到 NetSentry tests/
 
-**交付**：NetVisor v1.5（开源版） + SiteGuard 仓库基础
+**交付**：NetVisor v1.5（开源版） + NetSentry 仓库基础
 
 ---
 
@@ -133,7 +133,7 @@
 - [ ] Ansible Playbooks（裸机）
 - [ ] 一键安装包（rpm/deb）
 
-**交付**：SiteGuard 1.0 GA + 商业 License + 销售套件
+**交付**：NetSentry 1.0 GA + 商业 License + 销售套件
 
 ---
 
@@ -146,7 +146,7 @@
 - [ ] 飞腾 / 海光 国产 CPU 第二批适配
 - [ ] 国产智能网卡评估（华为 SP6xx、中科驭数）
 
-**交付**：SiteGuard 1.5 + 大客户付费版
+**交付**：NetSentry 1.5 + 大客户付费版
 
 ---
 
@@ -157,7 +157,7 @@
 - [ ] 公有云 SaaS 形态 Beta
 - [ ] 与第三方 EDR/HIDS 数据融合
 
-**交付**：SiteGuard 2.0 + SaaS Beta
+**交付**：NetSentry 2.0 + SaaS Beta
 
 ---
 

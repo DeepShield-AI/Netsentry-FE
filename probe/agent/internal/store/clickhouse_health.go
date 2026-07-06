@@ -58,7 +58,7 @@ func (ch *ClickHouse) InsertProbeHealthRaw(ctx context.Context, tenantID, probeI
 }
 
 func (ch *ClickHouse) insertHealthRow(ctx context.Context, tenantID, probeID string, row HealthRow) error {
-	batch, err := ch.conn.PrepareBatch(ctx, `INSERT INTO siteguard.probe_health (
+	batch, err := ch.conn.PrepareBatch(ctx, `INSERT INTO netsentry.probe_health (
 		tenant_id, probe_id, timestamp, status,
 		capture_alive, rx_packets, rx_bytes, parse_errors,
 		ipc_pushed, ipc_drops, flow_count,
@@ -118,7 +118,7 @@ func (ch *ClickHouse) QueryProbeHealth(ctx context.Context, since, until string)
 			agent_alive, store_pushed, store_dropped, store_inserted, store_batch_fail, alerts_emitted,
 			cpu_percent, mem_used_bytes, mem_total_bytes, disk_free_bytes, disk_total_bytes,
 			iface_link_up, iface_rx_errors, iface_tx_errors
-		FROM siteguard.probe_health
+		FROM netsentry.probe_health
 		WHERE tenant_id = $1 AND probe_id = $2
 		  AND timestamp >= $3 AND timestamp <= $4
 		ORDER BY timestamp
@@ -181,12 +181,12 @@ type TableSizeInfo struct {
 	Parts uint64
 }
 
-// TableSizes returns row counts and byte sizes for all siteguard.* tables.
+// TableSizes returns row counts and byte sizes for all netsentry.* tables.
 func (ch *ClickHouse) TableSizes(ctx context.Context) ([]TableSizeInfo, error) {
 	rows, err := ch.conn.Query(ctx, `
 		SELECT table, sum(rows), sum(bytes), count()
 		FROM system.parts
-		WHERE database = 'siteguard' AND active = 1
+		WHERE database = 'netsentry' AND active = 1
 		GROUP BY table
 		ORDER BY table`)
 	if err != nil {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
-	"siteguard/probe/agent/internal/causal"
+	"netsentry/probe/agent/internal/causal"
 )
 
 // causalChainHandler returns the causal chain (DAG) starting from a given

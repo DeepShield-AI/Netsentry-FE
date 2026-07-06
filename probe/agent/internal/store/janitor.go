@@ -41,7 +41,7 @@ func (c *ClickHouse) PruneToMaxRows(ctx context.Context, table, tsCol string, ma
 	// is surplus. If the OFFSET lands past the end, there's nothing to do.
 	var cutoff time.Time
 	q := fmt.Sprintf(
-		"SELECT %s FROM siteguard.%s WHERE tenant_id = ? AND probe_id = ? "+
+		"SELECT %s FROM netsentry.%s WHERE tenant_id = ? AND probe_id = ? "+
 			"ORDER BY %s DESC LIMIT 1 OFFSET ?",
 		tsCol, table, tsCol,
 	)
@@ -51,7 +51,7 @@ func (c *ClickHouse) PruneToMaxRows(ctx context.Context, table, tsCol string, ma
 		return false, nil
 	}
 	del := fmt.Sprintf(
-		"ALTER TABLE siteguard.%s DELETE WHERE tenant_id = ? AND probe_id = ? AND %s < ?",
+		"ALTER TABLE netsentry.%s DELETE WHERE tenant_id = ? AND probe_id = ? AND %s < ?",
 		table, tsCol,
 	)
 	if err := c.conn.Exec(ctx, del, c.cfg.TenantID, c.cfg.ProbeID, cutoff); err != nil {

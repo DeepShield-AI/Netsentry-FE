@@ -9,7 +9,7 @@
 //!
 //! This test locks down the offset so the bug cannot silently return.
 
-use siteguard_capture::afpacket::{BLOCK_STATUS_OFFSET, _runtime_block_status_offset};
+use netsentry_capture::afpacket::{BLOCK_STATUS_OFFSET, _runtime_block_status_offset};
 
 #[test]
 fn block_status_offset_const_matches_runtime() {

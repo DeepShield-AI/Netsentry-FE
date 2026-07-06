@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/internal/manifest"
-	"siteguard/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/manifest"
+	"netsentry/probe/agent/internal/store"
 )
 
 // pcapManifestHandler returns the segment manifest: all tracked segments with
@@ -296,7 +296,7 @@ func querySessionIndex(ctx context.Context, ch *store.ClickHouse, p sessionIndex
 			any(app_proto) AS app_proto,
 			any(category) AS category,
 			any(direction) AS direction
-		FROM siteguard.session_flows
+		FROM netsentry.session_flows
 		` + where + `
 		GROUP BY flow_hash
 		ORDER BY first_pkt_ts DESC

@@ -1,4 +1,4 @@
-// Thin fetch wrapper around the SiteGuard probe agent's HTTP API.
+// Thin fetch wrapper around the NetSentry probe agent's HTTP API.
 //
 // Base path is configurable via `VITE_AGENT_BASE`. Defaults:
 //   - dev:  '/api'      (Vite proxies /api/* → http://127.0.0.1:7080)

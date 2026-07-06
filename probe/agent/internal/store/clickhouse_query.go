@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // TxQuery filters and pagination for QueryDNSTx / QueryHTTPTx.
@@ -54,14 +54,14 @@ func (c *ClickHouse) QueryDNSTx(ctx context.Context, q TxQuery) ([]*model.DNSTra
 	// total count first (cheap with the (tenant,probe,query_ts) primary key)
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.dns_transactions "+where, args...,
+		"SELECT count() FROM netsentry.dns_transactions "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("dns_tx count: %w", err)
 	}
 
 	rowsQ := "SELECT query_ts, response_ts, latency_ms, client_ip, server_ip, server_port, " +
 		"txid, domain, query_type, rcode, rcode_text, response_ips, timeout, process_pid, process_name " +
-		"FROM siteguard.dns_transactions " + where +
+		"FROM netsentry.dns_transactions " + where +
 		" ORDER BY query_ts DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -110,7 +110,7 @@ func (c *ClickHouse) QueryHTTPTx(ctx context.Context, q TxQuery) ([]*model.HTTPT
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.http_transactions "+where, args...,
+		"SELECT count() FROM netsentry.http_transactions "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("http_tx count: %w", err)
 	}
@@ -118,7 +118,7 @@ func (c *ClickHouse) QueryHTTPTx(ctx context.Context, q TxQuery) ([]*model.HTTPT
 	rowsQ := "SELECT request_ts, response_ts, latency_ms, client_ip, server_ip, server_port, " +
 		"method, host, path, user_agent, status_code, response_content_type, " +
 		"request_size, response_size, timeout, process_pid, process_name " +
-		"FROM siteguard.http_transactions " + where +
+		"FROM netsentry.http_transactions " + where +
 		" ORDER BY request_ts DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -280,7 +280,7 @@ func (c *ClickHouse) QueryL2Frames(ctx context.Context, q L2Query) ([]*model.Flo
 
 	var total uint64
 	if err := c.conn.QueryRow(ctx,
-		"SELECT count() FROM siteguard.l2_frames "+where, args...,
+		"SELECT count() FROM netsentry.l2_frames "+where, args...,
 	).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("l2_frames count: %w", err)
 	}
@@ -289,7 +289,7 @@ func (c *ClickHouse) QueryL2Frames(ctx context.Context, q L2Query) ([]*model.Flo
 		"l2_proto, vlan_id, vlan_depth, is_broadcast, is_multicast, has_l3, " +
 		"l3_proto, icmpv6_type, ipv6_ext_mask, src_ip, dst_ip, src_port, dst_port, " +
 		"protocol, packet_count, bytes_count, session_type, media " +
-		"FROM siteguard.l2_frames " + where +
+		"FROM netsentry.l2_frames " + where +
 		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
 
@@ -374,15 +374,15 @@ func (c *ClickHouse) QueryL2Stats(ctx context.Context, q L2Query) (*L2Stats, err
 			"countIf(is_broadcast = 1), countIf(is_multicast = 1), "+
 			"countIf(vlan_id > 0), countIf(l2_proto IN (1, 2)), "+
 			"uniqExactIf(vlan_id, vlan_id > 0) "+
-			"FROM siteguard.l2_frames "+where,
+			"FROM netsentry.l2_frames "+where,
 		args...,
 	).Scan(&out.Total, &out.Broadcast, &out.Multicast, &out.Vlan, &out.Arp, &out.UniqueVlan); err != nil {
 		return nil, fmt.Errorf("l2_stats kpis: %w", err)
 	}
 
 	// 2) Unique MAC across src+dst (separate scan: arrayJoin would skew #1).
-	macUnion := "SELECT src_mac AS mac FROM siteguard.l2_frames " + where +
-		" UNION ALL SELECT dst_mac AS mac FROM siteguard.l2_frames " + where
+	macUnion := "SELECT src_mac AS mac FROM netsentry.l2_frames " + where +
+		" UNION ALL SELECT dst_mac AS mac FROM netsentry.l2_frames " + where
 	macArgs := append(append([]any{}, args...), args...)
 	if err := c.conn.QueryRow(ctx,
 		"SELECT uniqExact(mac) FROM ("+macUnion+") WHERE mac != ''", macArgs...,
@@ -392,7 +392,7 @@ func (c *ClickHouse) QueryL2Stats(ctx context.Context, q L2Query) (*L2Stats, err
 
 	// 3) L2 protocol distribution (pie).
 	protoRows, err := c.conn.Query(ctx,
-		"SELECT l2_proto, count() AS c FROM siteguard.l2_frames "+where+
+		"SELECT l2_proto, count() AS c FROM netsentry.l2_frames "+where+
 			" GROUP BY l2_proto ORDER BY c DESC", args...,
 	)
 	if err != nil {
@@ -436,7 +436,7 @@ func (c *ClickHouse) QueryL2Stats(ctx context.Context, q L2Query) (*L2Stats, err
 
 	// 5) Link-medium distribution (ethernet/wifi/cellular/...).
 	mediaRows, err := c.conn.Query(ctx,
-		"SELECT media, count() AS c FROM siteguard.l2_frames "+where+
+		"SELECT media, count() AS c FROM netsentry.l2_frames "+where+
 			" GROUP BY media ORDER BY c DESC", args...,
 	)
 	if err != nil {
@@ -504,7 +504,7 @@ func (c *ClickHouse) QueryL2Timeseries(ctx context.Context, q L2Query, bucketSec
 		"SELECT toStartOfInterval(timestamp, INTERVAL %d second) AS b, "+
 			"count(), sum(bytes_count), countIf(is_broadcast = 1), "+
 			"countIf(is_multicast = 1), countIf(l2_proto IN (1, 2)) "+
-			"FROM siteguard.l2_frames %s GROUP BY b ORDER BY b",
+			"FROM netsentry.l2_frames %s GROUP BY b ORDER BY b",
 		bucketSec, where,
 	)
 	rows, err := c.conn.Query(ctx, qstr, args...)
@@ -554,7 +554,7 @@ func (c *ClickHouse) QueryL2Conversations(ctx context.Context, q L2Query, limit 
 	where += " AND src_mac != '' AND dst_mac != ''"
 	qstr := "SELECT least(src_mac, dst_mac) AS a, greatest(src_mac, dst_mac) AS b, " +
 		"count() AS c, sum(bytes_count), max(timestamp) " +
-		"FROM siteguard.l2_frames " + where +
+		"FROM netsentry.l2_frames " + where +
 		" GROUP BY a, b ORDER BY c DESC LIMIT ?"
 	args = append(args, limit)
 
@@ -652,7 +652,7 @@ func (c *ClickHouse) TxInsights(ctx context.Context, window time.Duration) (*Ins
 		   coalesce(quantileIf(0.95)(latency_ms, timeout = 0), 0),
 		   coalesce(quantileIf(0.99)(latency_ms, timeout = 0), 0),
 		   coalesce(avgIf(latency_ms, timeout = 0), 0)
-		 FROM siteguard.dns_transactions
+		 FROM netsentry.dns_transactions
 		 WHERE tenant_id = ? AND probe_id = ? AND query_ts >= ?`,
 		tID, pID, since,
 	).Scan(
@@ -676,7 +676,7 @@ func (c *ClickHouse) TxInsights(ctx context.Context, window time.Duration) (*Ins
 		   coalesce(quantileIf(0.95)(latency_ms, timeout = 0), 0),
 		   coalesce(quantileIf(0.99)(latency_ms, timeout = 0), 0),
 		   coalesce(avgIf(latency_ms, timeout = 0), 0)
-		 FROM siteguard.http_transactions
+		 FROM netsentry.http_transactions
 		 WHERE tenant_id = ? AND probe_id = ? AND request_ts >= ?`,
 		tID, pID, since,
 	).Scan(
@@ -692,7 +692,7 @@ func (c *ClickHouse) TxInsights(ctx context.Context, window time.Duration) (*Ins
 	// ── slowest domains (DNS) ──────────────────────────────────────────
 	if rows, err := c.conn.Query(ctx,
 		`SELECT domain, quantile(0.95)(latency_ms) AS p95, count() AS cnt
-		 FROM siteguard.dns_transactions
+		 FROM netsentry.dns_transactions
 		 WHERE tenant_id = ? AND probe_id = ? AND query_ts >= ?
 		   AND timeout = 0 AND domain != ''
 		 GROUP BY domain HAVING cnt >= 2
@@ -711,7 +711,7 @@ func (c *ClickHouse) TxInsights(ctx context.Context, window time.Duration) (*Ins
 	// ── slowest hosts (HTTP) ───────────────────────────────────────────
 	if rows, err := c.conn.Query(ctx,
 		`SELECT host, quantile(0.95)(latency_ms) AS p95, count() AS cnt
-		 FROM siteguard.http_transactions
+		 FROM netsentry.http_transactions
 		 WHERE tenant_id = ? AND probe_id = ? AND request_ts >= ?
 		   AND timeout = 0 AND host != ''
 		 GROUP BY host HAVING cnt >= 2
@@ -733,7 +733,7 @@ func (c *ClickHouse) TxInsights(ctx context.Context, window time.Duration) (*Ins
 		        countIf(status_code >= 400) AS errs,
 		        count() AS total,
 		        max(if(status_code >= 400, status_code, toUInt16(0))) AS worst
-		 FROM siteguard.http_transactions
+		 FROM netsentry.http_transactions
 		 WHERE tenant_id = ? AND probe_id = ? AND request_ts >= ?
 		   AND timeout = 0 AND host != ''
 		 GROUP BY host HAVING errs > 0
@@ -799,7 +799,7 @@ func (c *ClickHouse) QueryOverviewStats(ctx context.Context, window time.Duratio
 		   uniqExact(dst_port)           AS uport,
 		   count()                       AS total,
 		   countIf(app_proto != '')      AS classified
-		 FROM siteguard.session_flows
+		 FROM netsentry.session_flows
 		 WHERE tenant_id = ? AND probe_id = ? AND timestamp >= ?`,
 		tID, pID, since,
 	).Scan(

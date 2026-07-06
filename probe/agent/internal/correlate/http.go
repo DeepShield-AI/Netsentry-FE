@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"siteguard/probe/agent/pkg/model"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // HTTPCorrelator pairs HTTP/1.x requests with responses by FIFO order

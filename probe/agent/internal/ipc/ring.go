@@ -174,7 +174,7 @@ func (r *Ring) advance() {
 //
 // SAFETY: mmap is page-aligned, our offsets (64/128/192) are 8-byte aligned,
 // satisfying sync/atomic's 64-bit alignment requirement on all Linux targets
-// SiteGuard supports (x86_64, arm64).
+// NetSentry supports (x86_64, arm64).
 
 func writeIdxPtr(mmap []byte) *uint64 {
 	return (*uint64)(unsafe.Pointer(&mmap[RingHdrOffWriteIdx]))

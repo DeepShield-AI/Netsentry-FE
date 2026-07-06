@@ -1,4 +1,4 @@
-module siteguard/probe/agent
+module netsentry/probe/agent
 
 go 1.24.1
 

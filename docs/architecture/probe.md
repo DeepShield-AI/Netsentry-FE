@@ -1,14 +1,14 @@
 # probe/
 
-**SiteGuard 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态。
+**NetSentry 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态。
 
 ## 组件
 
 | 进程 | 语言 | 路径 | 端口 | 状态 |
 |---|---|---|---|---|
-| `siteguard-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（AF_PACKET v3 + nDPI） |
-| `siteguard-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（NetSentry 网络智能哨兵 + 130+ 视图组件） |
-| `siteguard-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 健康持久化 + 自动重启） |
+| `netsentry-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（AF_PACKET v3 + nDPI） |
+| `netsentry-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（NetSentry 网络智能哨兵 + 130+ 视图组件） |
+| `netsentry-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 健康持久化 + 自动重启） |
 | shared | Go | `shared/` | — | 公共库：统一配置加载 + 日志轮转 |
 | dashboard | Vue 3 | `dashboard/` | 由 agent 在 `/ui/` 托管 | ✅ 可运行 |
 | flowfeat | C++ | `flowfeat/` | CLI 工具 | ✅ 可运行 |

@@ -99,7 +99,7 @@ Zeek 的 conn.log = Session，http.log = Transaction，files.log = Object，这�
 ### 1.1 当前实现
 
 ```
-/var/lib/siteguard/pcap/
+/var/lib/netsentry/pcap/
 ├── cap-w0-1718000000000.pcap          # 已封口段
 ├── cap-w0-1718000000000.pcap.idx      # 五元组偏移索引
 ├── cap-w1-1718000300000.pcap.active   # 正在写入
@@ -142,7 +142,7 @@ Zeek 的 conn.log = Session，http.log = Transaction，files.log = Object，这�
 ## 3. 目录结构
 
 ```
-/var/lib/siteguard/pcap/
+/var/lib/netsentry/pcap/
 ├── manifest.db                        # SQLite 段清单（轻量、单文件、事务安全）
 ├── active/                            # 正在写入的段（worker 独占）
 │   ├── w0-current.pcap
@@ -289,7 +289,7 @@ Session = 一个完整的网络会话（五元组 + 时间生命周期）
 
 ```sql
 -- ClickHouse（有 CH 时用，支持大规模分析）
-CREATE TABLE IF NOT EXISTS siteguard.sessions (
+CREATE TABLE IF NOT EXISTS netsentry.sessions (
     tenant_id      LowCardinality(String),
     probe_id       LowCardinality(String),
     session_id     UInt64,              -- FNV-1a(5-tuple + first_ts)
@@ -583,7 +583,7 @@ LIMIT 20
 ```yaml
 pcap:
   enabled: true
-  dir: "/var/lib/siteguard/pcap"
+  dir: "/var/lib/netsentry/pcap"
   max_disk_mb: 4096
   retention_seconds: 0         # 0=仅按容量回收
   segment_mb: 256
@@ -608,7 +608,7 @@ pcap:
 当 ClickHouse 可用时，manifest 可同步到 CH 便于 Dashboard 复杂查询：
 
 ```sql
-CREATE TABLE IF NOT EXISTS siteguard.pcap_segments (
+CREATE TABLE IF NOT EXISTS netsentry.pcap_segments (
     tenant_id    LowCardinality(String),
     probe_id     LowCardinality(String),
     segment_id   UInt64,
@@ -821,7 +821,7 @@ peers:
 ```sql
 -- 查找覆盖 [since, until] 时间范围的所有段（跨全部探针）
 SELECT segment_id, probe_id, name, path, store_node, ts_start, ts_end
-FROM siteguard.pcap_segments
+FROM netsentry.pcap_segments
 WHERE tenant_id = ?
   AND ts_end >= toDateTime(since_ns / 1e9)
   AND ts_start <= toDateTime(until_ns / 1e9)

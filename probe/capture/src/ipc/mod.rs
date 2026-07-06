@@ -4,7 +4,7 @@
 //! - `ring`: mmap + atomic 双索引 SPSC 实现
 //!
 //! 一个 capture worker 持有一个 `IpcWriter`；agent 端一个 reader goroutine
-//! 对应一个文件 `/dev/shm/siteguard/cap-w{N}.ring`。
+//! 对应一个文件 `/dev/shm/netsentry/cap-w{N}.ring`。
 
 pub mod ring;
 pub mod wire;

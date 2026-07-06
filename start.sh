@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SiteGuard — 系统唯一启动脚本
+# NetSentry — 系统唯一启动脚本
 #
 # 读取统一配置文件 config/config.yaml（Single Source of Truth），
 # 编译并启动整套探针（capture + agent + watchdog + dashboard）。
@@ -66,10 +66,10 @@ CAPTURE_BIN="$(_yaml_get "$CONFIG" '^  bin_path:' | head -1)"
 IFACE="${IFACE:-eth0}"
 LISTEN="${LISTEN:-:7080}"
 WATCHDOG_LISTEN="${WATCHDOG_LISTEN:-:7090}"
-SHM_DIR="${SHM_DIR:-/dev/shm/siteguard}"
-PCAP_DIR="${PCAP_DIR:-/var/lib/siteguard/pcap}"
+SHM_DIR="${SHM_DIR:-/dev/shm/netsentry}"
+PCAP_DIR="${PCAP_DIR:-/var/lib/netsentry/pcap}"
 PCAP_ENABLED="${PCAP_ENABLED:-true}"
-CH_DB="${CH_DB:-siteguard}"
+CH_DB="${CH_DB:-netsentry}"
 CH_USER="${CH_USER:-default}"
 LOG_DIR="${LOG_DIR:-$REPO_ROOT/log}"
 LOG_LEVEL="${LOG_LEVEL:-info}"
@@ -107,7 +107,7 @@ if [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
-CAP_CFG="/tmp/siteguard-capture.toml"
+CAP_CFG="/tmp/netsentry-capture.toml"
 # 运行期产物（编译出的 agent 二进制）单独放 .run/，不污染 log/。
 RUN_DIR="${RUN_DIR:-$REPO_ROOT/.run}"
 DIST_DIR="$PROBE_DIR/dashboard/dist"
@@ -144,10 +144,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # 入场前清掉残留，避免端口/SHM 占用
-pkill -f 'siteguard-capture' 2>/dev/null || true
-pkill -f 'siteguard-agent'   2>/dev/null || true   # 进程名形式
-pkill -f 'siteguard/agent'   2>/dev/null || true   # 路径形式（本脚本构建产物）
-pkill -f 'siteguard/watchdog' 2>/dev/null || true
+pkill -f 'netsentry-capture' 2>/dev/null || true
+pkill -f 'netsentry-agent'   2>/dev/null || true   # 进程名形式
+pkill -f 'netsentry/agent'   2>/dev/null || true   # 路径形式（本脚本构建产物）
+pkill -f 'netsentry/watchdog' 2>/dev/null || true
 sleep 0.3
 
 # 强制释放监听端口（防止旧实例仍占用 → bind: address already in use）
@@ -273,7 +273,7 @@ first_n = ${SAMPLE_FIRST:-10}
 periodic_every = ${SAMPLE_PERIOD:-100}
 
 [control]
-listen = "${CTL_SOCK:-/var/run/siteguard/capture-ctl.sock}"
+listen = "${CTL_SOCK:-/var/run/netsentry/capture-ctl.sock}"
 prometheus_port = ${PROM_PORT:-9201}
 
 [storage]
@@ -292,7 +292,7 @@ rm -f "$SHM_DIR"/*.ring
 # ─── 启动 capture ──────────────────────────────────────────────────────
 echo "▶ 启动 capture on $IFACE ..."
 CAPTURE_LOG="$LOG_TODAY/capture-${LOG_TS}.log"
-setsid "$PROBE_DIR/capture/target/release/siteguard-capture" --config "$CAP_CFG" \
+setsid "$PROBE_DIR/capture/target/release/netsentry-capture" --config "$CAP_CFG" \
     >"$CAPTURE_LOG" 2>&1 < /dev/null &
 CAPTURE_PID=$!
 sleep 1
@@ -339,7 +339,7 @@ PORT="${LISTEN##*:}"
 LAN_IP="$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
 echo
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  ✓ SiteGuard RUNNING on $IFACE"
+echo "  ✓ NetSentry RUNNING on $IFACE"
 echo "═══════════════════════════════════════════════════════════════════"
 echo
 echo "  Dashboard:  http://127.0.0.1:$PORT/ui/"
@@ -357,7 +357,7 @@ echo "  Docs:       file://$REPO_ROOT/site/index.html"
 echo "              (or: cd $REPO_ROOT && mkdocs serve)"
 echo
 echo "  Zeek:       $([ -x /opt/zeek/bin/zeek ] && echo 'enabled (batch mode)' || echo 'not installed')"
-echo "  FlowFeat:   $([ -x "$SCRIPT_DIR/probe/flowfeat/siteguard-flowfeat" ] && echo 'enabled' || echo 'not available')"
+echo "  FlowFeat:   $([ -x "$SCRIPT_DIR/probe/flowfeat/netsentry-flowfeat" ] && echo 'enabled' || echo 'not available')"
 echo
 echo "  Logs:       ls $LOG_TODAY/"
 echo
@@ -367,7 +367,7 @@ echo "  Press Ctrl-C to stop."
 echo "═══════════════════════════════════════════════════════════════════"
 
 # ─── 监督主循环 ─────────────────────────────────────────────────────────
-RESTART_SENTINEL="/tmp/siteguard-restart"
+RESTART_SENTINEL="/tmp/netsentry-restart"
 while true; do
     DEAD=""
     if ! kill -0 "$CAPTURE_PID" 2>/dev/null; then DEAD="capture"; fi

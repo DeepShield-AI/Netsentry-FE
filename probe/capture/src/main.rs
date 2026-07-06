@@ -1,4 +1,4 @@
-//! SiteGuard capture sidecar — M1 production path.
+//! NetSentry capture sidecar — M1 production path.
 //!
 //! 架构：
 //! - tokio runtime（1 个 OS 线程）：信号 / 控制 socket / 周期任务
@@ -16,12 +16,12 @@ use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::EnvFilter;
 
-use siteguard_capture::config::{Config, StorageCfg, WorkersCfg};
-use siteguard_capture::error::{Error, Result};
-use siteguard_capture::metrics::{Metrics, WorkerWatchdog};
-use siteguard_capture::worker;
+use netsentry_capture::config::{Config, StorageCfg, WorkersCfg};
+use netsentry_capture::error::{Error, Result};
+use netsentry_capture::metrics::{Metrics, WorkerWatchdog};
+use netsentry_capture::worker;
 
-const APP_NAME: &str = "siteguard-capture";
+const APP_NAME: &str = "netsentry-capture";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[tokio::main]
@@ -284,7 +284,7 @@ fn parse_args() -> PathBuf {
         .position(|a| a == "--config" || a == "-c")
         .and_then(|i| args.get(i + 1))
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/etc/siteguard/capture.toml"))
+        .unwrap_or_else(|| PathBuf::from("/etc/netsentry/capture.toml"))
 }
 
 fn resolve_workers(cfg: &Config) -> Result<Vec<usize>> {

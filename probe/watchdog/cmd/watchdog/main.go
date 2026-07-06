@@ -1,4 +1,4 @@
-// watchdog 是 SiteGuard 的独立守护进程，负责：
+// watchdog 是 NetSentry 的独立守护进程，负责：
 //   - 监控 capture/agent 进程存活
 //   - 进程异常时自动重启 + 记录告警
 //   - 独立采集系统资源（不依赖 agent）
@@ -20,18 +20,18 @@ import (
 	"syscall"
 	"time"
 
-	"siteguard/probe/shared/logging"
+	"netsentry/probe/shared/logging"
 
-	"siteguard/probe/watchdog/internal/alerter"
-	"siteguard/probe/watchdog/internal/config"
-	"siteguard/probe/watchdog/internal/persistence"
-	"siteguard/probe/watchdog/internal/scrape"
-	"siteguard/probe/watchdog/internal/supervisor"
-	"siteguard/probe/watchdog/internal/sysmon"
+	"netsentry/probe/watchdog/internal/alerter"
+	"netsentry/probe/watchdog/internal/config"
+	"netsentry/probe/watchdog/internal/persistence"
+	"netsentry/probe/watchdog/internal/scrape"
+	"netsentry/probe/watchdog/internal/supervisor"
+	"netsentry/probe/watchdog/internal/sysmon"
 )
 
 func main() {
-	cfgPath := flag.String("config", "/root/SiteGuard/config/config.yaml", "config path (unified or legacy watchdog.yaml)")
+	cfgPath := flag.String("config", "/root/NetSentry/config/config.yaml", "config path (unified or legacy watchdog.yaml)")
 	listen := flag.String("listen", ":7090", "HTTP status listen address")
 	flag.Parse()
 
