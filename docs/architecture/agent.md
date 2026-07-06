@@ -14,7 +14,7 @@
 - **Uplink 上传**：WAL 断线重传 + 配置同步 + tee store（`internal/uplink/`）
 - **告警规则持久化**：SQLite rule store（`internal/alert/rule_store.go`）
 - **PCAP 段索引**：SQLite manifest store（`internal/manifest/sqlite.go`）
-- **AI 智能体**：LLM Function Calling（16 工具，三层架构），通过 DeepShield 大模型统一推理，SSE 流式输出，多会话管理，Token 审计计费
+- **NetSentry 网络哨兵**：LLM Function Calling（16 工具，三层架构），通过 DeepShield 大模型统一推理，SSE 流式输出，多会话管理，Token 审计计费
 - 批量写 ClickHouse（含历史查询 / janitor 清理）；ClickHouse 不可用时降级内存 Noop store
 - 全流量 PCAP 取证检索（按会话/IP 提取下载）
 - HTTP API + 内置托管探针仪表盘于 `/ui/`（含 80 个 NetVisor 原生页面）
@@ -56,7 +56,7 @@ curl http://localhost:7080/stats
 /api/config                                       # 配置读取 / 下发
 /api/causal/chains                                # 因果链分析
 /api/alert/rules                                  # 告警规则管理
-/api/chat                                         # AI 智能体 (LLM Function Calling, 16 工具)
+/api/chat                                         # NetSentry 哨兵 (LLM Function Calling, 16 工具)
 /api/chat/history                                  # 多会话聊天历史管理
 /api/chat/audit                                    # Token 用量审计（按用户/API Key）
 /api/chat/pricing                                  # Token 定价信息
@@ -67,7 +67,7 @@ curl http://localhost:7080/stats
 
 ```
 cmd/agent/        main 入口 + HTTP handlers（config / history / pcap / media / causal / chat / config_sync）
-  chat_handlers.go   AI 智能体工具执行器（16 工具 + SSE 流式输出）
+  chat_handlers.go   NetSentry 哨兵工具执行器（16 工具 + SSE 流式输出）
   chat_history.go    多会话历史管理（JSON 持久化）
   chat_audit.go      Token 用量审计 + 定价管理
 internal/

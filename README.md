@@ -11,7 +11,7 @@ SiteGuard/
 │
 ├── probe/                     # 探针主体
 │   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别，IPC 背压自适应
-│   ├── agent/                 # Go  — L7 解析、告警、AI 智能体、ClickHouse 入库、REST API、Dashboard 托管
+│   ├── agent/                 # Go  — L7 解析、告警、NetSentry 网络哨兵、ClickHouse 入库、REST API、Dashboard 托管
 │   │   └── internal/
 │   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
 │   │       ├── correlate/     #   事务关联（DNS/HTTP 配对、TCP 连接追踪、TLS 握手）
@@ -41,7 +41,7 @@ SiteGuard/
 ├── docs/                      # 项目文档 (MkDocs Material 站点)
 │   ├── index.md               #   文档首页
 │   ├── getting-started/       #   快速入门
-│   ├── architecture/          #   架构设计 (数据流、存储、告警、AI 智能体)
+│   ├── architecture/          #   架构设计 (数据流、存储、告警、NetSentry 网络哨兵)
 │   ├── design/                #   设计专题 (PCAP存储、事务链、研究课题)
 │   ├── operation/             #   运维指南
 │   ├── development/           #   开发指南
@@ -172,7 +172,7 @@ zeek:         # 深度协议分析（conn/dns/http/ssl/files → 审计）
 watchdog:     # 进程监控、重启策略、系统告警阈值
 dashboard:    # 前端构建产物目录
 deepshield:    # DeepShield 大模型对接 (数据上传、断线重传、配置同步)
-llm:          # AI 智能体 (统一连接 DeepShield 大模型，uplink 模式)
+llm:          # NetSentry 网络哨兵 (统一连接 DeepShield 大模型，uplink 模式)
 ```
 
 通过 Dashboard `/config` 页面修改配置后会自动重启生效。
@@ -273,7 +273,7 @@ log/
 | `GET /causal/patterns` | 攻击模式库 |
 | `GET /causal/match` | 模式匹配 |
 
-#### AI 智能体
+#### NetSentry 网络哨兵
 
 | 端点 | 说明 |
 |------|------|
@@ -369,12 +369,12 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
 | **存储** | ClickHouse | 列式存储，行数保留策略，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + SPSC ring buffer | capture → agent 零拷贝传输，背压降级 + 热恢复 |
-| **AI 智能体** | Go + LLM Function Calling | 自然语言安全分析：16 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析），统一连接 DeepShield 大模型 |
+| **NetSentry 网络哨兵** | Go + LLM Function Calling | 自然语言安全分析：16 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析），统一连接 DeepShield 大模型 |
 | **Uplink** | Go + WAL + gzip | 探针 → DeepShield 大模型，数据上传、断线重传、配置/定价心跳、LLM 推理代理 |
 | **PCAP 联邦** | Go | 多机 PCAP 提取：协调节点扇出到对等探针，合并下载 |
 | **自动调优** | Go | 硬件感知配置生成（NIC速率/CPU/SHM/磁盘 → 最优参数） |
 
-## AI 智能体 (LLM Agent)
+## NetSentry 网络哨兵 (AI Agent)
 
 内置安全分析智能体，统一连接 **DeepShield 大模型**，通过 LLM Function Calling 自动调用 **16 个工具函数**（三层架构）：
 
@@ -416,13 +416,13 @@ llm:
   # 探针无需配置模型端点或密钥
 ```
 
-详见 [AI 智能体文档](docs/architecture/ai-agent.md) 和 [AI 能力与计费](docs/AI.md)。
+详见 [NetSentry 网络哨兵文档](docs/architecture/ai-agent.md) 和 [AI 能力与计费](docs/AI.md)。
 
 ## DeepShield 大模型对接 (Uplink)
 
 探针统一连接 **DeepShield 大模型**，实现：
 
-- **LLM 推理代理** — AI 智能体的所有 LLM 请求统一通过 DeepShield 大模型推理
+- **LLM 推理代理** — NetSentry 网络哨兵的所有 LLM 请求统一通过 DeepShield 大模型推理
 - **Token 定价心跳** — 倍率、基准价格、速率限制由 DeepShield 大模型下发
 - **数据上传** — 按表配置上传策略 (`full` / `summary` / `sample_N` / `none`)，gzip 压缩
 - **断线重传** — 磁盘 WAL 缓冲，失败批次自动指数退避重试
@@ -521,7 +521,7 @@ mkdocs build                          # 输出到 site/
 | 章节 | 内容 |
 |------|------|
 | [快速入门](docs/getting-started/) | 安装、配置、首次使用 |
-| [架构设计](docs/architecture/) | 数据流、存储方案、告警引擎、AI 智能体 |
+| [架构设计](docs/architecture/) | 数据流、存储方案、告警引擎、NetSentry 网络哨兵 |
 | [设计专题](docs/design/) | PCAP 全流量存储、事务链索引、研究课题 |
 | [运维指南](docs/operation/) | 部署、监控、故障排查 |
 | [开发指南](docs/development/) | 编译、测试、代码规范 |

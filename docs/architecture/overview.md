@@ -1,11 +1,11 @@
 # SiteGuard Architecture
 
-**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + AI 智能体 + NetVisor 原生集成；M2 集中管控为目标态设计
+**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络哨兵 + NetVisor 原生集成；M2 集中管控为目标态设计
 **Last updated**: 2026-07-06
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
 > 当前真实进度见 `../STATUS.md`，要点：
-> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / 进程归因 / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / AI 智能体) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
+> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / 进程归因 / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
 > - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager 的 gRPC、Kafka 告警总线、Redis 规则缓存。这些组件下文图中标注为「(M2+ 目标)」。
 > - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP 已实现但默认回退到 AF_PACKET；eBPF 进程归属为 M2 目标，当前用 /proc baseline）。
 
@@ -41,7 +41,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - MAZU 异常 / 威胁情报    │◄─── /pcap/* ─────┘                │
 │  │   - 因果链分析 / ML 推理    │                                   │
 │  │   - 进程归因 (/proc)        │                                   │
-│  │   - AI 智能体 (16 工具)    │                                   │
+│  │   - NetSentry 哨兵 (16 工具)  │                                   │
 │  │   - 批量写 / 查询 ClickHouse│                                   │
 │  │   - Uplink (WAL → Server)   │                                   │
 │  │   - HTTP API + 内置 /ui 托管 dashboard (130+ 组件)          │ │
@@ -107,7 +107,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │ siteguard-agent (Go)                                   │  │
 │  │   - L7 解析 (DNS/HTTP/TLS/HTTP2/QUIC) + 告警引擎      │  │
 │  │   - 因果链分析 + ML 推理 + 进程归因 (/proc)           │  │
-│  │   - AI 智能体 (16 工具) → DeepShield 大模型            │  │
+│  │   - NetSentry 哨兵 (16 工具) → DeepShield 大模型          │  │
 │  │   - 批量写 ClickHouse / /pcap/* 取证 / 内置 dashboard  │  │
 │  │   - Uplink: WAL 断线重传 + 配置/定价心跳              │  │
 │  │   - 特征聚合 → ml (M2+)；与 Manager 心跳/配置 (M2+)    │  │
@@ -127,7 +127,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 | 组件 | 语言 | 职责 | 部署形态 |
 |---|---|---|---|
 | **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、全流量 PCAP+`.idx` 落盘（AF_XDP 已实现，eBPF 进程归属为 M2 目标） | 探针节点单进程，绑核 |
-| **probe/agent** | Go | L7 解析、告警引擎、因果链分析、ML 推理、进程归因、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、AI 智能体（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
+| **probe/agent** | Go | L7 解析、告警引擎、因果链分析、ML 推理、进程归因、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
 | **probe/watchdog** | Go | 进程存活监控、自动重启、系统资源采集、告警通知、健康持久化 | 探针节点单进程 (:7090) |
 | **probe/ml** | Python | 应用分类、异常检测推理 | 探针节点旁置 gRPC 服务 |
 | **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |
@@ -213,7 +213,7 @@ NIC RX queue (RSS)
   → 进程归因 (/proc → PID/名称)
   → ClickHouse 批量 INSERT (每 100ms / 10k 行)
   → Uplink WAL (断线重传 → Server)
-  → AI 智能体可查询以上所有数据 (通过 16 个工具函数)
+  → NetSentry 网络哨兵可查询以上所有数据 (通过 16 个工具函数)
 ```
 
 并行地，当 `[storage].enabled` 时，capture worker 在热路径上**多写一份全流量**
@@ -293,7 +293,7 @@ agent 全流量端点：`/pcap/stats`（容量/段数）、`/pcap/files`（段�
 
 ## 七、相关文档
 
-- `docs/AI.md` — AI 智能体能力、工具集、Token 计费、API 接口
+- `docs/AI.md` — NetSentry 网络哨兵能力、工具集、Token 计费、API 接口
 - `docs/ROADMAP.md` — 详细路线图
 - `docs/STORAGE.md` — nDPI 元数据存储 + 全流量 PCAP 存储/取证检索（§7）
 - `docs/M2-DESIGN.md` — 全流量存储实现方案（自研 PCAP + .idx；路径 A Arkime 已放弃，见顶部「背景」）

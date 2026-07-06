@@ -1,6 +1,6 @@
 # PCAP 全流量存储架构设计
 
-> 状态：**已实现** — 核心索引体系 + 多机联邦提取 + AI 智能体集成（`list_pcap_segments` + `analyze_pcap_*` 工具）
+> 状态：**已实现** — 核心索引体系 + 多机联邦提取 + NetSentry 网络哨兵集成（`list_pcap_segments` + `analyze_pcap_*` 工具）
 
 ## 0. 核心概念：写入单元 vs 查询单元
 

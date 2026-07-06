@@ -5,8 +5,8 @@
       <div class="brand">
         <img src="/favicon.svg" alt="" class="brand-icon" />
         <div class="brand-text">
-          <div class="brand-name">NetAgent</div>
-          <div class="brand-sub">网络流量智能体</div>
+          <div class="brand-name">NetSentry</div>
+          <div class="brand-sub">网络哨兵智能体</div>
         </div>
       </div>
 
