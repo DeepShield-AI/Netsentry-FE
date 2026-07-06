@@ -170,6 +170,61 @@ func (r *Ring) advance() {
 	atomic.StoreUint64(readIdxPtr(r.mmap), r.localRead)
 }
 
+// PopBatch drains up to len(out) payloads in one shot. Returns the number
+// of payloads written into `out`. The caller MUST call CommitBatch(n) once
+// it is done processing all n slices before calling PopBatch again.
+//
+// This is the throughput-oriented alternative to Pop/Commit: it amortizes
+// the shared read_idx atomic store across the whole batch (1 store per N
+// packets instead of 1 per packet), which cuts cross-core cache-line
+// ping-pong with the Rust producer by ~N×.
+//
+// SPSC safety: because localRead is not published until CommitBatch, the
+// producer sees the ring as fuller than it "really" is during the batch
+// window and will not overwrite any of the returned slots.
+func (r *Ring) PopBatch(out [][]byte) int {
+	if len(out) == 0 {
+		return 0
+	}
+	w := atomic.LoadUint64(writeIdxPtr(r.mmap)) // Acquire
+	avail := w - r.localRead
+	if avail == 0 {
+		return 0
+	}
+	if uint64(len(out)) < avail {
+		avail = uint64(len(out))
+	}
+	for i := uint64(0); i < avail; i++ {
+		slotIdx := (r.localRead + i) & r.mask
+		slotPtr := unsafe.Add(unsafe.Pointer(r.slotsBase), slotIdx*r.slotSize)
+		length := *(*uint32)(slotPtr)
+		if uint64(length)+4 > r.slotSize {
+			// Corrupt slot: stop the batch early so caller can commit
+			// what we have and skip the bad slot on the next iteration.
+			if i == 0 {
+				// Advance past the corrupt slot alone so we don't loop.
+				r.advance()
+				return 0
+			}
+			return int(i)
+		}
+		out[i] = unsafe.Slice((*byte)(unsafe.Add(slotPtr, 4)), int(length))
+	}
+	return int(avail)
+}
+
+// CommitBatch publishes n slots back to the producer with one atomic store.
+// Must be called with the same n returned by the paired PopBatch call.
+func (r *Ring) CommitBatch(n int) {
+	if n <= 0 {
+		return
+	}
+	r.localRead += uint64(n)
+	// Release: single memory barrier for the whole batch instead of one
+	// per packet — this is the whole point of the batch API.
+	atomic.StoreUint64(readIdxPtr(r.mmap), r.localRead)
+}
+
 // ───── atomic accessors (cast SHM bytes to *uint64) ──────────────────────
 //
 // SAFETY: mmap is page-aligned, our offsets (64/128/192) are 8-byte aligned,

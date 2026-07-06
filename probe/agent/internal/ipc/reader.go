@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -199,19 +200,33 @@ func (p *pump) stop() {
 func (p *pump) run() {
 	defer close(p.doneCh)
 
+	// Pin to a single OS thread so per-goroutine caches (regex, map buckets,
+	// small allocs) stay warm on one CPU and the ring's read_idx cache-line
+	// doesn't ping-pong across cores. Cheap and safe; only affects THIS
+	// goroutine's OS thread, not the whole program.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	// Adaptive backoff: start with no sleep, grow to `idle` after misses.
 	misses := 0
 	const maxMisses = 64
+	// Batch size: drain up to N frames per ring-poll to amortize the atomic
+	// read_idx store (1 store per N packets instead of 1 per packet). 64 is
+	// a sweet spot — big enough to slash cache-line contention with the
+	// producer, small enough to keep dispatch latency < 100 µs at wire rate.
+	const batchSize = 64
+	buf := make([][]byte, batchSize)
 
 	for {
-		select {
-		case <-p.stopCh:
-			return
-		default:
-		}
-
-		payload, ok := p.ring.Pop()
-		if !ok {
+		// Cheap stop check: reserved to the miss/backoff path so the hot
+		// loop (busy → dispatch) doesn't pay for it every iteration.
+		n := p.ring.PopBatch(buf)
+		if n == 0 {
+			select {
+			case <-p.stopCh:
+				return
+			default:
+			}
 			misses++
 			if misses >= maxMisses {
 				time.Sleep(p.idle)
@@ -221,8 +236,11 @@ func (p *pump) run() {
 		}
 		misses = 0
 
-		p.dispatch(payload)
-		p.ring.Commit()
+		for i := 0; i < n; i++ {
+			p.dispatch(buf[i])
+			buf[i] = nil // drop slice reference so a paused GC doesn't retain the mmap
+		}
+		p.ring.CommitBatch(n)
 	}
 }
 

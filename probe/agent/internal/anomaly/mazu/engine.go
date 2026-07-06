@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,6 +65,21 @@ func NewEngine(cfg *Config) *Engine {
 
 func (e *Engine) OnPacket(packetData []byte, ts time.Time) {
 	e.col.OnPacket(packetData, ts)
+}
+
+// OnMeta is the fast-path counterpart to OnPacket that takes pre-parsed
+// metadata (from the IPC PacketFrame) instead of a raw Ethernet frame.
+// Callers should prefer this on the hot path to avoid gopacket allocations.
+func (e *Engine) OnMeta(
+	srcIP, dstIP []byte,
+	proto uint8,
+	srcPort, dstPort uint16,
+	pktLen uint32,
+	payloadLen uint16,
+	tcpFlags uint8,
+	ts time.Time,
+) {
+	e.col.OnMeta(net.IP(srcIP), net.IP(dstIP), proto, srcPort, dstPort, pktLen, payloadLen, tcpFlags, ts)
 }
 
 // RunWindow extracts features from the current window and prepares
