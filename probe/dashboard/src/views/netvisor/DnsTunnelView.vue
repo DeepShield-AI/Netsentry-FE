@@ -1,74 +1,257 @@
 <template>
-  <div class="nv-page">
-    <el-card shadow="never">
-      <template #header><div class="card-header"><span>DNS隧道检测</span>
-        <el-button size="small" :icon="Refresh" circle @click="load" :loading="loading" /></div></template>
-      <el-row :gutter="16" class="kpi-row">
-        <el-col :span="8"><div class="kpi-card"><div class="kpi-label">DNS查询总数</div><div class="kpi-value">{{ totalQueries }}</div></div></el-col>
-        <el-col :span="8"><div class="kpi-card"><div class="kpi-label">可疑长域名</div><div class="kpi-value" style="color:#ee6666">{{ suspiciousCount }}</div></div></el-col>
-        <el-col :span="8"><div class="kpi-card"><div class="kpi-label">唯一域名数</div><div class="kpi-value">{{ uniqueDomains }}</div></div></el-col>
-      </el-row>
-      <el-table :data="items" stripe size="small" max-height="400">
-        <el-table-column type="index" width="50" />
-        <el-table-column prop="domain" label="域名" min-width="280" show-overflow-tooltip />
-        <el-table-column prop="length" label="长度" sortable width="70" />
-        <el-table-column prop="entropy" label="熵值" sortable width="80" />
-        <el-table-column prop="risk" label="风险" width="80">
-          <template #default="{ row }"><el-tag :type="row.risk === 'high' ? 'danger' : row.risk === 'medium' ? 'warning' : 'success'" size="small">{{ row.risk === 'high' ? '高' : row.risk === 'medium' ? '中' : '低' }}</el-tag></template>
-        </el-table-column>
-        <el-table-column prop="src_ip" label="源IP" min-width="120" />
-        <el-table-column prop="time" label="时间" min-width="150" />
-      </el-table>
-    </el-card>
+  <div class="nv-border-card">
+    <div class="nv-tabs-header">
+      <div class="nv-tabs-nav nv-tabs-nav-wrap" role="tablist" aria-label="DNS隧道">
+        <button v-for="t in tabs" :key="t.key" type="button" class="nv-tab" :class="{ active: activeTab === t.key }" role="tab" :aria-selected="activeTab === t.key" @click="activeTab = t.key">{{ t.label }}</button>
+      </div>
+    </div>
+    <div class="nv-tabs-body">
+
+      <!-- 实时概况 -->
+      <div class="nv-tab-panel" :class="{ active: activeTab === 'realtime-overview' }">
+        <div class="tid-page dt-ro-page">
+          <div class="tdh-filters">
+            <div class="tdh-filter-row">
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">源IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="x.x.x.x" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">源端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="0 ~ 65535" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">目标IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="x.x.x.x" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">目标端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="0 ~ 65535" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">传输协议</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">解析类型</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+            </div>
+            <div class="tdh-filter-row">
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">疑似度</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">域名</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">MAC</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">用户名称</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+              <button type="button" class="ou-search-btn" disabled>搜索</button>
+              <button type="button" class="secondary td-reset-btn" disabled>重置</button>
+              <button type="button" class="link-btn tid-export-btn" style="margin-left:auto" disabled>⬇ 导出</button>
+            </div>
+          </div>
+          <div class="dt-scroll">
+            <section class="tid-chart-panel">
+              <div class="tid-chart-head"><h3 class="tid-mini-title">访问趋势</h3><div class="tio-range-btns"><button type="button" class="tio-range-btn active" disabled>最近三天</button><button type="button" class="tio-range-btn" disabled>最近一月</button></div></div>
+              <div class="tid-chart-body"><span class="tid-yunit">#Session</span><div class="to-chart-plot"><div class="to-chart-placeholder">图表占位</div></div></div>
+              <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>2</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>0</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>1</strong></span></div>
+            </section>
+            <div class="tid-bottom-grid">
+              <section v-for="tbl in roTables" :key="tbl.title" class="tid-mini-panel">
+                <div class="tid-mini-head"><h3 class="tid-mini-title">{{ tbl.title }}</h3><button type="button" class="tid-expand-btn" disabled>⛶</button></div>
+                <div class="ou-table-wrap tid-mini-table-wrap">
+                  <table class="ou-table tid-mini-table">
+                    <thead><tr><th class="col-idx">序号</th><th class="col-name">{{ tbl.title }}</th><th class="col-metric">次数</th><th class="col-type">类型</th></tr></thead>
+                    <tbody>
+                      <template v-if="tbl.rows.length">
+                        <tr v-for="(r, i) in tbl.rows" :key="i"><td class="col-idx">{{ i + 1 }}</td><td class="col-name"><span class="tid-link dt-ellipsis">{{ r[0] }}</span></td><td class="col-metric ou-num">{{ r[1] }}</td><td class="col-type"><span class="dt-type-bar-wrap"><span class="dt-type-bar" :style="{ width: r[2] + '%' }"></span></span></td></tr>
+                      </template>
+                      <tr v-else><td colspan="4" class="ou-empty">无数据</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="ou-footer">
+                  <div v-if="tbl.total" class="ou-pager"><button type="button" class="ou-page-btn" disabled>‹</button><button type="button" class="ou-page-btn active" disabled>1</button><button type="button" class="ou-page-btn" disabled>›</button></div>
+                  <span>共 {{ tbl.total }} 条</span>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 实时会话 -->
+      <div class="nv-tab-panel" :class="{ active: activeTab === 'realtime-sessions' }">
+        <div class="tdh-filters">
+          <div class="tdh-filter-row">
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">源IP</span><select class="ou-toolbar-select" disabled><option>任意IP</option></select><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">源端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">目标IP</span><select class="ou-toolbar-select" disabled><option>任意IP</option></select><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">目标端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">传输协议</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">解析类型</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+          </div>
+          <div class="tdh-filter-row">
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">疑似度</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">域名</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">MAC</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">用户名称</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+            <button type="button" class="ou-search-btn" disabled>搜索</button>
+            <button type="button" class="secondary td-reset-btn" disabled>重置</button>
+            <button type="button" class="link-btn tid-export-btn" disabled>⬇ 导出</button>
+          </div>
+        </div>
+        <div class="ou-table-wrap">
+          <table class="ou-table dt-rs-table">
+            <thead><tr><th class="col-idx">序号</th><th class="col-time">时间</th><th class="col-mac">MAC</th><th class="col-user">用户名称</th><th class="col-endpoint">源IP</th><th class="col-endpoint">目标IP</th><th class="col-geo">地理位置</th><th class="col-proto">传输协议</th><th class="col-resolve">解析类型</th><th class="col-suspect">疑似度</th><th class="col-domain">域名</th></tr></thead>
+            <tbody>
+              <tr v-for="(r, i) in rsRows" :key="i"><td class="col-idx">{{ i + 1 }}</td><td class="col-time">{{ r.t }}</td><td class="col-mac">{{ r.mac }}</td><td class="col-user">—</td><td class="col-endpoint">{{ r.src }}</td><td class="col-endpoint">{{ r.dst }}</td><td class="col-geo">{{ r.geo }}</td><td class="col-proto">UDP</td><td class="col-resolve">TXT</td><td class="col-suspect"><span class="cbm-suspect-badge cbm-suspect-high">高</span></td><td class="col-domain"><span class="dt-ellipsis tid-link">{{ r.domain }}</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="ou-footer">
+          <div class="ou-footer-left"><div class="ou-pager"><button type="button" class="ou-page-btn" disabled>‹</button><button type="button" class="ou-page-btn active" disabled>1</button><button type="button" class="ou-page-btn" disabled>2</button><button type="button" class="ou-page-btn" disabled>3</button><button type="button" class="ou-page-btn" disabled>4</button><button type="button" class="ou-page-btn" disabled>5</button><span class="ou-page-ellipsis">…</span><button type="button" class="ou-page-btn" disabled>16</button><button type="button" class="ou-page-btn" disabled>›</button></div></div>
+          <div class="ou-footer-right"><label class="ou-page-goto">到第 <input type="text" class="ou-page-goto-input" value="1" disabled /> 页 <button type="button" class="ou-page-goto-btn" disabled>确定</button></label><span>共 1598 条</span><label class="ou-page-size"><select disabled><option>100 条/页</option></select></label></div>
+        </div>
+      </div>
+
+      <!-- 历史会话 -->
+      <div class="nv-tab-panel" :class="{ active: activeTab === 'history-sessions' }">
+        <div class="tdh-filters">
+          <div class="tdh-filter-row">
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">MAC</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">源IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">源端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">目标IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">目标端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">传输协议</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+          </div>
+          <div class="tdh-filter-row">
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">疑似度</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">解析类型</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">用户名称</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">请求域名</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+          </div>
+          <div class="tdh-filter-row">
+            <label class="tdh-filter-field tdh-filter-time"><span class="ou-toolbar-label">时间范围</span><input class="ou-toolbar-input tdh-time-range" type="text" value="2026-06-13 23:00:01 - 2026-06-13 23:15:01" disabled /></label>
+            <button type="button" class="ou-search-btn" disabled>搜索</button>
+            <button type="button" class="secondary td-reset-btn" disabled>重置</button>
+            <button type="button" class="link-btn tid-export-btn" disabled>⬇ 导出</button>
+          </div>
+        </div>
+        <div class="tdh-table-bar"><button type="button" class="td-icon-btn" disabled>☰</button></div>
+        <div class="ou-table-wrap">
+          <table class="ou-table">
+            <thead><tr><th class="col-idx">序号</th><th class="col-time">请求时间</th><th class="col-mac">MAC</th><th class="col-user">用户名称</th><th class="col-endpoint">源IP</th><th class="col-endpoint">目标IP</th><th class="col-geo">目标地理位置</th><th class="col-proto">传输协议</th><th class="col-resolve">解析类型</th><th class="col-suspect">疑似度</th><th class="col-domain">请求域名</th><th class="col-actions">操作</th></tr></thead>
+            <tbody><tr><td colspan="12" class="ou-empty">无数据</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 历史诊断 -->
+      <div class="nv-tab-panel" :class="{ active: activeTab === 'history-diagnosis' }">
+        <div class="tid-page">
+          <div class="tdh-filters">
+            <div class="tdh-filter-row">
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">MAC</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">源IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">源端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">目标IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">目标端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">传输协议</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+            </div>
+            <div class="tdh-filter-row">
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">疑似度</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">解析类型</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">账号备注</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+              <label class="tdh-filter-field"><span class="ou-toolbar-label">域名</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
+            </div>
+            <div class="tdh-filter-row">
+              <label class="tdh-filter-field tdh-filter-time"><span class="ou-toolbar-label">时间范围</span><input class="ou-toolbar-input tdh-time-range" type="text" value="2026-06-13 23:00:18 - 2026-06-13 23:15:18" disabled /></label>
+              <button type="button" class="ou-search-btn" disabled>搜索</button>
+              <button type="button" class="secondary td-reset-btn" disabled>重置</button>
+            </div>
+          </div>
+          <div class="dt-scroll">
+            <section class="tid-chart-panel">
+              <div class="tid-chart-head"><div class="tid-legend"><span class="tid-legend-item"><i class="tid-legend-dot" style="background:#5470c6"></i>次数</span></div></div>
+              <div class="tid-chart-body"><span class="tid-yunit">#Session</span><div class="to-chart-plot"><div class="to-chart-placeholder">图表占位</div></div></div>
+              <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>0</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>0</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>0</strong></span></div>
+            </section>
+            <div class="tid-bottom-grid">
+              <section v-for="title in ['源IP', '域名 / 目标IP', '域名', '用户账号']" :key="title" class="tid-mini-panel">
+                <div class="tid-mini-head"><h3 class="tid-mini-title">{{ title }}</h3><button type="button" class="tid-expand-btn" disabled>⛶</button></div>
+                <div class="ou-table-wrap tid-mini-table-wrap">
+                  <table class="ou-table tid-mini-table">
+                    <thead>
+                      <tr v-if="title === '域名 / 目标IP'"><th class="col-name">域名</th><th class="col-ip">目标IP</th><th class="col-metric">次数</th><th class="col-type">类型</th></tr>
+                      <tr v-else><th class="col-idx">序号</th><th class="col-name">{{ title }}</th><th class="col-metric">次数</th><th class="col-type">类型</th></tr>
+                    </thead>
+                    <tbody><tr><td colspan="4" class="ou-empty">无数据</td></tr></tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 白名单 -->
+      <div class="nv-tab-panel" :class="{ active: activeTab === 'whitelist' }">
+        <div class="ou-toolbar" style="justify-content:space-between">
+          <div style="display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap">
+            <div class="ou-toolbar-item"><span class="ou-toolbar-label">类型</span><select class="ou-toolbar-select" disabled><option>任意</option></select></div>
+            <div class="ou-toolbar-item"><input class="ou-toolbar-input" type="search" placeholder="关键字搜索" disabled /><button type="button" class="ou-search-btn" style="margin-left:6px" disabled>搜索</button></div>
+            <button type="button" class="secondary td-reset-btn" disabled>重置</button>
+          </div>
+          <div style="display:flex;gap:12px">
+            <button type="button" class="link-btn" disabled>+ 添加</button>
+            <button type="button" class="link-btn" disabled>批量删除</button>
+            <button type="button" class="link-btn" disabled>清空</button>
+            <button type="button" class="link-btn" disabled>导入</button>
+            <button type="button" class="link-btn" disabled>导出</button>
+          </div>
+        </div>
+        <div class="ou-table-wrap">
+          <table class="ou-table">
+            <thead><tr><th class="col-check" style="width:40px"><input type="checkbox" disabled /></th><th class="col-idx">序号</th><th>白名单对象</th><th class="col-actions" style="width:120px">操作</th></tr></thead>
+            <tbody><tr><td colspan="4" class="ou-empty">无数据</td></tr></tbody>
+          </table>
+        </div>
+        <div class="ou-footer">
+          <div class="ou-footer-left"><div class="ou-pager"><button type="button" class="ou-page-btn" disabled>‹</button><button type="button" class="ou-page-btn active" disabled>1</button><button type="button" class="ou-page-btn" disabled>›</button></div></div>
+          <div class="ou-footer-right"><label class="ou-page-goto">到第 <input type="text" class="ou-page-goto-input" value="1" disabled /> 页 <button type="button" class="ou-page-goto-btn" disabled>确定</button></label><span>共 0 条</span><label class="ou-page-size"><select disabled><option>100 条/页</option></select></label></div>
+        </div>
+      </div>
+
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { ref } from 'vue'
+import './nv-shared.css'
 
-const loading = ref(false)
-const items = ref<any[]>([])
-const totalQueries = ref(0)
-const suspiciousCount = ref(0)
-const uniqueDomains = ref(0)
+const activeTab = ref('realtime-overview')
+const tabs = [
+  { key: 'realtime-overview', label: '实时概况' },
+  { key: 'realtime-sessions', label: '实时会话' },
+  { key: 'history-sessions', label: '历史会话' },
+  { key: 'history-diagnosis', label: '历史诊断' },
+  { key: 'whitelist', label: '白名单' },
+]
 
-function entropy(s: string) {
-  const freq: Record<string, number> = {}
-  for (const c of s) freq[c] = (freq[c] || 0) + 1
-  let h = 0
-  for (const v of Object.values(freq)) { const p = v / s.length; h -= p * Math.log2(p) }
-  return +h.toFixed(2)
-}
+const roTables = [
+  { title: '源IP', total: 86, rows: [
+    ['101.6.4.70', 128, 92], ['101.6.4.71', 96, 72], ['30:80:9b:8d:90:01', 64, 48], ['172.28.8.9', 42, 32],
+    ['10.0.12.36', 28, 22], ['183.159.168.190', 18, 14], ['111.226.166.248', 12, 10], ['36.170.9.48', 8, 6],
+  ] as any[][] },
+  { title: '目标IP', total: 52, rows: [
+    ['166.111.8.28', 186, 100], ['101.6.15.130', 128, 68], ['8.8.8.8', 96, 52], ['101.6.6.6', 64, 34],
+    ['1.1.1.1', 42, 22], ['114.114.114.114', 28, 15], ['223.5.5.5', 16, 9], ['47.96.147.121', 8, 5],
+  ] as any[][] },
+  { title: '域名', total: 38, rows: [
+    ['_domainkey.example.com', 64, 88], ['tunnel.dns.test', 48, 66], ['data.exfil.net', 32, 44], ['abc123.cdn-node.io', 24, 33],
+    ['query.dns-tunnel.cn', 16, 22], ['sub.domainkey.local', 12, 16], ['txt.payload.net', 8, 11], ['enc.dns.example.org', 4, 6],
+  ] as any[][] },
+  { title: '用户账号', total: 0, rows: [] as any[][] },
+]
 
-async function load() {
-  loading.value = true
-  try {
-    const data = await fetch('/recent/dns?n=500').then(r => r.json())
-    const arr: any[] = Array.isArray(data) ? data : []
-    totalQueries.value = arr.length
-    const domainSet = new Set(arr.map(r => r.domain || r.query || ''))
-    uniqueDomains.value = domainSet.size
-    // Flag domains with long labels (potential tunneling)
-    const analyzed = arr.map(r => {
-      const d = r.domain || r.query || ''
-      const e = entropy(d)
-      const risk = d.length > 60 || e > 4.0 ? 'high' : d.length > 40 || e > 3.5 ? 'medium' : 'low'
-      return { domain: d, length: d.length, entropy: e, risk, src_ip: r.src_ip || '',
-        time: r.timestamp ? new Date(r.timestamp).toLocaleString('zh-CN') : '' }
-    }).sort((a, b) => b.length - a.length)
-    suspiciousCount.value = analyzed.filter(a => a.risk !== 'low').length
-    items.value = analyzed
-  } catch { items.value = [] } finally { loading.value = false }
-}
-
-onMounted(load)
+const rsRows = [
+  { t: '2026-05-29 16:45:06', mac: '30:80:9b:8d:90:01', src: '101.6.4.71:11483', dst: '166.111.8.28:53', geo: '🇨🇳 北京|教育网', domain: '_domainkey.abc123.tunnel.example.com' },
+  { t: '2026-05-29 16:45:04', mac: '30:80:9b:8d:90:01', src: '101.6.4.70:52816', dst: '166.111.8.28:53', geo: '🇨🇳 北京|教育网', domain: '_domainkey.def456.data.exfil.net' },
+  { t: '2026-05-29 16:45:02', mac: '54-2b-de-6d-10-ae', src: '172.28.8.9:49218', dst: '8.8.8.8:53', geo: '🇺🇸 美国', domain: 'enc.payload.dns-tunnel.cn' },
+  { t: '2026-05-29 16:44:58', mac: '54-2b-de-6d-10-ae', src: '10.0.12.36:38412', dst: '101.6.15.130:53', geo: '🇨🇳 北京|BGP', domain: 'query.sub.domainkey.local' },
+  { t: '2026-05-29 16:44:55', mac: '30:80:9b:8d:90:01', src: '183.159.168.190:60124', dst: '1.1.1.1:53', geo: '🇺🇸 美国', domain: 'txt.abc123.cdn-node.io' },
+  { t: '2026-05-29 16:44:52', mac: '30:80:9b:8d:90:01', src: '111.226.166.248:44328', dst: '101.6.6.6:53', geo: '🇨🇳 浙江', domain: '_domainkey.ghi789.tunnel.dns.test' },
+  { t: '2026-05-29 16:44:48', mac: '54-2b-de-6d-10-ae', src: '36.170.9.48:51206', dst: '114.114.114.114:53', geo: '🇨🇳 北京|BGP', domain: 'data.exfil.net' },
+  { t: '2026-05-29 16:44:44', mac: '30:80:9b:8d:90:01', src: '101.6.68.247:39876', dst: '223.5.5.5:53', geo: '🇨🇳 北京|BGP', domain: 'tunnel.dns.test' },
+]
 </script>
 
 <style scoped>
-.card-header { display: flex; align-items: center; justify-content: space-between; }
-.kpi-row { margin-bottom: 16px; }
-.kpi-card { background: var(--el-fill-color-light); border-radius: 8px; padding: 16px; text-align: center; }
-.kpi-label { font-size: 12px; color: var(--el-text-color-secondary); }
-.kpi-value { font-size: 20px; font-weight: 600; margin-top: 4px; }
+.dt-scroll { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:12px; padding:12px; }
+.dt-ellipsis { display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+.dt-type-bar-wrap { display:inline-block; width:80px; height:6px; background:#f0f2f5; border-radius:3px; overflow:hidden; vertical-align:middle; }
+.dt-type-bar { display:block; height:100%; background:linear-gradient(90deg,#5470c6,#409eff); }
+.dt-rs-table th, .dt-rs-table td { font-size:12px; }
 </style>
