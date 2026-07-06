@@ -19,13 +19,13 @@
         active-text-color="var(--sg-brand)"
         class="nav-menu"
       >
-        <!-- 1. AI 分析（系统入口） -->
+        <!-- 1. AI 分析 -->
         <el-menu-item index="/chat">
           <el-icon><ChatDotRound /></el-icon>
           <span>AI 分析</span>
         </el-menu-item>
 
-        <!-- 2. 流量概况（NetVisor） -->
+        <!-- 2. 流量概况 -->
         <el-sub-menu index="nv-overview">
           <template #title>
             <el-icon><DataLine /></el-icon>
@@ -39,59 +39,13 @@
           <el-menu-item index="/nv/domain-overview">域名概况</el-menu-item>
         </el-sub-menu>
 
-        <!-- 3. 协议解析 -->
-        <el-sub-menu index="protocol">
-          <template #title>
-            <el-icon><Connection /></el-icon>
-            <span>协议解析</span>
-          </template>
-          <el-menu-item index="/protocol/link">链路层</el-menu-item>
-          <el-menu-item index="/protocol/network">网络层</el-menu-item>
-          <el-menu-item index="/protocol/transport">传输层</el-menu-item>
-          <el-menu-item index="/protocol/application">应用层</el-menu-item>
-        </el-sub-menu>
-
-        <!-- 4. 应用分析 -->
-        <el-sub-menu index="app">
-          <template #title>
-            <el-icon><Monitor /></el-icon>
-            <span>应用分析</span>
-          </template>
-          <el-menu-item index="/app/cat/web">网页浏览</el-menu-item>
-          <el-menu-item index="/app/cat/streaming">流媒体</el-menu-item>
-          <el-menu-item index="/app/cat/social">社交通讯</el-menu-item>
-          <el-menu-item index="/app/cat/voip">语音视频</el-menu-item>
-          <el-menu-item index="/app/cat/email">电子邮件</el-menu-item>
-          <el-menu-item index="/app/cat/cloud">云服务</el-menu-item>
-          <el-menu-item index="/app/cat/file_transfer">文件传输</el-menu-item>
-          <el-menu-item index="/app/cat/remote">远程访问</el-menu-item>
-          <el-menu-item index="/app/cat/game">游戏</el-menu-item>
-          <el-menu-item index="/app/cat/office">办公协作</el-menu-item>
-          <el-menu-item index="/app/cat/devops">开发运维</el-menu-item>
-          <el-menu-item index="/app/cat/iot">物联网/工控</el-menu-item>
-          <el-menu-item index="/app/cat/ads">广告追踪</el-menu-item>
-          <el-menu-item index="/app/cat/finance">金融支付</el-menu-item>
-          <el-menu-item index="/app/cat/ai_llm">AI 大模型</el-menu-item>
-        </el-sub-menu>
-
-        <!-- 5. VPN 检测 -->
-        <el-menu-item index="/vpn">
-          <el-icon><Lock /></el-icon>
-          <span>VPN 检测</span>
+        <!-- 3. 应用分析（NetVisor） -->
+        <el-menu-item index="/nv/app-analysis">
+          <el-icon><Monitor /></el-icon>
+          <span>应用分析</span>
         </el-menu-item>
 
-        <!-- 6. 安全告警 -->
-        <el-menu-item index="/alerts">
-          <el-icon><WarningFilled /></el-icon>
-          <span>安全告警</span>
-        </el-menu-item>
-
-        <!-- 7. 全流量分析 -->
-        <el-menu-item index="/traffic/forensics">
-          <el-icon><Aim /></el-icon>
-          <span>全流量分析</span>
-        </el-menu-item>
-
+        <!-- 4. 安全态势 -->
         <el-sub-menu index="nv-security">
           <template #title>
             <el-icon><Lock /></el-icon>
@@ -107,6 +61,7 @@
           <el-menu-item index="/nv/anomaly-detection">异常检测</el-menu-item>
         </el-sub-menu>
 
+        <!-- 5. 行为审计 -->
         <el-sub-menu index="nv-audit">
           <template #title>
             <el-icon><Notebook /></el-icon>
@@ -123,6 +78,7 @@
           <el-menu-item index="/nv/other-audit">其他审计</el-menu-item>
         </el-sub-menu>
 
+        <!-- 6. 协议质量 -->
         <el-sub-menu index="nv-quality">
           <template #title>
             <el-icon><TrendCharts /></el-icon>
@@ -135,24 +91,128 @@
           <el-menu-item index="/nv/pq-protocol-latency">协议时延</el-menu-item>
           <el-menu-item index="/nv/pq-retransmission">协议重传</el-menu-item>
           <el-menu-item index="/nv/pq-segment-latency">分段时延</el-menu-item>
+          <el-menu-item index="/nv/pq-whitelist">质量白名单</el-menu-item>
         </el-sub-menu>
 
+        <!-- 7. 溯源分析 -->
         <el-sub-menu index="nv-trace">
           <template #title>
             <el-icon><Search /></el-icon>
-            <span>深度分析</span>
+            <span>溯源分析</span>
           </template>
           <el-menu-item index="/nv/ta-session-traffic">会话流量</el-menu-item>
           <el-menu-item index="/nv/ta-session-diagnosis">会话诊断</el-menu-item>
           <el-menu-item index="/nv/ta-traffic-diagnosis">流量诊断</el-menu-item>
+          <el-menu-item index="/nv/ta-mac-analysis">MAC分析</el-menu-item>
           <el-menu-item index="/nv/ta-packet-search">报文搜索</el-menu-item>
           <el-menu-item index="/nv/ta-ip-profile">IP画像</el-menu-item>
           <el-menu-item index="/nv/ta-domain-profile">域名画像</el-menu-item>
+          <el-menu-item index="/nv/ta-offline-analysis">离线分析</el-menu-item>
+          <el-menu-item index="/nv/ta-packet-playback">报文播放</el-menu-item>
+          <el-menu-item index="/nv/ta-retention-policy">数据留存策略</el-menu-item>
+          <el-menu-item index="/nv/ta-sessionless-protocol">无会话协议</el-menu-item>
           <el-menu-item index="/nv/ta-nic-capture">网卡抓包</el-menu-item>
           <el-menu-item index="/nv/ta-file-restore">文件还原</el-menu-item>
         </el-sub-menu>
 
-        <!-- 9. 运维管理 -->
+        <!-- 8. 定向分析 -->
+        <el-sub-menu index="nv-directed">
+          <template #title>
+            <el-icon><Aim /></el-icon>
+            <span>定向分析</span>
+          </template>
+          <el-menu-item index="/nv/da-virtual-link">虚拟链路</el-menu-item>
+          <el-menu-item index="/nv/da-traffic-stats">流量统计</el-menu-item>
+          <el-menu-item index="/nv/da-stats-policy">统计策略</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 9. 对象管理 -->
+        <el-sub-menu index="nv-object">
+          <template #title>
+            <el-icon><Files /></el-icon>
+            <span>对象管理</span>
+          </template>
+          <el-menu-item index="/nv/om-metadata">元数据</el-menu-item>
+          <el-menu-item index="/nv/om-telemetry-line">遥测线路</el-menu-item>
+          <el-menu-item index="/nv/om-telemetry-service">遥测服务</el-menu-item>
+          <el-menu-item index="/nv/om-account">账号管理</el-menu-item>
+          <el-menu-item index="/nv/om-radius">RADIUS</el-menu-item>
+          <el-menu-item index="/nv/om-file-type">文件类型</el-menu-item>
+          <el-menu-item index="/nv/om-domain-group">域名群组</el-menu-item>
+          <el-menu-item index="/nv/om-ip-group">IP群组</el-menu-item>
+          <el-menu-item index="/nv/om-whitelist-ip">白名单IP</el-menu-item>
+          <el-menu-item index="/nv/om-keyword-group">关键字群组</el-menu-item>
+          <el-menu-item index="/nv/om-ip-mac-remark">IP/MAC备注</el-menu-item>
+          <el-menu-item index="/nv/om-log-mgmt">日志管理</el-menu-item>
+          <el-menu-item index="/nv/om-ip-geo">IP地理位置</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 10. 应用识别 -->
+        <el-sub-menu index="nv-apprec">
+          <template #title>
+            <el-icon><Cpu /></el-icon>
+            <span>应用识别</span>
+          </template>
+          <el-menu-item index="/nv/ar-engine-params">引擎参数</el-menu-item>
+          <el-menu-item index="/nv/ar-app-protocol">应用协议</el-menu-item>
+          <el-menu-item index="/nv/ar-protocol-level">协议等级</el-menu-item>
+          <el-menu-item index="/nv/ar-node-mgmt">节点管理</el-menu-item>
+          <el-menu-item index="/nv/ar-domain-assoc">域名关联</el-menu-item>
+          <el-menu-item index="/nv/ar-custom-protocol">自定义协议</el-menu-item>
+          <el-menu-item index="/nv/ar-custom-protocol-group">自定义协议组</el-menu-item>
+          <el-menu-item index="/nv/ar-protocol-search">协议搜索定位</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 11. 安全告警 -->
+        <el-menu-item index="/alerts">
+          <el-icon><WarningFilled /></el-icon>
+          <span>安全告警</span>
+        </el-menu-item>
+
+        <!-- 12. 全流量分析 -->
+        <el-menu-item index="/traffic/forensics">
+          <el-icon><VideoCamera /></el-icon>
+          <span>全流量分析</span>
+        </el-menu-item>
+
+        <!-- 13. 协议解析 -->
+        <el-sub-menu index="protocol">
+          <template #title>
+            <el-icon><Connection /></el-icon>
+            <span>协议解析</span>
+          </template>
+          <el-menu-item index="/protocol/link">链路层</el-menu-item>
+          <el-menu-item index="/protocol/network">网络层</el-menu-item>
+          <el-menu-item index="/protocol/transport">传输层</el-menu-item>
+          <el-menu-item index="/protocol/application">应用层</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 14. VPN 检测 -->
+        <el-menu-item index="/vpn">
+          <el-icon><Key /></el-icon>
+          <span>VPN 检测</span>
+        </el-menu-item>
+
+        <!-- 15. 系统维护 -->
+        <el-sub-menu index="nv-sysmaint">
+          <template #title>
+            <el-icon><SetUp /></el-icon>
+            <span>系统维护</span>
+          </template>
+          <el-menu-item index="/nv/sm-storage-overview">存储概况</el-menu-item>
+          <el-menu-item index="/nv/sm-network-interface">网络接口</el-menu-item>
+          <el-menu-item index="/nv/sm-system-settings">系统设置</el-menu-item>
+          <el-menu-item index="/nv/sm-snmp">SNMP服务</el-menu-item>
+          <el-menu-item index="/nv/sm-system-users">系统用户</el-menu-item>
+          <el-menu-item index="/nv/sm-system-check">系统检测</el-menu-item>
+          <el-menu-item index="/nv/sm-config-mgmt">配置管理</el-menu-item>
+          <el-menu-item index="/nv/sm-system-log">系统日志</el-menu-item>
+          <el-menu-item index="/nv/sm-system-upgrade">系统升级</el-menu-item>
+          <el-menu-item index="/nv/sm-task-mgmt">任务管理</el-menu-item>
+          <el-menu-item index="/nv/sm-log-settings">日志设置</el-menu-item>
+        </el-sub-menu>
+
+        <!-- 16. 运维管理 -->
         <el-sub-menu index="ops">
           <template #title>
             <el-icon><FirstAidKit /></el-icon>
@@ -166,7 +226,7 @@
           <el-menu-item index="/ops/token-usage">Token 用量</el-menu-item>
         </el-sub-menu>
 
-        <!-- 9. 技术文档 -->
+        <!-- 17. 技术文档 -->
         <el-menu-item @click="openDocs">
           <el-icon><Document /></el-icon>
           <span>技术文档</span>
@@ -208,7 +268,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Refresh, Document } from '@element-plus/icons-vue'
+import { Refresh, Document, VideoCamera, Key, SetUp, Files, Cpu } from '@element-plus/icons-vue'
 import { useProbeStore } from '@/stores/probe'
 import ConnectionBadge from '@/components/ConnectionBadge.vue'
 
@@ -232,6 +292,10 @@ const openedMenus = computed(() => {
   if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
   if (p.startsWith('/nv/pq-')) opened.push('nv-quality')
   if (p.startsWith('/nv/ta-')) opened.push('nv-trace')
+  if (p.startsWith('/nv/da-')) opened.push('nv-directed')
+  if (p.startsWith('/nv/om-')) opened.push('nv-object')
+  if (p.startsWith('/nv/ar-')) opened.push('nv-apprec')
+  if (p.startsWith('/nv/sm-')) opened.push('nv-sysmaint')
   return opened
 })
 
