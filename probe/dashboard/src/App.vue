@@ -7,6 +7,9 @@
         <span class="header-brand-name">NetSentry 流量分析系统</span>
       </div>
       <div class="header-right">
+        <span class="header-datetime">日期：{{ currentDate }}</span>
+        <span class="header-datetime">时间：{{ currentTime }}</span>
+        <span class="header-divider">|</span>
         <span v-if="lastUpdateLabel" class="header-stamp">{{ lastUpdateLabel }}</span>
         <button class="header-refresh-btn" @click="store.refresh()">⟳ 刷新</button>
       </div>
@@ -265,9 +268,20 @@ const openedMenus = computed(() => {
 // Live "updated 3s ago" label, recomputed once per second.
 const nowTick = ref(Date.now())
 let tick: number | null = null
+const currentDate = ref('')
+const currentTime = ref('')
+
+function tickClock() {
+  const now = new Date()
+  currentDate.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0')
+  currentTime.value = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ':' + String(now.getSeconds()).padStart(2, '0')
+  nowTick.value = Date.now()
+}
+
 onMounted(() => {
   store.startPolling(2000)
-  tick = window.setInterval(() => (nowTick.value = Date.now()), 1000)
+  tickClock()
+  tick = window.setInterval(tickClock, 1000)
 })
 onBeforeUnmount(() => {
   store.stopPolling()
@@ -325,6 +339,15 @@ const openDocs = () => {
   display: flex;
   align-items: center;
   gap: 14px;
+}
+.header-datetime {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.85);
+  letter-spacing: 0.3px;
+}
+.header-divider {
+  color: rgba(255, 255, 255, 0.3);
+  font-size: 14px;
 }
 .header-stamp {
   font-size: 12px;

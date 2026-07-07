@@ -152,6 +152,13 @@ type Stats struct {
 	workerMu     sync.Mutex
 	workerPrevHb map[uint32]workerHbSnap
 
+	// Capture-global previous snapshot. All workers share one Metrics
+	// instance (atomic counters), so every heartbeat carries the same
+	// global cumulative values. We track a single prev to avoid counting
+	// the same increment N times (once per worker).
+	captureGlobalPrev workerHbSnap
+	captureGlobalSeen bool
+
 	// Per-(master_proto, app_proto) packet counters. Keyed on uint32 =
 	// (master<<16 | app), values are *atomic.Uint64. Bounded by the number
 	// of distinct (master, app) pairs nDPI ever emits (~hundreds total).
@@ -1219,50 +1226,70 @@ func (d *Dispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
 	d.stats.LastHbWorker.Store(hb.WorkerID)
 	d.stats.LastHbRxPkts.Store(hb.RxPackets)
 
-	// Delta-accumulate: each worker sends cumulative counters in its heartbeat.
-	// We compute the delta since the last heartbeat and add to the aggregates.
+	// Delta-accumulate using a SINGLE global prev.
+	//
+	// All capture workers share one Arc<Metrics> (global atomic counters),
+	// so every worker's heartbeat carries the SAME cumulative rx_packets /
+	// rx_bytes / ipc_pushed / ipc_drops. If we computed per-worker deltas
+	// and summed them, the real increment would be counted N times (once
+	// per worker), inflating bandwidth by ~Nx.
+	//
+	// Fix: track one capture-global prev. Each heartbeat may carry a value
+	// >= prev (if the global counter advanced) or == prev (if another
+	// worker already reported this increment). We compute delta against
+	// the global prev and update it to the max value seen.
 	d.stats.workerMu.Lock()
-	if d.stats.workerPrevHb == nil {
-		d.stats.workerPrevHb = make(map[uint32]workerHbSnap)
+	if !d.stats.captureGlobalSeen {
+		// First heartbeat ever: record baseline, skip delta.
+		d.stats.captureGlobalPrev = workerHbSnap{
+			RxPackets: hb.RxPackets,
+			RxBytes:   hb.RxBytes,
+			IpcPushed: hb.IPCPushed,
+			IpcDrops:  hb.IPCDrops,
+			FlowCount: hb.FlowCount,
+		}
+		d.stats.captureGlobalSeen = true
+		d.stats.workerMu.Unlock()
+		d.stats.CaptureFlowCount.Store(hb.FlowCount)
+		return
 	}
-	prev := d.stats.workerPrevHb[hb.WorkerID]
+
+	prev := d.stats.captureGlobalPrev
 	var dPkts, dBytes uint64
-	if hb.RxPackets >= prev.RxPackets {
+	if hb.RxPackets > prev.RxPackets {
 		dPkts = hb.RxPackets - prev.RxPackets
 		d.stats.CaptureRxPackets.Add(dPkts)
 	}
-	if hb.RxBytes >= prev.RxBytes {
+	if hb.RxBytes > prev.RxBytes {
 		dBytes = hb.RxBytes - prev.RxBytes
 		d.stats.CaptureRxBytes.Add(dBytes)
 	}
-	// Feed accurate per-heartbeat deltas into the rolling bandwidth timeline.
-	// Passive mirror-port taps don't have a meaningful "up vs down" split, so
-	// we deposit the total observed traffic into bytes_in (as "接收/观测").
-	// The UI displays this on the "接收" card; "发送" stays 0 for passive taps.
+	// Feed accurate deltas into the rolling bandwidth timeline.
 	if d.trafficStats != nil && (dBytes > 0 || dPkts > 0) {
 		d.trafficStats.RecordBandwidth(dBytes, 0, dPkts, 0)
 	}
-	if hb.IPCPushed >= prev.IpcPushed {
+	if hb.IPCPushed > prev.IpcPushed {
 		d.stats.CaptureIpcPushed.Add(hb.IPCPushed - prev.IpcPushed)
 	}
-	if hb.IPCDrops >= prev.IpcDrops {
+	if hb.IPCDrops > prev.IpcDrops {
 		d.stats.CaptureIpcDrops.Add(hb.IPCDrops - prev.IpcDrops)
 	}
-	// FlowCount is a gauge (not cumulative), store the latest sum.
-	d.stats.workerPrevHb[hb.WorkerID] = workerHbSnap{
-		RxPackets: hb.RxPackets,
-		RxBytes:   hb.RxBytes,
-		IpcPushed: hb.IPCPushed,
-		IpcDrops:  hb.IPCDrops,
-		FlowCount: hb.FlowCount,
+	// Update global prev to the max value seen.
+	if hb.RxPackets > prev.RxPackets {
+		d.stats.captureGlobalPrev.RxPackets = hb.RxPackets
 	}
-	// Recompute total flow count across all workers.
-	var totalFlows uint64
-	for _, w := range d.stats.workerPrevHb {
-		totalFlows += w.FlowCount
+	if hb.RxBytes > prev.RxBytes {
+		d.stats.captureGlobalPrev.RxBytes = hb.RxBytes
 	}
+	if hb.IPCPushed > prev.IpcPushed {
+		d.stats.captureGlobalPrev.IpcPushed = hb.IPCPushed
+	}
+	if hb.IPCDrops > prev.IpcDrops {
+		d.stats.captureGlobalPrev.IpcDrops = hb.IPCDrops
+	}
+	d.stats.captureGlobalPrev.FlowCount = hb.FlowCount
 	d.stats.workerMu.Unlock()
-	d.stats.CaptureFlowCount.Store(totalFlows)
+	d.stats.CaptureFlowCount.Store(hb.FlowCount)
 }
 
 func isHTTPPort(p uint16) bool {

@@ -1,13 +1,5 @@
 <template>
   <div class="si-page">
-    <!-- Top bar: date/time + refresh -->
-    <div class="si-topbar">
-      <div class="si-topbar-right">
-        <span class="si-topbar-dt">日期：{{ currentDate }}</span>
-        <span class="si-topbar-dt" style="margin-left:18px">时间：{{ currentTime }}</span>
-        <button class="si-refresh-btn" @click="refresh" title="刷新">🔄 刷新</button>
-      </div>
-    </div>
     <!-- Row 1: KPI stat cards -->
     <div class="si-row">
       <div class="si-card si-stat-card">
@@ -164,8 +156,6 @@ import * as echarts from 'echarts'
 import { api } from '@/api/client'
 
 // Reactive data
-const currentDate = ref('—')
-const currentTime = ref('—')
 const systemTime = ref('—')
 const uptime = ref('—')
 const version = ref('NetSentry v1.0')
@@ -207,7 +197,7 @@ const connsBuf: { t: string; v: number }[] = []
 const ppsBuf: { t: string; v: number }[] = []
 let prevFlows = 0
 let prevTs = 0
-let clockTimer: any = null
+let refreshTimer: any = null
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1e12) return (bytes / 1e12).toFixed(1) + ' TB'
@@ -361,18 +351,11 @@ onMounted(() => {
   if (chartConnsEl.value) connsChart = initChart(chartConnsEl.value, '#91cc75')
   if (chartPpsEl.value) ppsChart = initChart(chartPpsEl.value, '#fac858')
   refresh()
-  // Clock tick — update date/time display every second (no data fetch)
-  function tickClock() {
-    const now = new Date()
-    currentDate.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0')
-    currentTime.value = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ':' + String(now.getSeconds()).padStart(2, '0')
-  }
-  tickClock()
-  clockTimer = setInterval(tickClock, 1000)
+  refreshTimer = setInterval(refresh, 3000)
   window.addEventListener('resize', handleResize)
 })
 onBeforeUnmount(() => {
-  if (clockTimer) clearInterval(clockTimer)
+  if (refreshTimer) clearInterval(refreshTimer)
   usersChart?.dispose()
   connsChart?.dispose()
   ppsChart?.dispose()
@@ -383,39 +366,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .si-page {
   padding: 0 4px;
-}
-
-/* ═══ Top bar ═══ */
-.si-topbar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  margin-bottom: 12px;
-  padding: 0 4px;
-}
-.si-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.si-topbar-dt {
-  font-size: 14px;
-  color: #606266;
-}
-.si-refresh-btn {
-  margin-left: 16px;
-  padding: 5px 14px;
-  font-size: 13px;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
-  background: #fff;
-  color: #409eff;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.si-refresh-btn:hover {
-  background: #ecf5ff;
-  border-color: #409eff;
 }
 
 /* ═══ Rows ═══ */
