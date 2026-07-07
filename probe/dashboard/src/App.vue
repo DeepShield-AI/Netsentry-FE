@@ -6,7 +6,6 @@
         <img src="/favicon.svg" alt="" class="brand-icon" />
         <div class="brand-text">
           <div class="brand-name">NetSentry</div>
-          <div class="brand-sub">网络智能哨兵</div>
         </div>
       </div>
 
@@ -19,10 +18,10 @@
         active-text-color="var(--sg-brand)"
         class="nav-menu"
       >
-        <!-- 1. AI 分析 -->
+        <!-- 1. AI Bit -->
         <el-menu-item index="/chat">
           <el-icon><ChatDotRound /></el-icon>
-          <span>AI 分析</span>
+          <span>AI Bit</span>
         </el-menu-item>
 
         <!-- 2. 流量概况 -->
@@ -57,6 +56,7 @@
           <el-menu-item index="/nv/cross-border-monitoring">跨境监测</el-menu-item>
           <el-menu-item index="/nv/passive-domain">被动域名</el-menu-item>
           <el-menu-item index="/nv/dns-tunnel">DNS隧道</el-menu-item>
+          <el-menu-item index="/vpn">VPN检测</el-menu-item>
           <el-menu-item index="/nv/system-alerts">系统告警</el-menu-item>
           <el-menu-item index="/nv/anomaly-detection">异常检测</el-menu-item>
         </el-sub-menu>
@@ -187,12 +187,6 @@
           <el-menu-item index="/protocol/application">应用层</el-menu-item>
         </el-sub-menu>
 
-        <!-- 14. VPN 检测 -->
-        <el-menu-item index="/vpn">
-          <el-icon><Key /></el-icon>
-          <span>VPN 检测</span>
-        </el-menu-item>
-
         <!-- 15. 系统维护 -->
         <el-sub-menu index="nv-sysmaint">
           <template #title>
@@ -268,7 +262,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Refresh, Document, VideoCamera, Key, SetUp, Files, Cpu } from '@element-plus/icons-vue'
+import { Refresh, Document, VideoCamera, SetUp, Files, Cpu } from '@element-plus/icons-vue'
 import { useProbeStore } from '@/stores/probe'
 import ConnectionBadge from '@/components/ConnectionBadge.vue'
 
@@ -288,7 +282,7 @@ const openedMenus = computed(() => {
   if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
   // NetVisor groups
   if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
-  if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
+  if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/vpn') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
   if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
   if (p.startsWith('/nv/pq-')) opened.push('nv-quality')
   if (p.startsWith('/nv/ta-')) opened.push('nv-trace')

@@ -35,8 +35,8 @@
     <div ref="messagesContainer" class="messages-container">
       <div v-if="messages.length === 0" class="empty-state">
         <el-icon :size="48" class="empty-icon"><ChatDotRound /></el-icon>
-        <h3>NetSentry AI 分析助手</h3>
-        <p class="empty-desc">NetSentry 网络智能哨兵 — 使用自然语言查询网络流量、告警、协议分布等数据，AI 将调用分析工具为您解答。</p>
+        <h3>NetSentry AI Bit</h3>
+        <p class="empty-desc">使用自然语言查询网络流量、告警、协议分布等数据，AI 将调用分析工具为您解答。</p>
 
         <div class="suggestion-groups">
           <div v-for="group in suggestionGroups" :key="group.title" class="suggestion-group">
