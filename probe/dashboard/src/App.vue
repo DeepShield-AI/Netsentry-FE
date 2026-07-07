@@ -1,23 +1,29 @@
 <template>
-  <el-container class="layout-root">
-    <!-- ── sidebar ───────────────────────────────────────────────────── -->
-    <el-aside width="220px" class="sidebar">
-      <div class="brand">
-        <img src="/favicon.svg" alt="" class="brand-icon" />
-        <div class="brand-text">
-          <div class="brand-name">NetSentry</div>
-        </div>
+  <el-container class="layout-root" direction="vertical">
+    <!-- ── Top Header (blue gradient) ─────────────────────────────────── -->
+    <header class="app-header">
+      <div class="header-brand">
+        <img src="/favicon.svg" alt="" class="header-brand-icon" />
+        <span class="header-brand-name">NetSentry 流量分析系统</span>
       </div>
+      <div class="header-right">
+        <span v-if="lastUpdateLabel" class="header-stamp">{{ lastUpdateLabel }}</span>
+        <button class="header-refresh-btn" @click="store.refresh()">⟳ 刷新</button>
+      </div>
+    </header>
 
-      <el-menu
-        :default-active="activeRoute"
-        :default-openeds="openedMenus"
-        router
-        background-color="transparent"
-        text-color="var(--sg-sidebar-fg)"
-        active-text-color="var(--sg-brand)"
-        class="nav-menu"
-      >
+    <!-- ── Body: Sidebar + Content ────────────────────────────────────── -->
+    <el-container class="layout-body">
+      <el-aside width="220px" class="sidebar">
+        <el-menu
+          :default-active="activeRoute"
+          :default-openeds="openedMenus"
+          router
+          background-color="transparent"
+          text-color="var(--sg-sidebar-fg)"
+          active-text-color="#ffffff"
+          class="nav-menu"
+        >
         <!-- 1. AI Bit -->
         <el-menu-item index="/chat">
           <el-icon><ChatDotRound /></el-icon>
@@ -209,29 +215,14 @@
           <el-icon><Document /></el-icon>
           <span>技术文档</span>
         </el-menu-item>
-      </el-menu>
+        </el-menu>
 
-      <div class="sidebar-foot">
-        <ConnectionBadge />
-      </div>
-    </el-aside>
-
-    <!-- ── main panel ────────────────────────────────────────────────── -->
-    <el-container>
-      <el-header height="48px" class="topbar">
-        <div class="topbar-title">
-          {{ pageTitle }}
+        <div class="sidebar-foot">
+          <ConnectionBadge />
         </div>
-        <div class="topbar-right">
-          <span v-if="lastUpdateLabel" class="muted topbar-stamp">
-            {{ lastUpdateLabel }}
-          </span>
-          <el-button size="small" :icon="Refresh" @click="store.refresh()">
-            刷新
-          </el-button>
-        </div>
-      </el-header>
+      </el-aside>
 
+      <!-- ── Content area ──────────────────────────────────────────── -->
       <el-main class="main-content">
         <router-view v-slot="{ Component, route: r }">
           <transition name="fade" mode="out-in">
@@ -246,7 +237,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Refresh, Document, VideoCamera, SetUp, Files, Cpu } from '@element-plus/icons-vue'
+import { Document, VideoCamera, SetUp, Files, Cpu } from '@element-plus/icons-vue'
 import { useProbeStore } from '@/stores/probe'
 import ConnectionBadge from '@/components/ConnectionBadge.vue'
 
@@ -308,126 +299,156 @@ const openDocs = () => {
   height: 100%;
 }
 
-/* ═══ Sidebar — Light theme (NetVisor style) ═══ */
+/* ═══ Top Header (blue gradient, full-width) ═══ */
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--sg-header-height);
+  padding: 0 24px;
+  background: var(--sg-header-bg);
+  box-shadow: 0 2px 8px rgba(42, 136, 230, 0.25);
+  flex-shrink: 0;
+  z-index: 100;
+}
+.header-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.header-brand-icon {
+  width: 28px;
+  height: 28px;
+  filter: brightness(10);
+}
+.header-brand-name {
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.header-stamp {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.75);
+}
+.header-refresh-btn {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #fff;
+  font-size: 13px;
+  padding: 4px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.header-refresh-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* ═══ Body container ═══ */
+.layout-body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ═══ Sidebar — Dark theme (Ant Design Pro style) ═══ */
 .sidebar {
   background: var(--sg-sidebar-bg);
   color: var(--sg-sidebar-fg);
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--sg-sidebar-border);
+  border-right: none;
   overflow-y: auto;
   overflow-x: hidden;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 16px 16px 12px;
-  border-bottom: 1px solid var(--sg-sidebar-border);
-}
-.brand-icon {
-  width: 30px;
-  height: 30px;
-}
-.brand-name {
-  font-size: 18px;
-  font-weight: 800;
-  font-style: italic;
-  letter-spacing: -0.01em;
-  color: var(--sg-brand);
-  font-family: 'Segoe UI', 'Arial Black', 'Helvetica Neue', Arial, sans-serif;
-}
-.brand-sub {
-  font-size: 11px;
-  color: var(--sg-text-muted);
-  letter-spacing: 0.02em;
-  font-weight: 500;
 }
 
 .nav-menu {
   flex: 1;
   border-right: none;
-  padding: 6px 0;
+  padding: 8px 0;
 }
 
 /* Menu items */
 .nav-menu :deep(.el-menu-item) {
-  height: 38px;
-  line-height: 38px;
-  margin: 1px 8px;
-  border-radius: 6px;
-  border-left: 3px solid transparent;
+  height: 40px;
+  line-height: 40px;
+  margin: 2px 8px;
+  border-radius: 4px;
+  border-left: none;
   font-size: 14px;
   font-weight: 400;
   color: var(--sg-sidebar-fg);
-  transition: all 0.15s ease;
+  transition: all 0.2s ease;
 }
 .nav-menu :deep(.el-menu-item:hover) {
   background-color: var(--sg-sidebar-hover) !important;
-  color: var(--sg-brand);
+  color: #fff;
 }
 .nav-menu :deep(.el-menu-item.is-active) {
   background: var(--sg-sidebar-active) !important;
-  color: var(--sg-brand) !important;
-  font-weight: 600;
-  border-left-color: var(--sg-brand);
+  color: #fff !important;
+  font-weight: 500;
 }
 .nav-menu :deep(.el-menu-item .el-icon) {
-  font-size: 15px;
+  font-size: 16px;
   margin-right: 8px;
-  color: var(--sg-text-muted);
+  color: var(--sg-sidebar-fg-muted);
 }
 .nav-menu :deep(.el-menu-item.is-active .el-icon) {
-  color: var(--sg-brand);
+  color: #fff;
 }
 
 /* Sub-menu titles */
 .nav-menu :deep(.el-sub-menu__title) {
-  height: 38px;
-  line-height: 38px;
-  margin: 1px 8px;
-  border-radius: 6px;
+  height: 40px;
+  line-height: 40px;
+  margin: 2px 8px;
+  border-radius: 4px;
   font-size: 14px;
-  font-weight: 600;
-  color: var(--sg-text) !important;
-  transition: all 0.15s ease;
+  font-weight: 500;
+  color: var(--sg-sidebar-fg) !important;
+  transition: all 0.2s ease;
 }
 .nav-menu :deep(.el-sub-menu__title:hover) {
   background-color: var(--sg-sidebar-hover) !important;
+  color: #fff !important;
 }
 .nav-menu :deep(.el-sub-menu__title .el-icon) {
-  font-size: 15px;
+  font-size: 16px;
   margin-right: 8px;
-  color: var(--sg-text-muted);
+  color: var(--sg-sidebar-fg-muted);
 }
 
 /* Sub-menu items container */
 .nav-menu :deep(.el-sub-menu .el-menu) {
-  background-color: transparent !important;
+  background-color: #000c17 !important;
 }
 .nav-menu :deep(.el-sub-menu .el-menu .el-menu-item) {
-  padding-left: 44px !important;
-  font-size: 13.5px;
+  padding-left: 48px !important;
+  font-size: 13px;
   font-weight: 400;
   height: 36px;
   line-height: 36px;
-  color: var(--sg-text-secondary);
+  color: var(--sg-sidebar-fg);
 }
 .nav-menu :deep(.el-sub-menu .el-menu .el-menu-item:hover) {
-  color: var(--sg-brand);
+  color: #fff;
   background: var(--sg-sidebar-hover) !important;
 }
 .nav-menu :deep(.el-sub-menu .el-menu .el-menu-item.is-active) {
-  color: var(--sg-brand) !important;
+  color: #fff !important;
   background: var(--sg-sidebar-active) !important;
-  font-weight: 600;
-  border-left-color: var(--sg-brand);
+  font-weight: 500;
 }
 
 /* Arrow icon */
 .nav-menu :deep(.el-sub-menu__icon-arrow) {
-  color: var(--sg-text-muted) !important;
+  color: var(--sg-sidebar-fg-muted) !important;
   font-size: 11px;
 }
 
@@ -437,36 +458,11 @@ const openDocs = () => {
   margin-top: auto;
 }
 
-/* ═══ Top Bar ═══ */
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: #ffffff;
-  border-bottom: 1px solid var(--sg-sidebar-border);
-  padding: 0 20px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-}
-.topbar-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--sg-text);
-}
-.topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.topbar-stamp {
-  font-size: 12px;
-  color: var(--sg-text-muted);
-  font-weight: 400;
-}
-
 /* ═══ Main Content ═══ */
 .main-content {
   background: var(--sg-content-bg);
-  padding: 0;
+  padding: 16px;
+  overflow: auto;
 }
 
 /* ═══ Transitions ═══ */

@@ -1,614 +1,546 @@
 <template>
-  <div class="nv-border-card">
-    <div class="nv-tabs-header">
-      <div class="nv-tabs-nav" role="tablist">
-        <button type="button" class="nv-tab active" role="tab" aria-selected="true">系统信息</button>
+  <div class="si-page">
+    <!-- Row 1: KPI stat cards -->
+    <div class="si-row">
+      <div class="si-card si-stat-card">
+        <div class="si-stat-icon si-icon-clock">⏰</div>
+        <div class="si-stat-body">
+          <div class="si-stat-title">系统时间</div>
+          <div class="si-stat-value">{{ systemTime }}</div>
+        </div>
+      </div>
+      <div class="si-card si-stat-card">
+        <div class="si-stat-icon si-icon-uptime">⏱️</div>
+        <div class="si-stat-body">
+          <div class="si-stat-title">运行时间</div>
+          <div class="si-stat-value">{{ uptime }}</div>
+        </div>
+      </div>
+      <div class="si-card si-stat-card">
+        <div class="si-stat-icon si-icon-version">📦</div>
+        <div class="si-stat-body">
+          <div class="si-stat-title">软件版本</div>
+          <div class="si-stat-value">{{ version }}</div>
+        </div>
+      </div>
+      <div class="si-card si-stat-card">
+        <div class="si-stat-icon si-icon-users">👥</div>
+        <div class="si-stat-body">
+          <div class="si-stat-title">在线用户</div>
+          <div class="si-stat-value">{{ onlineUsers }}</div>
+        </div>
       </div>
     </div>
-    <div class="nv-tabs-body">
-      <div class="si-dashboard-scroll">
-        <div class="si-charts-stack">
-          <!-- 在线用户 -->
-          <div class="si-chart-panel" data-chart="online-users">
-            <div class="si-panel-head">
-              <div class="si-panel-head-left">
-                <h3 class="si-panel-title">在线用户</h3>
-                <span class="si-panel-current">[<span id="siUsersCurrent">&mdash;</span>]</span>
-                <span class="si-panel-stats"></span>
-              </div>
-              <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
-              </div>
-            </div>
-            <div class="si-dual-legend" aria-hidden="true"></div>
-            <div class="si-panel-chart">
-              <span class="si-yunit">用户数</span>
-              <div class="to-chart-plot to-chart-plot-tall si-chart-plot">
-                <div class="to-chart-ylabels" aria-hidden="true"></div>
-                <svg class="to-chart-svg" aria-hidden="true"></svg>
-                <div class="to-chart-xlabels"></div>
-              </div>
-            </div>
-          </div>
 
-          <!-- 连接新建 -->
-          <div class="si-chart-panel" data-chart="new-connections">
-            <div class="si-panel-head">
-              <div class="si-panel-head-left">
-                <h3 class="si-panel-title">连接新建</h3>
-                <span class="si-panel-current">[<span id="siNewConnCurrent">&mdash;</span>]</span>
-                <span class="si-panel-stats"></span>
-              </div>
-              <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
-              </div>
-            </div>
-            <div class="si-dual-legend" aria-hidden="true"></div>
-            <div class="si-panel-chart">
-              <span class="si-yunit">Session/s</span>
-              <div class="to-chart-plot to-chart-plot-tall si-chart-plot">
-                <div class="to-chart-ylabels" aria-hidden="true"></div>
-                <svg class="to-chart-svg" aria-hidden="true"></svg>
-                <div class="to-chart-xlabels"></div>
-              </div>
-            </div>
+    <!-- Row 2: Resource usage -->
+    <div class="si-row si-row-3">
+      <div class="si-card">
+        <div class="si-card-title">CPU使用率</div>
+        <div class="si-progress-wrap">
+          <div class="si-progress-bar">
+            <div class="si-progress-fill si-fill-cpu" :style="{ width: cpuUsage + '%' }"></div>
           </div>
-
-          <!-- 网络PPS -->
-          <div class="si-chart-panel" data-chart="network-pps">
-            <div class="si-panel-head">
-              <div class="si-panel-head-left">
-                <h3 class="si-panel-title">网络PPS</h3>
-                <span class="si-panel-current">[<span id="siNetworkPpsCurrent">&mdash;</span>]</span>
-                <span class="si-panel-stats"></span>
-              </div>
-              <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
-              </div>
-            </div>
-            <div class="si-panel-chart">
-              <span class="si-yunit">PPS</span>
-              <div class="to-chart-plot to-chart-plot-tall si-chart-plot">
-                <div class="to-chart-ylabels" aria-hidden="true"></div>
-                <svg class="to-chart-svg" aria-hidden="true"></svg>
-                <div class="to-chart-xlabels"></div>
-              </div>
-            </div>
+          <span class="si-progress-text">{{ cpuUsage }}%</span>
+        </div>
+      </div>
+      <div class="si-card">
+        <div class="si-card-title">内存使用率</div>
+        <div class="si-progress-wrap">
+          <div class="si-progress-bar">
+            <div class="si-progress-fill si-fill-mem" :style="{ width: memUsage + '%' }"></div>
           </div>
-
-          <!-- SYN PPS -->
-          <div class="si-chart-panel" data-chart="syn-pps">
-            <div class="si-panel-head">
-              <div class="si-panel-head-left">
-                <h3 class="si-panel-title">SYN PPS</h3>
-                <span class="si-panel-current">[<span id="siSynPpsCurrent">&mdash;</span>]</span>
-                <span class="si-panel-stats"></span>
-              </div>
-              <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
-              </div>
-            </div>
-            <div class="si-panel-chart">
-              <span class="si-yunit">PPS</span>
-              <div class="to-chart-plot to-chart-plot-tall si-chart-plot">
-                <div class="to-chart-ylabels" aria-hidden="true"></div>
-                <svg class="to-chart-svg" aria-hidden="true"></svg>
-                <div class="to-chart-xlabels"></div>
-              </div>
-            </div>
+          <span class="si-progress-text">{{ memUsage }}%</span>
+        </div>
+        <div class="si-progress-detail">{{ memUsed }} / {{ memTotal }}</div>
+      </div>
+      <div class="si-card">
+        <div class="si-card-title">磁盘使用率</div>
+        <div class="si-progress-wrap">
+          <div class="si-progress-bar">
+            <div class="si-progress-fill si-fill-disk" :style="{ width: diskUsage + '%' }"></div>
           </div>
+          <span class="si-progress-text">{{ diskUsage }}%</span>
+        </div>
+        <div class="si-progress-detail">{{ diskUsed }} / {{ diskTotal }}</div>
+      </div>
+    </div>
 
-          <!-- SYNACK PPS -->
-          <div class="si-chart-panel" data-chart="syn-ack-pps">
-            <div class="si-panel-head">
-              <div class="si-panel-head-left">
-                <h3 class="si-panel-title">SYNACK PPS</h3>
-                <span class="si-panel-current">[<span id="siSynAckPpsCurrent">&mdash;</span>]</span>
-                <span class="si-panel-stats"></span>
-              </div>
-              <div class="si-range-tabs" role="tablist" aria-label="时间范围">
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'realtime' }" @click="activeRange = 'realtime'">实时</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'day' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'day'">日</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'week' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'week'">周</button>
-                <button type="button" class="si-range-tab" :class="{ active: activeRange === 'month' }" :disabled="historyDisabled" :title="historyDisabled ? '需要 ClickHouse 长期存储' : ''" @click="activeRange = 'month'">月</button>
-              </div>
-            </div>
-            <div class="si-panel-chart">
-              <span class="si-yunit">PPS</span>
-              <div class="to-chart-plot to-chart-plot-tall si-chart-plot">
-                <div class="to-chart-ylabels" aria-hidden="true"></div>
-                <svg class="to-chart-svg" aria-hidden="true"></svg>
-                <div class="to-chart-xlabels"></div>
-              </div>
-            </div>
+    <!-- Row 3: Network interfaces table -->
+    <div class="si-card si-full-card">
+      <div class="si-card-title">网络接口</div>
+      <table class="si-table">
+        <thead>
+          <tr>
+            <th>接口名称</th>
+            <th>状态</th>
+            <th>IP地址</th>
+            <th>入站速率</th>
+            <th>出站速率</th>
+            <th>活跃连接</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="iface in interfaces" :key="iface.name">
+            <td><strong>{{ iface.name }}</strong></td>
+            <td><span :class="['si-status-dot', iface.status === 'up' ? 'si-dot-up' : 'si-dot-down']"></span> {{ iface.status === 'up' ? '在线' : '离线' }}</td>
+            <td class="mono">{{ iface.ip || '-' }}</td>
+            <td>{{ iface.rxRate }}</td>
+            <td>{{ iface.txRate }}</td>
+            <td>{{ iface.connections }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Row 4: 性能状况 KPIs -->
+    <div class="si-card si-full-card">
+      <div class="si-card-title">性能状况</div>
+      <div class="si-perf-grid">
+        <div class="si-perf-item">
+          <div class="si-perf-label">上行</div>
+          <div class="si-perf-value si-perf-blue">{{ perfUpstream }}</div>
+          <div class="si-perf-label" style="margin-top:6px">下行</div>
+          <div class="si-perf-value si-perf-green">{{ perfDownstream }}</div>
+        </div>
+        <div class="si-perf-item">
+          <div class="si-perf-label">连接数</div>
+          <div class="si-perf-value si-perf-big">{{ perfConnections }}</div>
+          <div class="si-perf-sub">
+            <span>TCP <strong>{{ perfTcp }}</strong></span>
+            <span>UDP <strong>{{ perfUdp }}</strong></span>
+            <span>ICMP <strong>{{ perfIcmp }}</strong></span>
           </div>
         </div>
+        <div class="si-perf-item">
+          <div class="si-perf-label">PPS</div>
+          <div class="si-perf-value">{{ perfPps }}</div>
+          <div class="si-perf-label" style="margin-top:6px">SYN PPS</div>
+          <div class="si-perf-value">{{ perfSyn }}</div>
+        </div>
+        <div class="si-perf-item">
+          <div class="si-perf-label">并发连接</div>
+          <div class="si-perf-value">{{ perfConcurrent }}</div>
+          <div class="si-perf-label" style="margin-top:6px">新建/s</div>
+          <div class="si-perf-value">{{ perfNewConn }}</div>
+        </div>
+        <div class="si-perf-item">
+          <div class="si-perf-label">丢包率</div>
+          <div class="si-perf-value si-perf-red">{{ perfLoss }}</div>
+          <div class="si-perf-label" style="margin-top:6px">时延</div>
+          <div class="si-perf-value">{{ perfLatency }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Row 5: Performance trend charts -->
+    <div class="si-row si-row-3">
+      <div class="si-card">
+        <div class="si-card-title">PPS 趋势</div>
+        <div class="si-mini-chart" ref="chartPpsEl"></div>
+      </div>
+      <div class="si-card">
+        <div class="si-card-title">在线用户趋势</div>
+        <div class="si-mini-chart" ref="chartUsersEl"></div>
+      </div>
+      <div class="si-card">
+        <div class="si-card-title">连接新建趋势</div>
+        <div class="si-mini-chart" ref="chartConnsEl"></div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import * as echarts from 'echarts'
 import { api } from '@/api/client'
 
-// Time range selector shared across all panels.
-type Range = 'realtime' | 'day' | 'week' | 'month'
-const activeRange = ref<Range>('realtime')
-const historyDisabled = ref(false) // CH not configured
+// Reactive data
+const systemTime = ref('—')
+const uptime = ref('—')
+const version = ref('NetSentry v1.0')
+const onlineUsers = ref(0)
+const cpuUsage = ref(0)
+const memUsage = ref(0)
+const memUsed = ref('—')
+const memTotal = ref('—')
+const diskUsage = ref(0)
+const diskUsed = ref('—')
+const diskTotal = ref('—')
+const interfaces = ref<Array<{ name: string; status: string; ip: string; rxRate: string; txRate: string; connections: string }>>([])
 
-// Persist chart instances across refreshes; ECharts will diff + animate
-// data updates smoothly instead of flashing the whole panel each tick.
-const charts: Map<string, echarts.ECharts> = new Map()
+// Performance KPIs
+const perfUpstream = ref('0 B/s')
+const perfDownstream = ref('0 B/s')
+const perfConnections = ref('0')
+const perfTcp = ref('0')
+const perfUdp = ref('0')
+const perfIcmp = ref('0')
+const perfPps = ref('0')
+const perfSyn = ref('N/A')
+const perfConcurrent = ref('0')
+const perfNewConn = ref('0')
+const perfLoss = ref('0%')
+const perfLatency = ref('— ms')
+
+// Chart refs
+const chartUsersEl = ref<HTMLElement | null>(null)
+const chartConnsEl = ref<HTMLElement | null>(null)
+const chartPpsEl = ref<HTMLElement | null>(null)
+let usersChart: echarts.ECharts | null = null
+let connsChart: echarts.ECharts | null = null
+let ppsChart: echarts.ECharts | null = null
+
+// Rolling buffers
+const usersBuf: { t: string; v: number }[] = []
+const connsBuf: { t: string; v: number }[] = []
+const ppsBuf: { t: string; v: number }[] = []
+let prevFlows = 0
+let prevTs = 0
 let timer: any = null
 
+function fmtBytes(bytes: number): string {
+  if (bytes >= 1e12) return (bytes / 1e12).toFixed(1) + ' TB'
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + ' GB'
+  if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + ' MB'
+  return (bytes / 1e3).toFixed(0) + ' KB'
+}
+function fmtRate(bytesPerSec: number): string {
+  if (bytesPerSec >= 1e9) return (bytesPerSec / 1e9).toFixed(1) + ' GB/s'
+  if (bytesPerSec >= 1e6) return (bytesPerSec / 1e6).toFixed(1) + ' MB/s'
+  if (bytesPerSec >= 1e3) return (bytesPerSec / 1e3).toFixed(1) + ' KB/s'
+  return bytesPerSec.toFixed(0) + ' B/s'
+}
 function fmtNum(n: number): string {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'
   return String(Math.round(n))
 }
-function setText(id: string, text: string) {
-  const el = document.getElementById(id)
-  if (el) el.textContent = text
-}
-function tsToLabel(ts: string): string {
-  const d = new Date(ts)
-  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+function tsLabel(): string {
+  return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function renderAreaChart(id: string, container: HTMLElement, xData: string[], yData: number[], color: string) {
-  let c = charts.get(id)
-  if (!c) {
-    c = echarts.init(container)
-    c.setOption({
-      animation: true,
-      animationDuration: 300,
-      animationDurationUpdate: 500,
-      animationEasingUpdate: 'cubicOut',
-      tooltip: { trigger: 'axis' },
-      grid: { left: 55, right: 15, top: 15, bottom: 30 },
-      xAxis: { type: 'category', data: [], axisLabel: { fontSize: 10 } },
-      yAxis: { type: 'value', axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
-      series: [{ type: 'line', data: [], smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
-    })
-    charts.set(id, c)
-  }
+function initChart(el: HTMLElement, color: string): echarts.ECharts {
+  const c = echarts.init(el)
   c.setOption({
-    xAxis: { data: xData, axisLabel: { interval: Math.floor(xData.length / 6) } },
-    series: [{ data: yData }],
+    animation: true,
+    tooltip: { trigger: 'axis' },
+    grid: { left: 50, right: 16, top: 10, bottom: 28 },
+    xAxis: { type: 'category', data: [], axisLabel: { fontSize: 10 }, boundaryGap: false },
+    yAxis: { type: 'value', axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+    series: [{ type: 'line', data: [], smooth: true, symbol: 'none', areaStyle: { opacity: 0.25, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
   })
+  return c
 }
 
-// Track cumulative counters across polls to derive true per-second rates.
-let prevFlows = 0
-let prevPkts = 0
-let prevTs = 0
-// Rolling client-side buffer for rate-derived series (backend only exposes
-// 300s bandwidth samples, no history for flow/user rates yet).
-const MAX_POINTS = 300
-const usersSeries: { t: string; v: number }[] = []
-const newConnSeries: { t: string; v: number }[] = []
-const ppsSeries: { t: string; v: number }[] = []
-
-function pushSeries(buf: { t: string; v: number }[], t: string, v: number) {
-  buf.push({ t, v })
-  if (buf.length > MAX_POINTS) buf.shift()
+function updateChart(c: echarts.ECharts, buf: { t: string; v: number }[]) {
+  c.setOption({
+    xAxis: { data: buf.map(p => p.t), axisLabel: { interval: Math.floor(buf.length / 5) } },
+    series: [{ data: buf.map(p => p.v) }],
+  })
 }
 
 async function refresh() {
   try {
-    const [bwResp, statsResp, onlineUsersResp] = await Promise.all([
-      api.trafficBandwidth(300).catch(() => [] as any[]),
+    const [statsResp, onlineResp, bwResp] = await Promise.all([
       api.stats().catch(() => ({} as any)),
       api.trafficOnlineUsers().catch(() => [] as any[]),
+      api.trafficBandwidth(10).catch(() => [] as any[]),
     ])
-
-    const samples: any[] = Array.isArray(bwResp) ? bwResp : []
-    const online: any[] = Array.isArray(onlineUsersResp) ? onlineUsersResp : []
     const s: any = statsResp || {}
+    const online: any[] = Array.isArray(onlineResp) ? onlineResp : []
+    const samples: any[] = Array.isArray(bwResp) ? bwResp : []
 
-    // ─── 在线用户 ──────────────────────────────────────────────────────────
-    // Definition: distinct IPs seen on the wire within the last 5 minutes
-    // (trafficstats.Aggregator user TTL). Sourced from /traffic/online-users.
-    const usersCurrent = online.length
+    // System time
+    systemTime.value = new Date().toLocaleString('zh-CN')
+    // Uptime
+    const uptimeSec = Number(s.uptime_seconds || 0)
+    if (uptimeSec > 0) {
+      const d = Math.floor(uptimeSec / 86400)
+      const h = Math.floor((uptimeSec % 86400) / 3600)
+      const m = Math.floor((uptimeSec % 3600) / 60)
+      uptime.value = `${d}天 ${h}小时 ${m}分钟`
+    }
+    // Version
+    if (s.version) version.value = s.version
 
-    // ─── 连接新建/s ────────────────────────────────────────────────────────
-    // Rate derived from delta of the cumulative `flows` counter (finalized
-    // flow count) between refresh calls. First poll shows 0 until we have
-    // a baseline.
+    // Online users
+    onlineUsers.value = online.length
+
+    // Resource usage
+    cpuUsage.value = Math.round(Number(s.cpu_usage || 0))
+    memUsage.value = Math.round(Number(s.mem_usage || 0))
+    if (s.mem_used && s.mem_total) {
+      memUsed.value = fmtBytes(s.mem_used)
+      memTotal.value = fmtBytes(s.mem_total)
+    }
+    diskUsage.value = Math.round(Number(s.disk_usage || 0))
+    if (s.disk_used && s.disk_total) {
+      diskUsed.value = fmtBytes(s.disk_used)
+      diskTotal.value = fmtBytes(s.disk_total)
+    }
+
+    // Network interfaces
+    const iface = s.capture_interface || 'eth0'
+    const last = samples.length ? samples[samples.length - 1] : null
+    const rxRate = last ? fmtRate((last.bytes_in || 0)) : '0 B/s'
+    const txRate = last ? fmtRate((last.bytes_out || 0)) : '0 B/s'
+    interfaces.value = [{
+      name: iface,
+      status: 'up',
+      ip: s.listen_addr || '—',
+      rxRate,
+      txRate,
+      connections: String(s.capture_flow_count || 0),
+    }]
+
+    // Connection rate
     const nowSec = Date.now() / 1000
-    const flowsCum = Number(s.flows || 0)
-    const pktsCum = Number(s.packets || 0)
+    const flowsCum = Number(s.flows || s.capture_flow_count || 0)
     let newConnRate = 0
-    let netPps = 0
     if (prevTs > 0) {
       const dt = Math.max(nowSec - prevTs, 1)
       newConnRate = Math.max(0, (flowsCum - prevFlows) / dt)
-      netPps = Math.max(0, (pktsCum - prevPkts) / dt)
-    } else {
-      // Fall back to bandwidth-sample PPS on first frame.
-      const last = samples.length ? samples[samples.length - 1] : null
-      netPps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
     }
     prevTs = nowSec
     prevFlows = flowsCum
-    prevPkts = pktsCum
 
-    // ─── 网络PPS ──────────────────────────────────────────────────────────
-    // Total packets/second observed on the capture NIC (heartbeat-delta
-    // driven; accurate). Same value shown on 流量概况 → PPS card.
+    // Performance KPIs
+    const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
+    perfUpstream.value = last ? fmtRate(last.bytes_out || 0) : '0 B/s'
+    perfDownstream.value = last ? fmtRate(last.bytes_in || 0) : '0 B/s'
+    perfConnections.value = fmtNum(Number(s.connections || s.capture_flow_count || 0))
+    perfTcp.value = fmtNum(Number(s.tcp_connections || 0))
+    perfUdp.value = fmtNum(Number(s.udp_connections || 0))
+    perfIcmp.value = fmtNum(Number(s.icmp_connections || 0))
+    perfPps.value = fmtNum(pps)
+    perfSyn.value = s.syn_pps != null ? fmtNum(Number(s.syn_pps)) : 'N/A'
+    perfConcurrent.value = fmtNum(Number(s.concurrent_connections || s.capture_flow_count || 0))
+    perfNewConn.value = fmtNum(Math.round(newConnRate))
+    perfLoss.value = s.loss_rate != null ? Number(s.loss_rate).toFixed(2) + '%' : '0%'
+    perfLatency.value = s.avg_latency != null ? Number(s.avg_latency).toFixed(2) + ' ms' : '— ms'
 
-    // Update current values
-    setText('siUsersCurrent', fmtNum(usersCurrent))
-    setText('siNewConnCurrent', fmtNum(newConnRate))
-    setText('siNetworkPpsCurrent', fmtNum(netPps))
-    // SYN / SYNACK counters are not tracked by the capture pipeline today.
-    setText('siSynPpsCurrent', 'N/A')
-    setText('siSynAckPpsCurrent', 'N/A')
+    // Push to rolling buffers
+    const t = tsLabel()
+    usersBuf.push({ t, v: online.length })
+    if (usersBuf.length > 60) usersBuf.shift()
+    connsBuf.push({ t, v: Math.round(newConnRate) })
+    if (connsBuf.length > 60) connsBuf.shift()
+    ppsBuf.push({ t, v: pps })
+    if (ppsBuf.length > 60) ppsBuf.shift()
 
-    // Push into client-side rolling buffers (rates only — bandwidth samples
-    // give us their own 300-point history so we don't need to buffer PPS).
-    const nowLabel = tsToLabel(new Date().toISOString())
-    pushSeries(usersSeries, nowLabel, usersCurrent)
-    pushSeries(newConnSeries, nowLabel, newConnRate)
-    pushSeries(ppsSeries, nowLabel, netPps)
-
-    // Render charts (incremental — no dispose, ECharts diffs data & animates)
-    const bwLabels = samples.map((x: any) => tsToLabel(x.ts))
-    const bwPps = samples.map((x: any) => (x.pkts_in || 0) + (x.pkts_out || 0))
-
-    if (usersSeries.length) {
-      const el = document.querySelector('[data-chart="online-users"] .to-chart-plot-tall')
-      if (el) renderAreaChart('online-users', el as HTMLElement, usersSeries.map(p => p.t), usersSeries.map(p => p.v), '#5470c6')
-    }
-    if (newConnSeries.length) {
-      const el = document.querySelector('[data-chart="new-connections"] .to-chart-plot-tall')
-      if (el) renderAreaChart('new-connections', el as HTMLElement, newConnSeries.map(p => p.t), newConnSeries.map(p => p.v), '#91cc75')
-    }
-    {
-      const el = document.querySelector('[data-chart="network-pps"] .to-chart-plot-tall')
-      if (el) {
-        if (samples.length) renderAreaChart('network-pps', el as HTMLElement, bwLabels, bwPps, '#fac858')
-        else if (ppsSeries.length) renderAreaChart('network-pps', el as HTMLElement, ppsSeries.map(p => p.t), ppsSeries.map(p => p.v), '#fac858')
-      }
-    }
-    // SYN / SYNACK panels: no data source in this build.
-    for (const key of ['syn-pps', 'syn-ack-pps']) {
-      const el = document.querySelector(`[data-chart="${key}"] .to-chart-plot-tall`)
-      if (el) (el as HTMLElement).innerHTML = '<div style="grid-column:1/-1;grid-row:1;display:flex;align-items:center;justify-content:center;color:#909399;font-size:12px">当前构建未采集 TCP 标志位统计</div>'
-    }
+    // Update charts
+    if (usersChart) updateChart(usersChart, usersBuf)
+    if (connsChart) updateChart(connsChart, connsBuf)
+    if (ppsChart) updateChart(ppsChart, ppsBuf)
   } catch (err) {
     console.error('system-info refresh failed', err)
   }
 }
 
-function fmtHistoryLabel(ts: string, range: Range): string {
-  const d = new Date(ts)
-  if (range === 'day') {
-    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-  }
-  if (range === 'week') {
-    return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`
-  }
-  // month
-  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}h`
+function handleResize() {
+  usersChart?.resize()
+  connsChart?.resize()
+  ppsChart?.resize()
 }
-
-async function refreshHistory(range: 'day' | 'week' | 'month') {
-  try {
-    const resp = await api.historyTraffic(range)
-    if (resp?.disabled) {
-      historyDisabled.value = true
-      // Fall back to realtime silently.
-      activeRange.value = 'realtime'
-      return
-    }
-    const items = resp?.items || []
-    const labels = items.map(it => fmtHistoryLabel(it.timestamp, range))
-    const usersData = items.map(it => it.online_users)
-    const newConnData = items.map(it => Math.round(it.new_conns / 60)) // per-minute → per-second
-    const ppsData = items.map(it => it.avg_pps)
-
-    // Current values = the latest bucket
-    const last = items.length ? items[items.length - 1] : null
-    setText('siUsersCurrent', fmtNum(last?.online_users || 0))
-    setText('siNewConnCurrent', fmtNum(last ? last.new_conns / 60 : 0))
-    setText('siNetworkPpsCurrent', fmtNum(last?.avg_pps || 0))
-    setText('siSynPpsCurrent', 'N/A')
-    setText('siSynAckPpsCurrent', 'N/A')
-
-    if (items.length) {
-      const uEl = document.querySelector('[data-chart="online-users"] .to-chart-plot-tall')
-      if (uEl) renderAreaChart('online-users', uEl as HTMLElement, labels, usersData, '#5470c6')
-      const cEl = document.querySelector('[data-chart="new-connections"] .to-chart-plot-tall')
-      if (cEl) renderAreaChart('new-connections', cEl as HTMLElement, labels, newConnData, '#91cc75')
-      const pEl = document.querySelector('[data-chart="network-pps"] .to-chart-plot-tall')
-      if (pEl) renderAreaChart('network-pps', pEl as HTMLElement, labels, ppsData, '#fac858')
-    }
-    for (const key of ['syn-pps', 'syn-ack-pps']) {
-      const el = document.querySelector(`[data-chart="${key}"] .to-chart-plot-tall`)
-      if (el) (el as HTMLElement).innerHTML = '<div style="grid-column:1/-1;grid-row:1;display:flex;align-items:center;justify-content:center;color:#909399;font-size:12px">当前构建未采集 TCP 标志位统计</div>'
-    }
-  } catch (err) {
-    console.error('system-info history refresh failed', err)
-  }
-}
-
-function tick() {
-  if (activeRange.value === 'realtime') {
-    refresh()
-  } else {
-    refreshHistory(activeRange.value)
-  }
-}
-
-function handleResize() { charts.forEach(c => c.resize()) }
-
-// When range changes, dispose all live charts (x-axis semantics differ so
-// they need to be re-initialised from scratch), then refresh immediately
-// and adjust polling cadence (realtime = 3s, day = 30s, week/month = 5min).
-watch(activeRange, (r) => {
-  if (timer) clearInterval(timer)
-  charts.forEach(c => c.dispose())
-  charts.clear()
-  tick()
-  const cadence = r === 'realtime' ? 3000 : r === 'day' ? 30_000 : 5 * 60_000
-  timer = setInterval(tick, cadence)
-})
 
 onMounted(() => {
-  tick()
-  timer = setInterval(tick, 3000)
+  if (chartUsersEl.value) usersChart = initChart(chartUsersEl.value, '#5470c6')
+  if (chartConnsEl.value) connsChart = initChart(chartConnsEl.value, '#91cc75')
+  if (chartPpsEl.value) ppsChart = initChart(chartPpsEl.value, '#fac858')
+  refresh()
+  timer = setInterval(refresh, 3000)
   window.addEventListener('resize', handleResize)
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
-  charts.forEach(c => c.dispose())
-  charts.clear()
+  usersChart?.dispose()
+  connsChart?.dispose()
+  ppsChart?.dispose()
   window.removeEventListener('resize', handleResize)
 })
 </script>
 
 <style scoped>
-.nv-border-card {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
+.si-page {
+  padding: 0 4px;
+}
+
+/* ═══ Rows ═══ */
+.si-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.si-row-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.si-row-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* ═══ Cards ═══ */
+.si-card {
   background: #fff;
-  overflow: hidden;
+  border-radius: 6px;
+  padding: 20px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  border: 1px solid #e8e8e8;
 }
-
-.nv-tabs-header {
-  flex-shrink: 0;
-  padding: 0 16px;
-  border-bottom: 1px solid #e4e7ed;
-  background: #fafafa;
+.si-full-card {
+  margin-bottom: 16px;
 }
-
-.nv-tabs-nav {
-  display: flex;
-  gap: 0;
-}
-
-.nv-tab {
-  position: relative;
-  padding: 12px 20px;
-  border: none;
-  background: transparent;
+.si-card-title {
   font-size: 14px;
   font-weight: 600;
-  color: #606266;
-  cursor: pointer;
-  white-space: nowrap;
+  color: #303133;
+  margin-bottom: 16px;
 }
 
-.nv-tab.active {
-  color: #409eff;
-}
-
-.nv-tab.active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 20px;
-  right: 20px;
-  height: 2px;
-  background: #409eff;
-  border-radius: 1px 1px 0 0;
-}
-
-.nv-tabs-body {
-  flex: 1;
-  min-height: 0;
+/* ═══ Stat Cards ═══ */
+.si-stat-card {
   display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  align-items: center;
+  gap: 14px;
 }
-
-.si-dashboard-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  background: #f0f2f5;
-}
-
-.si-charts-stack {
+.si-stat-icon {
+  font-size: 28px;
+  width: 48px;
+  height: 48px;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 12px;
-}
-
-.si-chart-panel {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
-}
-
-.si-panel-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px 6px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: #f0f5ff;
   flex-shrink: 0;
 }
-
-.si-panel-head-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 10px;
+.si-stat-body {
   min-width: 0;
 }
-
-.si-panel-title {
-  margin: 0;
-  font-size: 14px;
+.si-stat-title {
+  font-size: 13px;
+  color: #909399;
+  margin-bottom: 4px;
+}
+.si-stat-value {
+  font-size: 18px;
   font-weight: 700;
   color: #303133;
   white-space: nowrap;
-}
-
-.si-panel-current {
-  font-size: 14px;
-  font-weight: 700;
-  color: #409eff;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.si-panel-stats {
-  font-size: 12px;
-  color: #909399;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.si-range-tabs {
-  display: inline-flex;
-  flex-shrink: 0;
-  border: 1px solid #dcdfe6;
-  border-radius: 4px;
   overflow: hidden;
-  background: #fff;
+  text-overflow: ellipsis;
 }
 
-.si-range-tab {
-  min-width: 36px;
-  padding: 4px 12px;
-  border: none;
-  background: #fff;
-  color: #606266;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.si-range-tab + .si-range-tab {
-  border-left: 1px solid #dcdfe6;
-}
-
-.si-range-tab.active {
-  background: #409eff;
-  color: #fff;
-}
-
-.si-range-tab:hover:not(.active):not(:disabled) {
-  background: #f5f7fa;
-}
-
-.si-range-tab:disabled {
-  color: #c0c4cc;
-  background: #fafbfc;
-  cursor: not-allowed;
-}
-
-.si-dual-legend {
+/* ═══ Progress Bars ═══ */
+.si-progress-wrap {
   display: flex;
-  justify-content: flex-end;
-  gap: 14px;
-  padding: 0 14px 6px;
-  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
 }
-
-.si-panel-chart {
-  position: relative;
-  padding: 0 10px 10px 0;
+.si-progress-bar {
+  flex: 1;
+  height: 12px;
+  background: #f0f2f5;
+  border-radius: 6px;
+  overflow: hidden;
 }
-
-.si-yunit {
-  position: absolute;
-  left: 14px;
-  top: 0;
-  z-index: 2;
-  font-size: 11px;
+.si-progress-fill {
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.6s ease;
+}
+.si-fill-cpu { background: #2a88e6; }
+.si-fill-mem { background: #52c41a; }
+.si-fill-disk { background: #fa8c16; }
+.si-progress-text {
+  font-size: 14px;
   font-weight: 600;
+  color: #303133;
+  min-width: 40px;
+  text-align: right;
+}
+.si-progress-detail {
+  font-size: 12px;
   color: #909399;
-  pointer-events: none;
+  margin-top: 6px;
 }
 
-.si-chart-plot {
-  position: relative;
-  padding-top: 14px;
-}
-
-.to-chart-plot-tall {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
-  grid-template-rows: 200px auto;
-  column-gap: 10px;
-  align-items: stretch;
-  contain: layout style;
-  padding-top: 14px;
-  position: relative;
-}
-
-.to-chart-ylabels {
-  grid-column: 1;
-  grid-row: 1;
-  position: relative;
-  height: 200px;
-}
-
-.to-chart-svg {
-  grid-column: 2;
-  grid-row: 1;
+/* ═══ Table ═══ */
+.si-table {
   width: 100%;
-  height: 200px;
-  min-width: 0;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.si-table th {
+  text-align: left;
+  padding: 10px 12px;
+  background: #fafafa;
+  color: #606266;
+  font-weight: 600;
+  border-bottom: 1px solid #ebeef5;
+}
+.si-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #ebeef5;
+  color: #303133;
+}
+.si-table tr:last-child td {
+  border-bottom: none;
+}
+.si-status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.si-dot-up { background: #52c41a; }
+.si-dot-down { background: #f5222d; }
+
+/* ═══ Performance Grid ═══ */
+.si-perf-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 16px;
+}
+.si-perf-item {
+  text-align: center;
+  padding: 12px 8px;
+  border-radius: 6px;
+  background: #fafbfc;
+  border: 1px solid #f0f0f0;
+}
+.si-perf-label {
+  font-size: 12px;
+  color: #8c8c8c;
+}
+.si-perf-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: #303133;
+  margin-top: 2px;
+}
+.si-perf-big {
+  font-size: 22px;
+}
+.si-perf-blue { color: #2a88e6; }
+.si-perf-green { color: #52c41a; }
+.si-perf-red { color: #f56c6c; }
+.si-perf-sub {
+  display: flex;
+  justify-content: space-around;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #8c8c8c;
+}
+.si-perf-sub strong {
+  color: #303133;
 }
 
-.to-chart-xlabels {
-  grid-column: 2;
-  grid-row: 2;
-  position: relative;
-  height: 28px;
-  margin: 0 8px 0 0;
-  border-top: 1px solid #c8ccd0;
+/* ═══ Mini Charts ═══ */
+.si-mini-chart {
+  height: 180px;
+  width: 100%;
 }
 </style>

@@ -1,100 +1,177 @@
 <template>
-  <div class="nv-page">
-    <el-card shadow="never">
-      <template #header><div class="card-header"><span>Top 应用</span>
-        <el-button size="small" :icon="Refresh" circle @click="load" :loading="loading" /></div></template>
-      <el-row :gutter="16">
-        <el-col :span="10">
-          <div ref="pieRef" class="chart-box" />
-        </el-col>
-        <el-col :span="14">
-          <div ref="barRef" class="chart-box" />
-        </el-col>
-      </el-row>
-      <el-table :data="apps" stripe size="small" style="margin-top:12px" max-height="320">
-        <el-table-column type="index" width="50" />
-        <el-table-column prop="name" label="应用" min-width="120" />
-        <el-table-column prop="bytes" label="流量" sortable min-width="100">
-          <template #default="{ row }">{{ fmtBytes(row.bytes || 0) }}</template>
-        </el-table-column>
-        <el-table-column prop="packets" label="包数" sortable min-width="80">
-          <template #default="{ row }">{{ fmtNum(row.packets || 0) }}</template>
-        </el-table-column>
-        <el-table-column prop="flows" label="流数" sortable min-width="70" />
-        <el-table-column prop="pct" label="占比" min-width="70">
-          <template #default="{ row }">{{ row.pct?.toFixed(1) }}%</template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+  <div class="ta-page">
+    <div class="ta-card">
+      <div class="ta-card-header">
+        <span class="ta-card-title">Top应用</span>
+        <span class="ta-card-extra">📦 共 {{ apps.length }} 个应用</span>
+      </div>
+      <div class="ta-card-body">
+        <div class="ta-chart" ref="chartEl"></div>
+        <table class="ta-table">
+          <thead>
+            <tr>
+              <th style="width:70px">排名</th>
+              <th>应用名称</th>
+              <th>连接数</th>
+              <th>上行速率</th>
+              <th>下行速率</th>
+              <th>总流量</th>
+              <th>流量占比</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, idx) in pagedApps" :key="row.name">
+              <td><span v-if="globalIdx(idx) <= 3" :class="['ta-rank', 'ta-rank-' + globalIdx(idx)]">{{ globalIdx(idx) }}</span><span v-else>{{ globalIdx(idx) }}</span></td>
+              <td><strong>{{ row.name }}</strong></td>
+              <td>{{ fmtNum(row.flows || 0) }}</td>
+              <td>{{ fmtRate(row.bytes_out || 0) }}</td>
+              <td>{{ fmtRate(row.bytes_in || 0) }}</td>
+              <td>{{ fmtBytes(row.bytes || 0) }}</td>
+              <td>{{ row.pct.toFixed(1) }}%</td>
+            </tr>
+            <tr v-if="!apps.length">
+              <td colspan="7" class="ta-empty">暂无数据</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="ta-pagination" v-if="apps.length > pageSize">
+          <span class="ta-page-total">共 {{ apps.length }} 条</span>
+          <button class="ta-page-btn" :disabled="currentPage <= 1" @click="currentPage--">&lt;</button>
+          <span class="ta-page-num">{{ currentPage }} / {{ totalPages }}</span>
+          <button class="ta-page-btn" :disabled="currentPage >= totalPages" @click="currentPage++">&gt;</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
-import { fmtBytes, fmtNum } from './api'
 
-const loading = ref(false)
-const pieRef = ref<HTMLElement | null>(null)
-const barRef = ref<HTMLElement | null>(null)
 const apps = ref<any[]>([])
-// Persist chart instances so ECharts diffs & animates instead of flashing.
-const charts: Map<string, echarts.ECharts> = new Map()
-const COLORS = ['#5470c6','#91cc75','#fac858','#ee6666','#73c0de','#3ba272','#fc8452','#9a60b4','#ea7ccc','#ff9f7f']
+const currentPage = ref(1)
+const pageSize = 20
+const chartEl = ref<HTMLElement | null>(null)
+let chart: echarts.ECharts | null = null
 
-function getChart(id: string, container: HTMLElement, baseOption: any): echarts.ECharts {
-  let c = charts.get(id)
-  if (!c) {
-    c = echarts.init(container)
-    c.setOption(baseOption)
-    charts.set(id, c)
-  }
-  return c
+const totalPages = computed(() => Math.max(1, Math.ceil(apps.value.length / pageSize)))
+const pagedApps = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+  return apps.value.slice(start, start + pageSize)
+})
+function globalIdx(idx: number) { return (currentPage.value - 1) * pageSize + idx + 1 }
+
+function fmtBytes(b: number): string {
+  if (!b) return '0 B'
+  if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB'
+  if (b >= 1e6) return (b / 1e6).toFixed(1) + ' MB'
+  if (b >= 1e3) return (b / 1e3).toFixed(1) + ' KB'
+  return b.toFixed(0) + ' B'
 }
-function resizeCharts() { charts.forEach(c => c.resize()) }
+function fmtRate(b: number): string {
+  if (b >= 1e6) return (b / 1e6).toFixed(2) + ' MB/s'
+  if (b >= 1e3) return (b / 1e3).toFixed(2) + ' KB/s'
+  return b.toFixed(0) + ' B/s'
+}
+function fmtNum(n: number): string {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'
+  return String(Math.round(n))
+}
+
+function renderChart() {
+  if (!chartEl.value) return
+  if (!chart) chart = echarts.init(chartEl.value)
+  const top10 = apps.value.slice(0, 10)
+  chart.setOption({
+    title: { text: 'Top应用流量分布', left: 'center', textStyle: { fontSize: 14 } },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    legend: { data: ['上行', '下行'], bottom: 0 },
+    grid: { left: 60, right: 20, top: 40, bottom: 60 },
+    xAxis: { type: 'category', data: top10.map(d => d.name), axisLabel: { rotate: 30 } },
+    yAxis: { type: 'value', name: 'MB/s' },
+    series: [
+      { name: '上行', type: 'bar', stack: 'total', data: top10.map(d => +((d.bytes_out || 0) / 1e6).toFixed(2)), itemStyle: { color: '#2a88e6' } },
+      { name: '下行', type: 'bar', stack: 'total', data: top10.map(d => +((d.bytes_in || 0) / 1e6).toFixed(2)), itemStyle: { color: '#52c41a' } },
+    ],
+  })
+}
 
 async function load() {
-  loading.value = true
   try {
     const resp = await fetch('/ndpi/named')
     const data = await resp.json()
     const protocols: any[] = data?.protocols || []
-    const total = protocols.reduce((s, p) => s + (p.bytes || 0), 0) || 1
-    apps.value = protocols.map(p => ({ ...p, pct: (p.bytes || 0) / total * 100 })).sort((a, b) => b.bytes - a.bytes)
-    renderCharts()
-  } catch { /* silent */ } finally { loading.value = false }
+    const total = protocols.reduce((s: number, p: any) => s + (p.bytes || 0), 0) || 1
+    apps.value = protocols
+      .map((p: any) => ({ ...p, pct: (p.bytes || 0) / total * 100 }))
+      .sort((a: any, b: any) => b.bytes - a.bytes)
+    renderChart()
+  } catch { /* silent */ }
 }
 
-function renderCharts() {
-  const top10 = apps.value.slice(0, 10)
-  if (pieRef.value) {
-    const c = getChart('pie', pieRef.value, {
-      animation: true, animationDurationUpdate: 500,
-      tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
-      series: [{ type: 'pie', radius: ['35%','65%'], label: { fontSize: 11 }, data: [] }],
-    })
-    c.setOption({ series: [{ data: top10.map((d, i) => ({ name: d.name, value: d.bytes, itemStyle: { color: COLORS[i % COLORS.length] } })) }] })
-  }
-  if (barRef.value) {
-    const c = getChart('bar', barRef.value, {
-      animation: true, animationDurationUpdate: 500, animationEasingUpdate: 'cubicOut',
-      tooltip: { trigger: 'axis' }, grid: { left: 100, right: 20, top: 10, bottom: 20 },
-      xAxis: { type: 'value' }, yAxis: { type: 'category', data: [], axisLabel: { fontSize: 11 } },
-      series: [{ type: 'bar', data: [] }],
-    })
-    c.setOption({
-      yAxis: { data: top10.map(d => d.name).reverse() },
-      series: [{ data: top10.map((d, i) => ({ value: d.bytes, itemStyle: { color: COLORS[i % COLORS.length] } })).reverse() }],
-    })
-  }
-}
+function handleResize() { chart?.resize() }
 
-onMounted(() => { load(); window.addEventListener('resize', resizeCharts) })
-onBeforeUnmount(() => { charts.forEach(c => c.dispose()); charts.clear(); window.removeEventListener('resize', resizeCharts) })
+onMounted(() => {
+  load()
+  window.addEventListener('resize', handleResize)
+})
+onBeforeUnmount(() => {
+  chart?.dispose()
+  window.removeEventListener('resize', handleResize)
+})
 </script>
 
 <style scoped>
-.card-header { display: flex; align-items: center; justify-content: space-between; }
-.chart-box { height: 300px; }
+.ta-page { padding: 0 4px; }
+.ta-card {
+  background: #fff;
+  border-radius: 6px;
+  border: 1px solid #e8e8e8;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+  overflow: hidden;
+}
+.ta-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid #f0f0f0;
+}
+.ta-card-title { font-size: 16px; font-weight: 600; color: #303133; }
+.ta-card-extra { font-size: 13px; color: #606266; }
+.ta-card-body { padding: 0; }
+
+.ta-chart { height: 350px; padding: 16px; }
+
+.ta-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ta-table th {
+  text-align: left; padding: 10px 12px; background: #fafafa;
+  color: #606266; font-weight: 600; border-bottom: 1px solid #ebeef5; white-space: nowrap;
+}
+.ta-table td { padding: 9px 12px; border-bottom: 1px solid #f0f0f0; color: #303133; }
+.ta-table tbody tr:hover { background: #f5f7fa; }
+.ta-empty { text-align: center; color: #909399; padding: 40px 0 !important; }
+
+.ta-rank {
+  display: inline-block; width: 22px; height: 22px; line-height: 22px;
+  text-align: center; border-radius: 4px; font-size: 12px; font-weight: 700; color: #fff;
+}
+.ta-rank-1 { background: #faad14; }
+.ta-rank-2 { background: #bfbfbf; }
+.ta-rank-3 { background: #d48806; }
+
+.ta-pagination {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 8px; padding: 12px 20px; border-top: 1px solid #f0f0f0;
+}
+.ta-page-total { font-size: 13px; color: #909399; margin-right: 8px; }
+.ta-page-btn {
+  width: 28px; height: 28px; border: 1px solid #d9d9d9; border-radius: 4px;
+  background: #fff; cursor: pointer; font-size: 13px; color: #303133;
+}
+.ta-page-btn:disabled { color: #c0c4cc; cursor: not-allowed; }
+.ta-page-btn:hover:not(:disabled) { border-color: #1890ff; color: #1890ff; }
+.ta-page-num { font-size: 13px; color: #303133; }
 </style>

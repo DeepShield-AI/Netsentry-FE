@@ -2,11 +2,17 @@
   <div class="nv-border-card">
     <div class="nv-tabs-header">
       <div class="nv-tabs-nav" role="tablist">
-        <button type="button" class="nv-tab active" role="tab" aria-selected="true">流量概况</button>
+        <button type="button" class="nv-tab" :class="{ active: activeTab === 'traffic' }" role="tab" @click="activeTab = 'traffic'">流量概况</button>
+        <button type="button" class="nv-tab" :class="{ active: activeTab === 'performance' }" role="tab" @click="activeTab = 'performance'">性能概况</button>
       </div>
     </div>
     <div class="nv-tabs-body">
-      <div class="to-dashboard-scroll">
+      <!-- 性能概况 tab -->
+      <div v-if="activeTab === 'performance'" class="to-dashboard-scroll">
+        <PerformanceView />
+      </div>
+      <!-- 流量概况 tab -->
+      <div v-show="activeTab === 'traffic'" class="to-dashboard-scroll">
         <div class="to-dashboard">
           <!-- 4 张统计卡 -->
           <div class="to-summary-row-5">
@@ -198,9 +204,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import * as echarts from 'echarts'
 import { api } from '@/api/client'
+import PerformanceView from './PerformanceView.vue'
+
+const activeTab = ref<'traffic' | 'performance'>('traffic')
 
 // Keep chart instances alive across refreshes so ECharts can diff & animate
 // incrementally (smooth line sliding, bars fading in) instead of the whole
