@@ -8,7 +8,7 @@ use crate::afpacket_source::AfPacketSource;
 use crate::config::Config;
 use crate::error::Result;
 use crate::flow::{FlowSnapshot, FlowTable};
-use crate::ipc::{wire, IpcWriter};
+use crate::ipc::{wire, HeartbeatShmWriter, IpcWriter};
 use crate::metrics::{Metrics, WorkerWatchdog};
 use crate::ndpi::{Classification, Detector};
 use crate::parser::{self, ParsedPacket};
@@ -57,6 +57,9 @@ pub fn run(
     let ipc_path = cfg.ipc.shm_dir.join(format!("cap-w{worker_id}.ring"));
     let writer = IpcWriter::create(&ipc_path, cfg.ipc.ring_capacity, cfg.ipc.ring_slot_size)?;
     tracing::info!(worker = worker_id, ?ipc_path, "ipc ring ready");
+
+    let hb_shm = HeartbeatShmWriter::create(&cfg.ipc.shm_dir, worker_id)?;
+    tracing::info!(worker = worker_id, path = ?hb_shm.path(), "heartbeat SHM ready");
 
     // ── 全流量存储（可选）：每 worker 独占写自己的 PCAP 段文件 ──
     let mut pcap: Option<PcapWriter> = if cfg.storage.enabled {
@@ -288,6 +291,16 @@ pub fn run(
         }
 
         if now.duration_since(last_hb) >= hb_interval {
+            // Heartbeats go out-of-band via dedicated SHM — never blocked by
+            // ring backpressure. The old ring-based push is kept as a fallback
+            // for agents that haven't been upgraded yet.
+            hb_shm.update(
+                metrics.rx_packets.load(Ordering::Relaxed),
+                metrics.rx_bytes.load(Ordering::Relaxed),
+                metrics.ipc_pushed.load(Ordering::Relaxed),
+                metrics.ipc_drops.load(Ordering::Relaxed),
+                flow.len() as u64,
+            );
             push_heartbeat(&writer, worker_id, &metrics);
             if let Ok(stats) = src.read_stats() {
                 if stats.drops > 0 {

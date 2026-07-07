@@ -59,6 +59,8 @@ type Reader struct {
 	mu      sync.Mutex
 	pumps   map[string]*pump // path → pump
 	stopped bool
+
+	hbShm *HeartbeatShmReader // out-of-band heartbeat poller
 }
 
 // HandlerFactory creates a per-pump Handler instance. When set via
@@ -118,6 +120,18 @@ func (r *Reader) Start(ctx context.Context) error {
 	if err := r.rescan(); err != nil {
 		return fmt.Errorf("ipc: initial scan: %w", err)
 	}
+
+	// Start out-of-band heartbeat SHM poller. Uses the shared handler
+	// (not per-pump factory) because heartbeat events must go to the
+	// Dispatcher regardless of isolation mode.
+	h := r.handler
+	if r.factory != nil {
+		// For factory mode we need one dedicated handler for heartbeats.
+		// The factory returns isolated handlers; we want the shared one.
+		// Fall through to use r.handler which is set to the Dispatcher.
+	}
+	r.hbShm = NewHeartbeatShmReader(r.shmDir, h, r.logger, 1*time.Second)
+	r.hbShm.Start()
 
 	ticker := time.NewTicker(r.scanEvery)
 	defer ticker.Stop()
@@ -194,6 +208,9 @@ func (r *Reader) shutdown() {
 
 	for _, p := range pumps {
 		p.stop()
+	}
+	if r.hbShm != nil {
+		r.hbShm.Stop()
 	}
 }
 
