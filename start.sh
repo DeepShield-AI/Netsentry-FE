@@ -253,7 +253,7 @@ block_count = ${BLOCK_COUNT:-64}
 frame_size = ${FRAME_SIZE:-2048}
 block_timeout_ms = ${BLOCK_TIMEOUT:-10}
 snaplen = ${CAP_SNAPLEN:-1500}
-workers = "${WORKERS:-auto}"
+workers = $(if [[ "${WORKERS:-auto}" == \[* ]]; then echo "${WORKERS}"; else echo "\"${WORKERS:-auto}\""; fi)
 ipc_backpressure_threshold = ${BACKPRESSURE:-10000}
 max_worker_restarts = ${MAX_RESTARTS:-5}
 

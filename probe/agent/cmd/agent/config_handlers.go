@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -269,7 +270,7 @@ block_count = ` + itoa(cfg.BlockCnt) + `
 frame_size = ` + itoa(cfg.FrameSz) + `
 block_timeout_ms = ` + itoa(cfg.BlockTmo) + `
 snaplen = ` + itoa(cfg.Snaplen) + `
-workers = "` + cfg.Workers + `"
+workers = ` + fmtWorkers(cfg.Workers) + `
 
 [flow_table]
 size_per_core = ` + itoa(cfg.FlowTableSize) + `
@@ -312,6 +313,17 @@ func btoa(b bool) string {
 
 func itoa(n int) string {
 	return strconv.Itoa(n)
+}
+
+// fmtWorkers formats the workers config value for TOML output.
+// "auto" → quoted string: "auto"
+// "[0, 1, 2]" → bare TOML array: [0, 1, 2]
+func fmtWorkers(w string) string {
+	s := strings.TrimSpace(w)
+	if strings.HasPrefix(s, "[") {
+		return s // already a TOML-compatible array literal
+	}
+	return `"` + s + `"` // string value like "auto"
 }
 
 // ── Raw YAML config handlers ────────────────────────────────────────────────
