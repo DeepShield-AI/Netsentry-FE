@@ -60,6 +60,88 @@ func trafficBandwidthHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
 	}
 }
 
+func trafficBandwidthByCategoryHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	type catMeta struct {
+		Key   string `json:"key"`
+		Label string `json:"label"`
+		Color string `json:"color"`
+	}
+	type catPoint struct {
+		Ts    string `json:"ts"`
+		Value uint64 `json:"value"`
+	}
+	type response struct {
+		Categories []catMeta             `json:"categories"`
+		Series     map[string][]catPoint `json:"series"`      // key → bits time series
+		PktSeries  map[string][]catPoint `json:"pkt_series"`  // key → packets time series
+		ConnSeries map[string][]catPoint `json:"conn_series"` // key → connections time series
+	}
+
+	// Static category metadata matching the Vue traffic-categories.
+	catLabels := map[string]catMeta{
+		"unknown":  {Key: "unknown", Label: "未知流量", Color: "#c0c4cc"},
+		"common":   {Key: "common", Label: "常用协议", Color: "#5470c6"},
+		"p2p":      {Key: "p2p", Label: "P2P下载", Color: "#c23531"},
+		"tv":       {Key: "tv", Label: "网络电视", Color: "#fac858"},
+		"social":   {Key: "social", Label: "社交", Color: "#ee6666"},
+		"stream":   {Key: "stream", Label: "流媒体", Color: "#9a60b4"},
+		"voip":     {Key: "voip", Label: "网络电话", Color: "#73c0de"},
+		"game":     {Key: "game", Label: "网络游戏", Color: "#fc8452"},
+		"finance":  {Key: "finance", Label: "金融财经", Color: "#6b4c9a"},
+		"business": {Key: "business", Label: "商业系统", Color: "#3d5a80"},
+		"other":    {Key: "other", Label: "其它", Color: "#36cfc9"},
+		"http":     {Key: "http", Label: "HTTP协议", Color: "#5b9bd5"},
+		"mobile":   {Key: "mobile", Label: "移动应用", Color: "#91cc75"},
+		"custom":   {Key: "custom", Label: "自定义协议", Color: "#d4b106"},
+	}
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+		if seconds <= 0 {
+			seconds = 300
+		}
+		samples := agg.BandwidthHistoryByCategory(seconds)
+
+		// Build per-category time series for bytes (→ bits), packets, and connections.
+		series := make(map[string][]catPoint)
+		pktSeries := make(map[string][]catPoint)
+		connSeries := make(map[string][]catPoint)
+		for _, cat := range trafficstats.AllCategories {
+			series[cat] = nil
+			pktSeries[cat] = nil
+			connSeries[cat] = nil
+		}
+		for _, s := range samples {
+			ts := s.Timestamp.UTC().Format("2006-01-02T15:04:05Z")
+			for cat, bytes := range s.ByCategory {
+				series[cat] = append(series[cat], catPoint{Ts: ts, Value: bytes * 8}) // bytes → bits
+			}
+			for cat, pkts := range s.PktByCategory {
+				pktSeries[cat] = append(pktSeries[cat], catPoint{Ts: ts, Value: pkts})
+			}
+			for cat, conns := range s.ConnByCategory {
+				connSeries[cat] = append(connSeries[cat], catPoint{Ts: ts, Value: conns})
+			}
+		}
+
+		// Build ordered categories list.
+		cats := make([]catMeta, 0, len(trafficstats.AllCategories))
+		for _, k := range trafficstats.AllCategories {
+			if m, ok := catLabels[k]; ok {
+				cats = append(cats, m)
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response{
+			Categories: cats,
+			Series:     series,
+			PktSeries:  pktSeries,
+			ConnSeries: connSeries,
+		})
+	}
+}
+
 func intelHitsHandler(enricher *intel.Enricher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

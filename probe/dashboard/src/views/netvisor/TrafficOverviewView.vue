@@ -206,6 +206,7 @@ import { api } from '@/api/client'
 // incrementally (smooth line sliding, bars fading in) instead of the whole
 // panel flashing on every tick. Keyed by a stable chart id.
 const charts: Map<string, echarts.ECharts> = new Map()
+const chartTypes: Map<string, string> = new Map() // tracks chart type (e.g. 'area' vs 'stacked')
 let timer: any = null
 
 function fmtBps(n: number): string {
@@ -232,12 +233,20 @@ function tsToLabel(ts: string): string {
 // Get-or-init an ECharts instance keyed by id. First call installs the
 // full option (axes, styles, animation config); subsequent calls only push
 // new data via setOption which triggers ECharts' internal diff/animation.
-function getChart(id: string, container: HTMLElement, baseOption: any): echarts.ECharts {
+function getChart(id: string, container: HTMLElement, baseOption: any, chartType = 'default'): echarts.ECharts {
   let c = charts.get(id)
+  const prevType = chartTypes.get(id)
+  // If chart type changed, dispose old instance and recreate.
+  if (c && prevType && prevType !== chartType) {
+    c.dispose()
+    c = undefined
+    charts.delete(id)
+  }
   if (!c) {
     c = echarts.init(container)
     c.setOption(baseOption)
     charts.set(id, c)
+    chartTypes.set(id, chartType)
   }
   return c
 }
@@ -264,11 +273,121 @@ function upsertAreaChart(id: string, container: HTMLElement, xData: string[], yD
       splitLine: { lineStyle: { type: 'dashed' } },
     },
     series: [{ type: 'line', data: [], smooth: true, symbol: 'none', areaStyle: { opacity: 0.3, color }, itemStyle: { color }, lineStyle: { width: 1.5 } }],
-  })
+  }, 'area')
   // Only push the changing bits so ECharts animates the transition.
   c.setOption({
     xAxis: { data: xData, axisLabel: { interval: Math.floor(xData.length / 6) } },
     series: [{ data: yData }],
+  })
+}
+
+// Per-category stacked area chart (used for bandwidth, PPS, and connections).
+// unit: 'bps' (default), 'pps', or 'conn'
+function upsertStackedAreaChart(
+  id: string,
+  container: HTMLElement,
+  xData: string[],
+  categories: Array<{ key: string; label: string; color: string }>,
+  seriesData: Record<string, number[]>,
+  unit: 'bps' | 'pps' | 'conn' = 'bps',
+) {
+  const stackId = id // unique stack per chart
+  const seriesList = categories.map(cat => ({
+    name: cat.label,
+    type: 'line' as const,
+    stack: stackId,
+    data: seriesData[cat.key] || [],
+    smooth: true,
+    symbol: 'none',
+    lineStyle: { width: 0 },
+    areaStyle: { opacity: 0.85, color: cat.color },
+    itemStyle: { color: cat.color },
+    emphasis: { focus: 'series' as const },
+  }))
+  const legendData = categories.map(c => c.label)
+
+  // Unit-specific formatting helpers
+  const fmtVal = (v: number): string => {
+    if (unit === 'bps') return fmtBps(v * 1e6) // values are in Mbps
+    if (unit === 'pps') {
+      if (v >= 1e6) return (v / 1e6).toFixed(1) + ' Mpps'
+      if (v >= 1e3) return (v / 1e3).toFixed(1) + ' Kpps'
+      return v.toFixed(0) + ' pps'
+    }
+    // conn
+    if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M'
+    if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K'
+    return v.toFixed(0)
+  }
+  const yFormatter = (v: number): string => {
+    if (unit === 'bps') {
+      if (v >= 1e3) return (v / 1e3).toFixed(1) + ' Gbps'
+      if (v >= 1) return v.toFixed(1) + ' Mbps'
+      if (v >= 0.001) return (v * 1e3).toFixed(0) + ' Kbps'
+      return v.toFixed(0)
+    }
+    if (unit === 'pps') {
+      if (v >= 1e6) return (v / 1e6).toFixed(0) + 'M'
+      if (v >= 1e3) return (v / 1e3).toFixed(0) + 'K'
+      return v.toFixed(0)
+    }
+    // conn
+    if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M'
+    if (v >= 1e3) return (v / 1e3).toFixed(0) + 'K'
+    return v.toFixed(0)
+  }
+  const unitLabel = unit === 'bps' ? '合计' : unit === 'pps' ? '合计' : '合计'
+
+  const c = getChart(id, container, {
+    animation: true,
+    animationDuration: 300,
+    animationDurationUpdate: 500,
+    animationEasingUpdate: 'cubicOut',
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'cross' },
+      formatter: (params: any) => {
+        if (!Array.isArray(params) || !params.length) return ''
+        let html = `<div style="font-size:12px;font-weight:600;margin-bottom:4px">${params[0].axisValue}</div>`
+        let total = 0
+        const items = params.filter((p: any) => p.value > 0).sort((a: any, b: any) => b.value - a.value)
+        items.forEach((p: any) => {
+          total += p.value
+          html += `<div style="display:flex;align-items:center;gap:6px;font-size:11px;line-height:1.6">`
+          html += `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>`
+          html += `<span style="flex:1">${p.seriesName}</span>`
+          html += `<span style="font-weight:600">${fmtVal(p.value)}</span></div>`
+        })
+        if (items.length > 1) {
+          html += `<div style="border-top:1px solid #eee;margin-top:4px;padding-top:4px;font-size:11px;font-weight:700">${unitLabel}: ${fmtVal(total)}</div>`
+        }
+        return html
+      },
+    },
+    legend: {
+      data: legendData,
+      type: 'scroll',
+      bottom: 0,
+      textStyle: { fontSize: 10 },
+      itemWidth: 10,
+      itemHeight: 8,
+      itemGap: 8,
+    },
+    grid: { left: 70, right: 15, top: 15, bottom: 52 },
+    xAxis: { type: 'category', data: [], boundaryGap: false, axisLabel: { fontSize: 10 } },
+    yAxis: {
+      type: 'value',
+      axisLabel: { fontSize: 10, formatter: yFormatter },
+      splitLine: { lineStyle: { type: 'dashed' } },
+    },
+    series: seriesList,
+  }, 'stacked-' + unit)
+
+  // Incremental update: push new data.
+  const updateSeries = categories.map(cat => ({ data: seriesData[cat.key] || [] }))
+  c.setOption({
+    xAxis: { data: xData, axisLabel: { interval: Math.floor(xData.length / 6) } },
+    series: updateSeries,
   })
 }
 
@@ -313,14 +432,20 @@ function upsertPieChart(id: string, container: HTMLElement, data: { name: string
 
 async function refresh() {
   try {
-    const [bwResp, statsResp, flowsResp] = await Promise.all([
+    const [bwResp, statsResp, flowsResp, catResp] = await Promise.all([
       api.trafficBandwidth(300).catch(() => [] as any[]),
       api.stats().catch(() => ({} as any)),
       api.recentFlows(500).catch(() => [] as any[]),
+      api.trafficBandwidthByCategory(300).catch(() => ({ categories: [], series: {} } as any)),
     ])
 
     const samples: any[] = Array.isArray(bwResp) ? bwResp : []
     const flows: any[] = Array.isArray(flowsResp) ? flowsResp : ((flowsResp as any)?.items || [])
+
+    // Pre-compute category data availability (used by both KPI cards and charts).
+    const catCategories = catResp?.categories || []
+    const catSeries = catResp?.series || {}
+    const hasCatData = catCategories.length > 0 && Object.values(catSeries).some((arr: any) => arr && arr.length > 0)
 
     // Compute KPIs from latest sample
     const last = samples.length ? samples[samples.length - 1] : null
@@ -350,9 +475,32 @@ async function refresh() {
     const udpScaled = Math.round(udpConns * scale)
     const icmpScaled = Math.round(icmpConns * scale)
 
+    // If aggregate samples are empty but category data is available,
+    // derive current/peak bandwidth from category totals.
+    let displayCurBps = curBps
+    let displayPeakBps = peakBps
+    if (!curBps && hasCatData) {
+      const allTsSet0 = new Set<string>()
+      for (const cat of catCategories) {
+        (catSeries[cat.key] || []).forEach((p: any) => allTsSet0.add(p.ts))
+      }
+      const allTs0 = [...allTsSet0].sort()
+      if (allTs0.length) {
+        const perTsBps = allTs0.map(ts => {
+          let total = 0
+          for (const cat of catCategories) {
+            const pt = (catSeries[cat.key] || []).find((p: any) => p.ts === ts)
+            if (pt) total += pt.value
+          }
+          return total
+        })
+        displayCurBps = perTsBps[perTsBps.length - 1] || 0
+        displayPeakBps = Math.max(...perTsBps)
+      }
+    }
     // Update stat cards
-    setText('toUpstream', fmtBps(curBps))
-    setText('toDownstream', fmtBps(peakBps))
+    setText('toUpstream', fmtBps(displayCurBps))
+    setText('toDownstream', fmtBps(displayPeakBps))
     setText('toConnValue', fmtNum(totalConns))
     setText('toConnTcp', fmtNum(tcpScaled))
     setText('toConnUdp', fmtNum(udpScaled))
@@ -370,32 +518,124 @@ async function refresh() {
     const ppsData = samples.map((s: any) => (s.pkts_in || 0) + (s.pkts_out || 0))
     const totalMbpsData = samples.map((s: any) => (((s.bytes_in || 0) + (s.bytes_out || 0)) * 8) / BITS_PER_MBIT)
 
-    if (samples.length) {
-      // 带宽趋势 (Mbps)
-      const upEl = document.querySelector('[data-chart="upstream"] .to-chart-plot-tall')
-      if (upEl) upsertAreaChart('bandwidth', upEl as HTMLElement, xLabels, totalMbpsData, '#91cc75', 'Mbps')
+    // 带宽趋势: prefer per-category stacked chart; fall back to single line
+    const upEl = document.querySelector('[data-chart="upstream"] .to-chart-plot-tall')
 
-      // 包速率趋势 (pps)
-      const downEl = document.querySelector('[data-chart="downstream"] .to-chart-plot-tall')
-      if (downEl) upsertAreaChart('pps', downEl as HTMLElement, xLabels, ppsData, '#5470c6')
-
-      // 流量概况 combo (Mbps + PPS)
-      const comboEl = document.querySelector('[data-chart="overview"] .to-panel-chart-combo')
-      if (comboEl) upsertComboChart('overview', comboEl as HTMLElement, xLabels, totalMbpsData, ppsData)
-
-      // 连接趋势 (PPS proxy)
-      const connEl = document.querySelector('[data-chart="connections"] .to-chart-plot-tall')
-      if (connEl) upsertAreaChart('connections', connEl as HTMLElement, xLabels, ppsData, '#ee6666')
+    if (upEl && hasCatData) {
+      // Build aligned time series: collect all unique timestamps, then build per-category arrays.
+      const allTsSet = new Set<string>()
+      for (const cat of catCategories) {
+        const pts = catSeries[cat.key] || []
+        pts.forEach((p: any) => allTsSet.add(p.ts))
+      }
+      const allTs = [...allTsSet].sort()
+      const catXLabels = allTs.map(tsToLabel)
+      const alignedSeries: Record<string, number[]> = {}
+      for (const cat of catCategories) {
+        const pts = catSeries[cat.key] || []
+        const byTs = new Map<string, number>()
+        pts.forEach((p: any) => byTs.set(p.ts, p.value))
+        alignedSeries[cat.key] = allTs.map(ts => (byTs.get(ts) || 0) / BITS_PER_MBIT)
+      }
+      upsertStackedAreaChart('bandwidth', upEl as HTMLElement, catXLabels, catCategories, alignedSeries, 'bps')
+    } else if (upEl && samples.length) {
+      upsertAreaChart('bandwidth', upEl as HTMLElement, xLabels, totalMbpsData, '#91cc75', 'Mbps')
     }
 
-    // 流量分布饼图 (proto mix)
+    // Helper: build aligned time-series from a sub-series map (no unit conversion).
+    function buildAligned(subSeries: Record<string, any[]>, cats: any[], scale = 1) {
+      const tsSet = new Set<string>()
+      for (const cat of cats) {
+        (subSeries[cat.key] || []).forEach((p: any) => tsSet.add(p.ts))
+      }
+      const allTs = [...tsSet].sort()
+      const labels = allTs.map(tsToLabel)
+      const aligned: Record<string, number[]> = {}
+      for (const cat of cats) {
+        const pts = subSeries[cat.key] || []
+        const byTs = new Map<string, number>()
+        pts.forEach((p: any) => byTs.set(p.ts, p.value))
+        aligned[cat.key] = allTs.map(ts => (byTs.get(ts) || 0) * scale)
+      }
+      return { labels, aligned, allTs }
+    }
+
+    // 包速率趋势: per-category stacked area (packets)
+    const pktSeriesData = catResp?.pkt_series || {}
+    const hasPktData = Object.values(pktSeriesData).some((arr: any) => arr && arr.length > 0)
+    const downEl = document.querySelector('[data-chart="downstream"] .to-chart-plot-tall')
+    if (downEl && hasPktData) {
+      const { labels, aligned } = buildAligned(pktSeriesData, catCategories)
+      upsertStackedAreaChart('pps', downEl as HTMLElement, labels, catCategories, aligned, 'pps')
+    } else if (downEl && samples.length) {
+      upsertAreaChart('pps', downEl as HTMLElement, xLabels, ppsData, '#5470c6')
+    }
+
+    // 流量概况 combo (Mbps + PPS) — derive totals from category data
+    const comboEl = document.querySelector('[data-chart="overview"] .to-panel-chart-combo')
+    if (comboEl) {
+      let cXLabels = xLabels, cMbps = totalMbpsData, cPps = ppsData
+      if (!samples.length && hasCatData) {
+        const { labels, allTs } = buildAligned(catSeries, catCategories)
+        cXLabels = labels
+        cMbps = allTs.map(ts => {
+          let t = 0
+          for (const cat of catCategories) {
+            const pt = (catSeries[cat.key] || []).find((p: any) => p.ts === ts)
+            if (pt) t += pt.value
+          }
+          return t / BITS_PER_MBIT
+        })
+        cPps = allTs.map(ts => {
+          let t = 0
+          for (const cat of catCategories) {
+            const pt = (pktSeriesData[cat.key] || []).find((p: any) => p.ts === ts)
+            if (pt) t += pt.value
+          }
+          return t
+        })
+      }
+      if (cMbps.length) upsertComboChart('overview', comboEl as HTMLElement, cXLabels, cMbps, cPps)
+    }
+
+    // 连接趋势: per-category stacked area (connections)
+    const connSeriesData = catResp?.conn_series || {}
+    const hasConnData = Object.values(connSeriesData).some((arr: any) => arr && arr.length > 0)
+    const connEl = document.querySelector('[data-chart="connections"] .to-chart-plot-tall')
+    if (connEl && hasConnData) {
+      const { labels, aligned } = buildAligned(connSeriesData, catCategories)
+      upsertStackedAreaChart('connections', connEl as HTMLElement, labels, catCategories, aligned, 'conn')
+    } else if (connEl && samples.length) {
+      upsertAreaChart('connections', connEl as HTMLElement, xLabels, ppsData, '#ee6666')
+    }
+
+    // 流量分布饼图: prefer per-category distribution; fall back to proto mix
     const trafficPieEl = document.querySelector('[data-chart="downstream"]')?.nextElementSibling?.querySelector('.to-pie-wrap')
     if (trafficPieEl) {
-      upsertPieChart('traffic-pie', trafficPieEl as HTMLElement, [
-        { name: 'TCP', value: tcpConns || 1 },
-        { name: 'UDP', value: udpConns || 1 },
-        { name: 'ICMP', value: icmpConns || 1 },
-      ].filter(d => d.value > 0))
+      // Sum total bits per category across all time points
+      const catTotals = new Map<string, number>()
+      for (const cat of catCategories) {
+        const pts = catSeries[cat.key] || []
+        let sum = 0
+        pts.forEach((p: any) => { sum += p.value || 0 })
+        if (sum > 0) catTotals.set(cat.key, sum)
+      }
+      if (catTotals.size > 0) {
+        // Build pie data from categories, ordered by value
+        const pieCatData = [...catTotals.entries()]
+          .map(([key, value]) => {
+            const meta = catCategories.find((c: any) => c.key === key)
+            return { name: meta?.label || key, value, itemStyle: { color: meta?.color } }
+          })
+          .sort((a, b) => b.value - a.value)
+        upsertPieChart('traffic-pie', trafficPieEl as HTMLElement, pieCatData)
+      } else {
+        upsertPieChart('traffic-pie', trafficPieEl as HTMLElement, [
+          { name: 'TCP', value: tcpConns || 1 },
+          { name: 'UDP', value: udpConns || 1 },
+          { name: 'ICMP', value: icmpConns || 1 },
+        ].filter(d => d.value > 0))
+      }
     }
 
     // 连接分布饼图 (app-proto mix)

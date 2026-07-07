@@ -39,6 +39,81 @@ type BandwidthSample struct {
 	PktsOut   uint64    `json:"pkts_out"`
 }
 
+// TrafficCategoryKey is the set of UI-level traffic categories displayed on
+// the dashboard bandwidth-by-category chart. They map 1-to-many from nDPI
+// categories.
+const (
+	CatUnknown  = "unknown"
+	CatCommon   = "common"
+	CatP2P      = "p2p"
+	CatTV       = "tv"
+	CatSocial   = "social"
+	CatStream   = "stream"
+	CatVoIP     = "voip"
+	CatGame     = "game"
+	CatFinance  = "finance"
+	CatBusiness = "business"
+	CatOther    = "other"
+	CatHTTP     = "http"
+	CatMobile   = "mobile"
+	CatCustom   = "custom"
+)
+
+// AllCategories is the ordered list of UI category keys.
+var AllCategories = []string{
+	CatUnknown, CatCommon, CatP2P, CatTV, CatSocial, CatStream,
+	CatVoIP, CatGame, CatFinance, CatBusiness, CatOther, CatHTTP,
+	CatMobile, CatCustom,
+}
+
+// NdpiCategoryToUICategory maps an nDPI category string (from intel.NdpiCategory)
+// to one of the 14 UI-level traffic categories.
+func NdpiCategoryToUICategory(ndpiCat string) string {
+	switch ndpiCat {
+	case "", "UNSPECIFIED":
+		return CatUnknown
+	case "WEB":
+		return CatHTTP
+	case "SOCIAL_NETWORK", "CHAT":
+		return CatSocial
+	case "DOWNLOAD_FT", "FILE_SHARING":
+		return CatP2P
+	case "GAME":
+		return CatGame
+	case "VOIP":
+		return CatVoIP
+	case "MEDIA", "STREAMING", "MUSIC", "ADULT_CONTENT":
+		return CatStream
+	case "VIDEO":
+		return CatTV
+	case "DATABASE", "REMOTE_ACCESS", "COLLABORATIVE", "RPC", "IOT_SCADA", "PRODUCTIVITY":
+		return CatBusiness
+	case "SHOPPING", "CRYPTO_CURRENCY":
+		return CatFinance
+	case "MAIL", "DATA_TRANSFER", "CLOUD", "NETWORK", "SYSTEM_OS",
+		"SW_UPDATE", "CONNECTIVITY_CHECK", "CYBERSECURITY":
+		return CatCommon
+	case "VIRTUAL_ASSISTANT":
+		return CatMobile
+	case "VPN", "GAMBLING":
+		return CatOther
+	default:
+		if len(ndpiCat) >= 6 && ndpiCat[:6] == "CUSTOM" {
+			return CatCustom
+		}
+		return CatOther
+	}
+}
+
+// CategoryBandwidthSample is a per-second breakdown of bytes, packets, and
+// connections by category.
+type CategoryBandwidthSample struct {
+	Timestamp      time.Time         `json:"ts"`
+	ByCategory     map[string]uint64 `json:"by_category"`
+	PktByCategory  map[string]uint64 `json:"pkt_by_category"`
+	ConnByCategory map[string]uint64 `json:"conn_by_category"`
+}
+
 // Aggregator maintains real-time traffic statistics in memory.
 type Aggregator struct {
 	mu sync.RWMutex
@@ -62,6 +137,15 @@ type Aggregator struct {
 	curBytesOut uint64
 	curPktsIn   uint64
 	curPktsOut  uint64
+
+	// Per-category rolling bandwidth (same ring buffer size as bwSamples).
+	// Each entry tracks bytes, packets, and connections for that second.
+	catSamples   []CategoryBandwidthSample
+	catHead      int
+	curCatBytes  map[string]uint64 // accumulator for current second
+	curCatPkts   map[string]uint64
+	curCatConns  map[string]uint64
+	curCatSecond int64
 
 	// TTL for online users (default 5 min)
 	userTTL time.Duration
@@ -95,6 +179,8 @@ func NewAggregator() *Aggregator {
 		onlineUsers:    make(map[string]*OnlineUser),
 		bwSamples:      make([]BandwidthSample, 300), // 5 minutes of 1-second samples
 		bwMaxSamples:   300,
+		catSamples:     make([]CategoryBandwidthSample, 300),
+		curCatBytes:    make(map[string]uint64),
 		userTTL:        5 * time.Minute,
 		minuteIPs:      make(map[string]struct{}),
 	}
@@ -326,6 +412,90 @@ func (a *Aggregator) GC() {
 			delete(a.onlineUsers, k)
 		}
 	}
+}
+
+// RecordCategoryBandwidth accumulates bytes, packets, and connections for a
+// specific traffic category in the per-second ring buffer. Called from the
+// dispatcher when a flow snapshot arrives with a known nDPI category.
+func (a *Aggregator) RecordCategoryBandwidth(uiCategory string, bytes, packets uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now().Unix()
+	if now != a.curCatSecond {
+		// Flush previous second into ring buffer.
+		if a.curCatSecond > 0 && (len(a.curCatBytes) > 0 || len(a.curCatPkts) > 0) {
+			idx := a.catHead % a.bwMaxSamples
+			byteSnap := make(map[string]uint64, len(a.curCatBytes))
+			for k, v := range a.curCatBytes {
+				byteSnap[k] = v
+			}
+			pktSnap := make(map[string]uint64, len(a.curCatPkts))
+			for k, v := range a.curCatPkts {
+				pktSnap[k] = v
+			}
+			connSnap := make(map[string]uint64, len(a.curCatConns))
+			for k, v := range a.curCatConns {
+				connSnap[k] = v
+			}
+			a.catSamples[idx] = CategoryBandwidthSample{
+				Timestamp:      time.Unix(a.curCatSecond, 0),
+				ByCategory:     byteSnap,
+				PktByCategory:  pktSnap,
+				ConnByCategory: connSnap,
+			}
+			a.catHead++
+		}
+		a.curCatSecond = now
+		a.curCatBytes = make(map[string]uint64)
+		a.curCatPkts = make(map[string]uint64)
+		a.curCatConns = make(map[string]uint64)
+	}
+	a.curCatBytes[uiCategory] += bytes
+	a.curCatPkts[uiCategory] += packets
+	a.curCatConns[uiCategory]++ // each call = one flow snapshot = one connection
+}
+
+// BandwidthHistoryByCategory returns per-category bandwidth samples for
+// the last N seconds. Each sample contains the total bytes observed for
+// each category in that 1-second window.
+func (a *Aggregator) BandwidthHistoryByCategory(seconds int) []CategoryBandwidthSample {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if seconds <= 0 || seconds > a.bwMaxSamples {
+		seconds = a.bwMaxSamples
+	}
+	count := a.catHead
+	if count > a.bwMaxSamples {
+		count = a.bwMaxSamples
+	}
+	if seconds < count {
+		count = seconds
+	}
+	out := make([]CategoryBandwidthSample, 0, count)
+	for i := 0; i < count; i++ {
+		idx := (a.catHead - count + i) % a.bwMaxSamples
+		if idx < 0 {
+			idx += a.bwMaxSamples
+		}
+		s := a.catSamples[idx]
+		if !s.Timestamp.IsZero() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// CategoryDistribution returns the current byte distribution across categories,
+// computed from the last N seconds of per-category samples.
+func (a *Aggregator) CategoryDistribution(seconds int) map[string]uint64 {
+	samples := a.BandwidthHistoryByCategory(seconds)
+	totals := make(map[string]uint64)
+	for _, s := range samples {
+		for cat, b := range s.ByCategory {
+			totals[cat] += b
+		}
+	}
+	return totals
 }
 
 func (a *Aggregator) topN(m map[string]*TopEntry, n int) []TopEntry {

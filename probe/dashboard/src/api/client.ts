@@ -179,6 +179,11 @@ export const api = {
     getJSON<Array<{ ts: string; bytes_in: number; bytes_out: number; pkts_in: number; pkts_out: number }>>(
       `/traffic/bandwidth?seconds=${seconds}`,
     ),
+  trafficBandwidthByCategory: (seconds = 300) =>
+    getJSON<{
+      categories: Array<{ key: string; label: string; color: string }>
+      series: Record<string, Array<{ ts: string; value: number }>>
+    }>(`/traffic/bandwidth-by-category?seconds=${seconds}`),
   // /recent/* endpoints all return {count,total,items}; we unwrap to a
   // bare array since views never use count/total.
   recentDNS: (n = 100) =>

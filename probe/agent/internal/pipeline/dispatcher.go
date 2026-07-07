@@ -938,6 +938,14 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		// OnHeartbeat() below — feeding per-flow totals here would dump the
 		// entire lifetime of a long flow into a single 1-second bucket and
 		// produce nonsensical Gbps spikes when big flows finalize.
+
+		// Per-category bandwidth: map the nDPI category to a UI-level
+		// category and record the flow's bytes. Flow snapshots arrive
+		// periodically (every few seconds per flow), so the bytes here
+		// represent the delta since the last snapshot — not the entire flow
+		// lifetime. This gives a reasonable per-category distribution.
+		uiCat := trafficstats.NdpiCategoryToUICategory(cat)
+		d.trafficStats.RecordCategoryBandwidth(uiCat, flow.BytesCount, uint64(flow.PacketCount))
 	}
 	// Persist the link-layer view of this flow into l2_frames (decoupled
 	// from session_flows). Noop store / disabled toggle = no-op.

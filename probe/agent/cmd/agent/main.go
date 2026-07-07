@@ -530,6 +530,7 @@ func main() {
 	mux.HandleFunc("/traffic/top-connections", trafficTopConnectionsHandler(tsAgg))
 	mux.HandleFunc("/traffic/online-users", trafficOnlineUsersHandler(tsAgg))
 	mux.HandleFunc("/traffic/bandwidth", trafficBandwidthHandler(tsAgg))
+	mux.HandleFunc("/traffic/bandwidth-by-category", trafficBandwidthByCategoryHandler(tsAgg))
 	// Historical (ClickHouse-backed) day/week/month traffic metrics rollup.
 	// Returns 503 {disabled:true} when ClickHouse is off.
 	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))

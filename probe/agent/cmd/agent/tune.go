@@ -29,26 +29,27 @@ import (
 type HWProfile struct {
 	Iface        string `json:"iface"`
 	NICSpeedMbps int    `json:"nic_speed_mbps"` // 0 = unknown
-	NICQueues    int    `json:"nic_queues"`      // combined RSS queues
-	CPUCores     int    `json:"cpu_cores"`       // online cores
+	NICQueues    int    `json:"nic_queues"`     // combined RSS queues
+	CPUCores     int    `json:"cpu_cores"`      // online cores
 	TotalRAMMB   int    `json:"total_ram_mb"`
-	ShmFreeMB    int    `json:"shm_free_mb"`     // /dev/shm available
-	DataDiskMB   int    `json:"data_disk_mb"`    // pcap.dir partition free space
+	ShmFreeMB    int    `json:"shm_free_mb"`  // /dev/shm available
+	DataDiskMB   int    `json:"data_disk_mb"` // pcap.dir partition free space
 }
 
 // TuneResult holds the recommended configuration values.
 type TuneResult struct {
-	Workers                 int    `json:"workers" yaml:"workers"`
-	BlockSize               int    `json:"block_size" yaml:"block_size"`
-	BlockCount              int    `json:"block_count" yaml:"block_count"`
-	FrameSize               int    `json:"frame_size" yaml:"frame_size"`
-	FlowTableSizePerCore    int    `json:"flow_table_size_per_core" yaml:"flow_table_size_per_core"`
-	RingCapacity            int    `json:"ring_capacity" yaml:"ring_capacity"`
-	RingSlotSize            int    `json:"ring_slot_size" yaml:"ring_slot_size"`
-	IpcBackpressureThreshold int   `json:"ipc_backpressure_threshold" yaml:"ipc_backpressure_threshold"`
-	PcapMaxDiskMB           int    `json:"pcap_max_disk_mb" yaml:"pcap_max_disk_mb"`
-	CHQueueCap              int    `json:"clickhouse_queue_cap" yaml:"clickhouse_queue_cap"`
-	Reason                  string `json:"tier" yaml:"-"` // descriptive tier label
+	Workers                  int    `json:"workers" yaml:"workers"`
+	ReservedCores            int    `json:"reserved_cores" yaml:"-"` // cores left for agent/OS/system
+	BlockSize                int    `json:"block_size" yaml:"block_size"`
+	BlockCount               int    `json:"block_count" yaml:"block_count"`
+	FrameSize                int    `json:"frame_size" yaml:"frame_size"`
+	FlowTableSizePerCore     int    `json:"flow_table_size_per_core" yaml:"flow_table_size_per_core"`
+	RingCapacity             int    `json:"ring_capacity" yaml:"ring_capacity"`
+	RingSlotSize             int    `json:"ring_slot_size" yaml:"ring_slot_size"`
+	IpcBackpressureThreshold int    `json:"ipc_backpressure_threshold" yaml:"ipc_backpressure_threshold"`
+	PcapMaxDiskMB            int    `json:"pcap_max_disk_mb" yaml:"pcap_max_disk_mb"`
+	CHQueueCap               int    `json:"clickhouse_queue_cap" yaml:"clickhouse_queue_cap"`
+	Reason                   string `json:"tier" yaml:"-"` // descriptive tier label
 }
 
 // DetectHardware probes the local system for performance-relevant specs.
@@ -85,18 +86,43 @@ func ComputeTuning(hw HWProfile) TuneResult {
 	}
 
 	// ─── Workers ───────────────────────────────────────────────────────
-	// Use CPU cores, but cap by NIC RSS queues if known.
-	workers := hw.CPUCores
+	// CRITICAL: reserve cores for agent (Go runtime), ClickHouse writer,
+	// nDPI analysis, and OS kernel tasks. Without headroom the capture
+	// workers starve everything else → system freeze.
+	//
+	// Policy:
+	//   ≤ 2 cores  → 1 worker (reserve 1 for agent/OS)
+	//   3-4 cores  → cores-1 workers (reserve 1)
+	//   5-8 cores  → cores-2 workers (reserve 2)
+	//   9-16 cores → 75% of cores (reserve 25%)
+	//   17+ cores  → 75% of cores, capped at 24
+	var reserved int
+	switch {
+	case hw.CPUCores <= 2:
+		reserved = 1
+	case hw.CPUCores <= 4:
+		reserved = 1
+	case hw.CPUCores <= 8:
+		reserved = 2
+	default:
+		// Reserve 25% of cores, minimum 2.
+		reserved = hw.CPUCores / 4
+		if reserved < 2 {
+			reserved = 2
+		}
+	}
+	workers := hw.CPUCores - reserved
 	if hw.NICQueues > 0 && hw.NICQueues < workers {
 		workers = hw.NICQueues
 	}
 	if workers < 1 {
 		workers = 1
 	}
-	if workers > 32 {
-		workers = 32 // sanity cap
+	if workers > 24 {
+		workers = 24 // hard cap — leave breathing room even on big boxes
 	}
 	r.Workers = workers
+	r.ReservedCores = reserved
 
 	// ─── Classify NIC speed tier ───────────────────────────────────────
 	speedMbps := hw.NICSpeedMbps
@@ -202,7 +228,7 @@ func PrintReport(hw HWProfile, r TuneResult) {
 	fmt.Printf("  速率档位:                  %s\n", r.Reason)
 	fmt.Println()
 	fmt.Println("  [capture]")
-	fmt.Printf("    workers:                 %d\n", r.Workers)
+	fmt.Printf("    workers:                 %d  (预留 %d 核给 agent/OS)\n", r.Workers, r.ReservedCores)
 	fmt.Printf("    block_size:              %d  (%.0f MB)\n", r.BlockSize, float64(r.BlockSize)/1048576)
 	fmt.Printf("    block_count:             %d\n", r.BlockCount)
 	fmt.Printf("    frame_size:              %d\n", r.FrameSize)

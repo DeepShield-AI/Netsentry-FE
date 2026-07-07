@@ -13,8 +13,12 @@ func TestComputeTuning_1G(t *testing.T) {
 		ShmFreeMB:    4096,
 	}
 	r := ComputeTuning(hw)
-	if r.Workers != 4 {
-		t.Errorf("workers: got %d, want 4", r.Workers)
+	// 4 cores - 1 reserved = 3 workers (NIC has 4 queues, not the bottleneck)
+	if r.Workers != 3 {
+		t.Errorf("workers: got %d, want 3 (4 cores - 1 reserved)", r.Workers)
+	}
+	if r.ReservedCores != 1 {
+		t.Errorf("reserved_cores: got %d, want 1", r.ReservedCores)
 	}
 	if r.RingCapacity < 8192 {
 		t.Errorf("ring_capacity too small: %d", r.RingCapacity)
@@ -35,8 +39,12 @@ func TestComputeTuning_10G(t *testing.T) {
 		DataDiskMB:   500000,
 	}
 	r := ComputeTuning(hw)
+	// 16 cores - 4 reserved = 12 available, capped by NIC queues (8)
 	if r.Workers != 8 {
 		t.Errorf("workers: got %d, want 8 (capped by NIC queues)", r.Workers)
+	}
+	if r.ReservedCores < 2 {
+		t.Errorf("reserved_cores: got %d, want >=2", r.ReservedCores)
 	}
 	// At 10G, we expect ring_capacity >= 65536 to prevent the 97% drop scenario.
 	if r.RingCapacity < 65536 {
@@ -85,6 +93,16 @@ func TestComputeTuning_40G(t *testing.T) {
 		DataDiskMB:   4000000,
 	}
 	r := ComputeTuning(hw)
+	// 64 cores - 16 reserved = 48 available, capped by NIC (32), then hard cap 24
+	if r.Workers > 24 {
+		t.Errorf("workers: got %d, want <=24 (hard cap)", r.Workers)
+	}
+	if r.Workers < 16 {
+		t.Errorf("workers: got %d, want >=16 for 40G", r.Workers)
+	}
+	if r.ReservedCores < 8 {
+		t.Errorf("reserved_cores: got %d, want >=8 for 64-core machine", r.ReservedCores)
+	}
 	if r.RingCapacity < 131072 {
 		t.Errorf("ring_capacity too small for 40G: %d", r.RingCapacity)
 	}
