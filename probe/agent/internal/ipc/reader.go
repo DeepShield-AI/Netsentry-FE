@@ -191,6 +191,13 @@ type pump struct {
 	logger    *slog.Logger
 	idle      time.Duration
 
+	// eventfd is an optional epoll-based wakeup mechanism. When non-nil,
+	// the pump uses epoll_wait (with idle as timeout) instead of
+	// time.Sleep. The Rust producer signals this fd when data is pushed
+	// past a watermark, enabling instant wakeup with zero idle CPU.
+	// When nil, falls back to the original adaptive sleep.
+	eventfd *Eventfd
+
 	stopCh chan struct{}
 	doneCh chan struct{}
 }
@@ -237,10 +244,11 @@ func (p *pump) run() {
 	misses := 0
 	const maxMisses = 64
 	// Batch size: drain up to N frames per ring-poll to amortize the atomic
-	// read_idx store (1 store per N packets instead of 1 per packet). 64 is
-	// a sweet spot — big enough to slash cache-line contention with the
-	// producer, small enough to keep dispatch latency < 100 µs at wire rate.
-	const batchSize = 64
+	// read_idx store (1 store per N packets instead of 1 per packet). 512
+	// slots max — at wire rate the ring is usually deep, so large batches
+	// slash cache-line contention with the producer by ~N×. At low load
+	// the batch is naturally smaller (only avail slots returned).
+	const batchSize = 512
 	buf := make([][]byte, batchSize)
 
 	// Goroutine-local packet/byte accumulators, flushed to the Handler's
@@ -268,7 +276,13 @@ func (p *pump) run() {
 			}
 			misses++
 			if misses >= maxMisses {
-				time.Sleep(p.idle)
+				if p.eventfd != nil {
+					// Efficient kernel wait: blocks until producer signals
+					// or timeout expires. Zero CPU while idle.
+					p.eventfd.Wait(int(p.idle.Milliseconds()))
+				} else {
+					time.Sleep(p.idle)
+				}
 				misses = maxMisses // saturate
 			}
 			continue

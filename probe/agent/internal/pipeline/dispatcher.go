@@ -278,6 +278,17 @@ type Dispatcher struct {
 	// intelEnricher queries the server's threat intel API (token-billed)
 	// to check IP/domain reputation. Nil-safe; nil disables.
 	intelEnricher *intel.Enricher
+
+	// parseLevel controls L7 parsing depth on the hot path:
+	//   0 = none (pure flow-snapshot mode, zero L7 CPU)
+	//   1 = DNS + TLS/JA3 only (security essentials)
+	//   2 = full (DNS + HTTP + TLS + QUIC + ICMP) — default
+	parseLevel uint8
+
+	// ipPool deduplicates IP address strings across all pumps. After warmup
+	// (< 1s on most networks) every ipFromBytes returns a pointer load
+	// instead of a new string allocation.
+	ipPool ipIntern
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -328,6 +339,14 @@ func (d *Dispatcher) SetAnomalyDetectors(ps *anomaly.PortScanDetector, vb *anoma
 // flow snapshot is analyzed for VPN signals and detections are recorded.
 func (d *Dispatcher) SetVPNDetector(det *vpndetect.Detector) {
 	d.vpnDetector = det
+}
+
+// SetParseLevel sets the L7 parsing depth (0=none, 1=dns+tls, 2=full).
+func (d *Dispatcher) SetParseLevel(level uint8) {
+	if level > 2 {
+		level = 2
+	}
+	d.parseLevel = level
 }
 
 // SetTrafficStats enables real-time traffic statistics aggregation.
@@ -494,7 +513,7 @@ func (d *Dispatcher) dirFor(srcIP, dstIP string) string {
 // 未配置 ClickHouse 时传 store.NewNoop()。
 // limiter 可为 nil（测试中用）；生产路径必须传一个真 limiter 以避免 alert 风暴。
 func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store, lim *alert.RateLimiter) *Dispatcher {
-	d := &Dispatcher{caches: caches, stats: stats, reasm: reasm, store: st, limiter: lim}
+	d := &Dispatcher{caches: caches, stats: stats, reasm: reasm, store: st, limiter: lim, parseLevel: 2}
 	// Wire the DNS correlator: emit-callback writes into the in-memory
 	// ring (and stats counter); persistence is the caller's job via
 	// store.PushDNSTx if/when implemented.
@@ -592,7 +611,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		if d.caches != nil && d.caches.L2Events != nil {
 			now = time.Unix(0, int64(p.TsNs))
 			tsComputed = true
-			ft := fiveTupleFromIPC(p.SrcIP, p.DstIP, p.SrcPort, p.DstPort, p.Protocol, p.IsV6)
+			ft := d.fiveTupleFromIPC(p.SrcIP, p.DstIP, p.SrcPort, p.DstPort, p.Protocol, p.IsV6)
 			flow := &model.Flow{
 				Timestamp:   now,
 				FiveTuple:   ft,
@@ -659,6 +678,18 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	hotICMP := p.Protocol == 1 || p.Protocol == 58
 	needTCPFlags := d.tcpConn != nil && p.Protocol == 6
 
+	// parse_level gate: restrict which parsers fire.
+	//   0 = none, 1 = DNS+TLS only, 2 = full (default)
+	if d.parseLevel < 2 {
+		hotHTTP = false
+		hotICMP = false
+		if d.parseLevel < 1 {
+			hotDNS = false
+			hotQUIC = false
+			hotTLS = false
+		}
+	}
+
 	if !hotDNS && !hotQUIC && !hotHTTP && !hotTLS && !hotICMP && !needTCPFlags {
 		return
 	}
@@ -677,8 +708,8 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		if len(payload) == 0 {
 			return
 		}
-		srcIP := ipFromBytes(p.SrcIP, p.IsV6)
-		dstIP := ipFromBytes(p.DstIP, p.IsV6)
+		srcIP := d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+		dstIP := d.ipFromBytesInterned(p.DstIP, p.IsV6)
 		if hotDNS {
 			if sess, err := parser.ParseDNSPayload(payload, srcIP, dstIP, p.SrcPort, p.DstPort, now); err == nil {
 				sess.Direction = d.dirFor(srcIP, dstIP)
@@ -720,13 +751,13 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			syn := tcpFlags&tcpFlagSYN != 0
 			ack := tcpFlags&tcpFlagACK != 0
 			if syn && !ack {
-				srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
-				dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
+				srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
 				ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
 				d.tcpConn.OnSYN(ft, now)
 			} else if syn && ack {
-				srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
-				dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
+				srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
 				ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
 				d.tcpConn.OnSYNACK(ft, now)
 			}
@@ -744,8 +775,8 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			return
 		}
 		if srcIPStr == "" {
-			srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
-			dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
+			srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+			dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
 		}
 
 		if hotHTTP && len(payload) > 0 {
@@ -779,8 +810,8 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		if len(payload) == 0 {
 			return
 		}
-		srcIP := ipFromBytes(p.SrcIP, p.IsV6)
-		dstIP := ipFromBytes(p.DstIP, p.IsV6)
+		srcIP := d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+		dstIP := d.ipFromBytesInterned(p.DstIP, p.IsV6)
 		if sess, err := parser.ParseICMPPayload(payload, srcIP, dstIP, p.IsV6, now); err == nil {
 			sess.Direction = d.dirFor(srcIP, dstIP)
 			d.caches.ICMP.Push(sess)
@@ -799,7 +830,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	d.stats.Flows.Add(1)
 
-	ft := fiveTupleFromIPC(f.SrcIP, f.DstIP, f.SrcPort, f.DstPort, f.Protocol, f.IsV6)
+	ft := d.fiveTupleFromIPC(f.SrcIP, f.DstIP, f.SrcPort, f.DstPort, f.Protocol, f.IsV6)
 	now := time.Unix(0, int64(f.TsNs))
 
 	master := intel.NdpiProto(f.MasterProto)
@@ -992,14 +1023,21 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 // fiveTupleFromIPC converts the raw 16-byte IP buffers from an IPC frame
 // into our string-form model.FiveTuple. IPv4 addresses sit in the first 4
 // bytes of a 16-byte buffer with the rest zero-filled.
-func fiveTupleFromIPC(src, dst [16]byte, sp, dp uint16, proto uint8, isV6 bool) model.FiveTuple {
+func (d *Dispatcher) fiveTupleFromIPC(src, dst [16]byte, sp, dp uint16, proto uint8, isV6 bool) model.FiveTuple {
 	return model.FiveTuple{
-		SrcIP:    ipFromBytes(src, isV6),
-		DstIP:    ipFromBytes(dst, isV6),
+		SrcIP:    d.ipFromBytesInterned(src, isV6),
+		DstIP:    d.ipFromBytesInterned(dst, isV6),
 		SrcPort:  sp,
 		DstPort:  dp,
 		Protocol: protoName(proto),
 	}
+}
+
+func (d *Dispatcher) ipFromBytesInterned(b [16]byte, isV6 bool) string {
+	if isV6 {
+		return d.ipPool.Intern(net.IP(b[:]).String())
+	}
+	return d.ipPool.Intern(fastIPv4(b[0], b[1], b[2], b[3]))
 }
 
 func ipFromBytes(b [16]byte, isV6 bool) string {

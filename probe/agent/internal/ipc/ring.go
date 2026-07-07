@@ -197,6 +197,12 @@ func (r *Ring) PopBatch(out [][]byte) int {
 	for i := uint64(0); i < avail; i++ {
 		slotIdx := (r.localRead + i) & r.mask
 		slotPtr := unsafe.Add(unsafe.Pointer(r.slotsBase), slotIdx*r.slotSize)
+		// Prefetch the slot 4 ahead to hide inter-core cache transfer latency
+		// (~60-100ns per cold cache-line from the producer's write-back).
+		if i+4 < avail {
+			futureIdx := (r.localRead + i + 4) & r.mask
+			prefetchRead(unsafe.Add(unsafe.Pointer(r.slotsBase), futureIdx*r.slotSize))
+		}
 		length := *(*uint32)(slotPtr)
 		if uint64(length)+4 > r.slotSize {
 			// Corrupt slot: stop the batch early so caller can commit

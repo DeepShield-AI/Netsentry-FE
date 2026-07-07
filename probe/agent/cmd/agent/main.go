@@ -324,6 +324,23 @@ func main() {
 	dispatcher.SetStoreL2Frames(cfg.Store.L2Frames)
 	slog.Info("l2_frames persistence", "enabled", cfg.Store.L2Frames && chQuery != nil)
 
+	// L7 parse level: 0=none, 1=dns+tls, 2=full (default).
+	// Dispatcher constructor defaults to 2 (full). YAML parse_level values:
+	//   not set / 0 → keep default 2 (backward compat)
+	//   1       → DNS + TLS only
+	//   2       → full (explicit)
+	//  -1       → level 0 (no parsing; sentinel to work around YAML zero-value)
+	switch {
+	case cfg.ParseLevel == -1:
+		dispatcher.SetParseLevel(0)
+	case cfg.ParseLevel == 1:
+		dispatcher.SetParseLevel(1)
+	case cfg.ParseLevel == 2:
+		dispatcher.SetParseLevel(2)
+		// 0 or unset: keep constructor default (2)
+	}
+	slog.Info("L7 parse level configured", "config_value", cfg.ParseLevel)
+
 	// Classify the link MEDIA once from the capture interface and stamp it
 	// onto every frame/flow (ethernet/wifi/cellular/loopback/...). Media is
 	// a property of the NIC, not the packet bytes — see media.go.

@@ -40,6 +40,12 @@ type AgentConfig struct {
 		RescanIntervalS int    `yaml:"rescan_interval_s"`
 	} `yaml:"ipc"`
 
+	// ParseLevel controls L7 protocol parsing depth on the hot path:
+	//   0 = none (rely solely on nDPI FlowSnapshot for all data)
+	//   1 = DNS + TLS/JA3 only (security-essential parsing)
+	//   2 = full (DNS + HTTP + TLS + QUIC + ICMP) — default
+	ParseLevel int `yaml:"parse_level"`
+
 	// PCAP is the full-traffic storage read side. The capture sidecar
 	// writes rotating PCAP segments here (see capture.toml [storage]); the
 	// agent reads them to report stats and serve per-IP extraction/download.
