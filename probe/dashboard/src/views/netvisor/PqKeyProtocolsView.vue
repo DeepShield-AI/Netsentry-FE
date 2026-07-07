@@ -1,154 +1,75 @@
 <template>
-  <div class="pq-key-protocols">
-    <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>重点协议质量</span>
-          <el-radio-group v-model="activeProtocol" size="small">
-            <el-radio-button value="tcp">TCP</el-radio-button>
-            <el-radio-button value="dns">DNS</el-radio-button>
-            <el-radio-button value="http">HTTP</el-radio-button>
-            <el-radio-button value="https">HTTPS</el-radio-button>
-          </el-radio-group>
+  <div class="nv-border-card">
+    <div class="nv-tabs-header">
+      <div class="nv-tabs-nav" role="tablist" aria-label="重点协议">
+        <button v-for="p in protocols" :key="p" type="button" class="nv-tab" :class="{ active: activeProtocol === p }" role="tab" @click="activeProtocol = p">{{ p }}</button>
+      </div>
+    </div>
+    <div class="nv-tabs-body">
+      <div v-for="p in protocols" :key="p" class="kp-protocol-content" :class="{ active: activeProtocol === p }">
+        <div class="kp-subtabs">
+          <button type="button" class="kp-subtab" :class="{ active: subTab === 'realtime' }" @click="subTab = 'realtime'">实时分析</button>
+          <button type="button" class="kp-subtab" :class="{ active: subTab === 'history' }" @click="subTab = 'history'">历史分析</button>
         </div>
-      </template>
-
-      <!-- TCP panel -->
-      <div v-show="activeProtocol === 'tcp'">
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <h4 class="chart-title">TCP 重传率趋势</h4>
-            <div ref="tcpRetranRef" class="chart-box" />
-          </el-col>
-          <el-col :span="12">
-            <h4 class="chart-title">TCP 连接建立时延 (ms)</h4>
-            <div ref="tcpConnRef" class="chart-box" />
-          </el-col>
-        </el-row>
+        <div class="pq-rt-layout">
+          <div class="pq-rt-left">
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">客户时延趋势</span></div><div class="pq-rt-card-body"><div class="pq-rt-chart pq-chart-placeholder"></div><div class="pq-rt-stats"><span class="pq-rt-stat"><span class="pq-rt-stat-label">最大值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">最小值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">平均值</span><span class="pq-rt-stat-val">0</span></span></div></div></div>
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">服务时延趋势</span></div><div class="pq-rt-card-body"><div class="pq-rt-chart pq-chart-placeholder"></div><div class="pq-rt-stats"><span class="pq-rt-stat"><span class="pq-rt-stat-label">最大值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">最小值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">平均值</span><span class="pq-rt-stat-val">0</span></span></div></div></div>
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">PPS趋势</span></div><div class="pq-rt-card-body"><div class="pq-rt-chart pq-chart-placeholder"></div><div class="pq-rt-stats"><span class="pq-rt-stat"><span class="pq-rt-stat-label">最大值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">最小值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">平均值</span><span class="pq-rt-stat-val">0</span></span></div></div></div>
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">平均时延趋势</span></div><div class="pq-rt-card-body"><div class="pq-rt-chart pq-chart-placeholder"></div><div class="pq-rt-stats"><span class="pq-rt-stat"><span class="pq-rt-stat-label">最大值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">最小值</span><span class="pq-rt-stat-val">0</span></span><span class="pq-rt-stat"><span class="pq-rt-stat-label">平均值</span><span class="pq-rt-stat-val">0</span></span></div></div></div>
+          </div>
+          <div class="pq-rt-right">
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">客户时延分布</span></div><div class="pq-rt-card-body pq-rt-pie-body"><div class="pq-rt-pie-chart pq-chart-placeholder"></div></div></div>
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">服务时延分布</span></div><div class="pq-rt-card-body pq-rt-pie-body"><div class="pq-rt-pie-chart pq-chart-placeholder"></div></div></div>
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">质差源</span></div><div class="pq-rt-card-body pq-rt-table-body"><table class="pq-rt-table"><thead><tr><th style="width:40px;">序号</th><th>IP地址</th><th>总请求数</th><th>失败次数</th><th>平均时延</th></tr></thead><tbody><tr><td colspan="5" class="ou-empty">无数据</td></tr></tbody></table></div></div>
+            <div class="pq-rt-card"><div class="pq-rt-card-header"><span class="pq-rt-card-title">质差目标</span></div><div class="pq-rt-card-body pq-rt-table-body"><table class="pq-rt-table"><thead><tr><th style="width:40px;">序号</th><th>IP地址</th><th>总请求数</th><th>失败次数</th><th>平均时延</th></tr></thead><tbody><tr><td colspan="5" class="ou-empty">无数据</td></tr></tbody></table></div></div>
+          </div>
+        </div>
       </div>
-
-      <!-- DNS panel -->
-      <div v-show="activeProtocol === 'dns'">
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <h4 class="chart-title">DNS 查询响应时延 (ms)</h4>
-            <div ref="dnsLatencyRef" class="chart-box" />
-          </el-col>
-          <el-col :span="12">
-            <h4 class="chart-title">DNS 查询失败率</h4>
-            <div ref="dnsFailRef" class="chart-box" />
-          </el-col>
-        </el-row>
-      </div>
-
-      <!-- HTTP panel -->
-      <div v-show="activeProtocol === 'http'">
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <h4 class="chart-title">HTTP 响应时延 (ms)</h4>
-            <div ref="httpLatencyRef" class="chart-box" />
-          </el-col>
-          <el-col :span="12">
-            <h4 class="chart-title">HTTP 错误率 (4xx/5xx)</h4>
-            <div ref="httpErrorRef" class="chart-box" />
-          </el-col>
-        </el-row>
-      </div>
-
-      <!-- HTTPS panel -->
-      <div v-show="activeProtocol === 'https'">
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <h4 class="chart-title">HTTPS 握手时延 (ms)</h4>
-            <div ref="httpsHandshakeRef" class="chart-box" />
-          </el-col>
-          <el-col :span="12">
-            <h4 class="chart-title">HTTPS 证书错误率</h4>
-            <div ref="httpsCertRef" class="chart-box" />
-          </el-col>
-        </el-row>
-      </div>
-    </el-card>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import * as echarts from 'echarts'
-
-const activeProtocol = ref('tcp')
-
-const tcpRetranRef = ref<HTMLElement | null>(null)
-const tcpConnRef = ref<HTMLElement | null>(null)
-const dnsLatencyRef = ref<HTMLElement | null>(null)
-const dnsFailRef = ref<HTMLElement | null>(null)
-const httpLatencyRef = ref<HTMLElement | null>(null)
-const httpErrorRef = ref<HTMLElement | null>(null)
-const httpsHandshakeRef = ref<HTMLElement | null>(null)
-const httpsCertRef = ref<HTMLElement | null>(null)
-
-const charts: Map<string, echarts.ECharts> = new Map()
-
-const X_LABELS = ['12:00', '14:00', '16:00', '18:00', '20:00', '22:00', '00:00', '02:00', '04:00', '06:00', '08:00', '10:00']
-
-// Demo data
-const TCP_RETRAN = [2.1, 1.8, 2.4, 1.9, 2.2, 2.6, 3.1, 1.5, 1.3, 2.0, 1.7, 2.3]
-const TCP_CONN = [12, 15, 11, 18, 14, 16, 22, 10, 9, 13, 12, 14]
-const DNS_LATENCY = [8, 12, 7, 15, 10, 11, 18, 6, 5, 9, 8, 10]
-const DNS_FAIL = [1.2, 0.8, 1.5, 0.9, 1.1, 1.4, 2.0, 0.6, 0.5, 0.9, 0.7, 1.0]
-const HTTP_LATENCY = [45, 52, 38, 68, 55, 48, 82, 35, 30, 42, 50, 46]
-const HTTP_ERROR = [3.2, 2.8, 3.5, 4.1, 3.0, 2.5, 5.2, 2.0, 1.8, 2.9, 3.1, 2.7]
-const HTTPS_HANDSHAKE = [28, 35, 25, 42, 32, 30, 55, 22, 18, 30, 27, 32]
-const HTTPS_CERT = [0.5, 0.3, 0.8, 0.4, 0.6, 0.7, 1.2, 0.2, 0.1, 0.4, 0.3, 0.5]
-
-function upsertLine(id: string, el: HTMLElement | null, yData: number[], color: string, unit: string) {
-  if (!el) return
-  let c = charts.get(id)
-  if (!c) {
-    c = echarts.init(el)
-    c.setOption({
-      animation: true, animationDurationUpdate: 500, animationEasingUpdate: 'cubicOut',
-      tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${v}${unit}` },
-      grid: { left: 50, right: 16, top: 16, bottom: 30 },
-      xAxis: { type: 'category', data: X_LABELS },
-      yAxis: { type: 'value', axisLabel: { formatter: `{value}${unit}` } },
-      series: [{ type: 'line', smooth: true, data: [], areaStyle: { opacity: 0.15 }, itemStyle: { color }, lineStyle: { width: 2 } }],
-    })
-    charts.set(id, c)
-  }
-  c.setOption({ series: [{ data: yData }] })
-}
-
-function resizeCharts() { charts.forEach(c => c.resize()) }
-
-function renderCharts() {
-  // v-show keeps hidden panels mounted, so all refs stay valid and their
-  // charts get sized correctly when their panel becomes visible.
-  upsertLine('tcp-retran',    tcpRetranRef.value,    TCP_RETRAN,     '#ee6666', '%')
-  upsertLine('tcp-conn',      tcpConnRef.value,      TCP_CONN,       '#5470c6', 'ms')
-  upsertLine('dns-latency',   dnsLatencyRef.value,   DNS_LATENCY,    '#91cc75', 'ms')
-  upsertLine('dns-fail',      dnsFailRef.value,      DNS_FAIL,       '#fc8452', '%')
-  upsertLine('http-latency',  httpLatencyRef.value,  HTTP_LATENCY,   '#5470c6', 'ms')
-  upsertLine('http-error',    httpErrorRef.value,    HTTP_ERROR,     '#ee6666', '%')
-  upsertLine('https-hand',    httpsHandshakeRef.value, HTTPS_HANDSHAKE,'#9a60b4', 'ms')
-  upsertLine('https-cert',    httpsCertRef.value,    HTTPS_CERT,     '#ff9f7f', '%')
-}
-
-// When the visible protocol switches, echarts' hidden panels may need a
-// resize once their container gains layout dimensions.
-watch(activeProtocol, () => nextTick(() => { renderCharts(); resizeCharts() }))
-onMounted(() => {
-  nextTick(renderCharts)
-  window.addEventListener('resize', resizeCharts)
-})
-onBeforeUnmount(() => {
-  charts.forEach(c => c.dispose()); charts.clear()
-  window.removeEventListener('resize', resizeCharts)
-})
+import { ref } from 'vue'
+const protocols = ['TCP', 'DNS', 'HTTP', 'HTTPS']
+const activeProtocol = ref('TCP')
+const subTab = ref('realtime')
 </script>
 
 <style scoped>
-.card-header { display: flex; align-items: center; justify-content: space-between; }
-.chart-title { font-size: 13px; color: var(--el-text-color-secondary); margin: 0 0 8px 0; font-weight: 500; }
-.chart-box { height: 260px; }
+.nv-border-card { display:flex; flex-direction:column; height:100%; min-height:0; border:1px solid #e4e7ed; border-radius:4px; background:#fff; overflow:hidden; }
+.nv-tabs-header { flex-shrink:0; padding:0 16px; border-bottom:1px solid #e4e7ed; background:#fafafa; }
+.nv-tabs-nav { display:flex; gap:0; }
+.nv-tab { position:relative; padding:12px 20px; border:none; background:transparent; font-size:14px; font-weight:600; color:#606266; cursor:pointer; white-space:nowrap; }
+.nv-tab.active { color:#409eff; }
+.nv-tab.active::after { content:''; position:absolute; bottom:0; left:20px; right:20px; height:2px; background:#409eff; border-radius:1px 1px 0 0; }
+.nv-tabs-body { flex:1; min-height:0; overflow:hidden; }
+
+.kp-protocol-content { display:none; height:100%; flex-direction:column; overflow:auto; }
+.kp-protocol-content.active { display:flex; }
+.kp-subtabs { display:flex; gap:0; padding:0 16px; border-bottom:1px solid #ebeef5; }
+.kp-subtab { padding:10px 18px; border:none; background:transparent; font-size:13px; font-weight:500; color:#606266; cursor:pointer; position:relative; }
+.kp-subtab.active { color:#409eff; }
+.kp-subtab.active::after { content:''; position:absolute; bottom:0; left:18px; right:18px; height:2px; background:#409eff; border-radius:1px 1px 0 0; }
+
+.pq-rt-layout { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:12px; align-content:start; }
+.pq-rt-left, .pq-rt-right { display:flex; flex-direction:column; gap:12px; }
+.pq-rt-card { border:1px solid #ebeef5; border-radius:4px; background:#fff; display:flex; flex-direction:column; }
+.pq-rt-card-header { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-bottom:1px solid #f0f2f5; }
+.pq-rt-card-title { font-size:13px; font-weight:600; color:#303133; }
+.pq-rt-card-body { padding:10px 14px; flex:1; }
+.pq-rt-chart { height:120px; background:#f9fafb; border-radius:4px; }
+.pq-rt-pie-body { display:flex; align-items:center; justify-content:center; min-height:140px; }
+.pq-rt-pie-chart { width:120px; height:120px; background:#f9fafb; border-radius:50%; }
+.pq-rt-table-body { padding:0; }
+.pq-rt-table { width:100%; border-collapse:collapse; font-size:12px; }
+.pq-rt-table th { background:#fafbfc; border-bottom:1px solid #ebeef5; padding:6px 10px; text-align:left; font-weight:600; color:#606266; white-space:nowrap; }
+.pq-rt-table td { border-bottom:1px solid #f0f2f5; padding:6px 10px; color:#303133; }
+.ou-empty { text-align:center; color:#909399; padding:24px 10px !important; }
+.pq-rt-stats { display:flex; gap:16px; padding:8px 0 0; }
+.pq-rt-stat { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:#606266; }
+.pq-rt-stat-label { color:#909399; }
+.pq-rt-stat-val { font-weight:600; color:#303133; }
+.pq-chart-placeholder { display:flex; align-items:center; justify-content:center; color:#c0c4cc; font-size:12px; }
 </style>

@@ -1,18 +1,19 @@
 <template>
-  <div class="nv-page">
-    <el-card shadow="never">
-      <template #header><div class="card-header"><span>无会话协议</span></div></template>
-      <el-empty description="无会话协议监测 — 开发中">
-        <template #image><el-icon :size="64" color="#c0c4cc"><Setting /></el-icon></template>
-      </el-empty>
-    </el-card>
+  <div class="nv-border-card">
+    <div class="nv-tabs-header"><div class="nv-tabs-nav" role="tablist" aria-label="无会话协议"><button type="button" class="nv-tab active" role="tab">无会话协议</button></div></div>
+    <div class="nv-tabs-body"><div class="ta-placeholder">无会话协议监测 — 暂未开放</div></div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { Setting } from '@element-plus/icons-vue'
 </script>
 
 <style scoped>
-.card-header { display: flex; align-items: center; justify-content: space-between; }
+.nv-border-card { display:flex; flex-direction:column; height:100%; min-height:0; border:1px solid #e4e7ed; border-radius:4px; background:#fff; overflow:hidden; }
+.nv-tabs-header { flex-shrink:0; padding:0 16px; border-bottom:1px solid #e4e7ed; background:#fafafa; }
+.nv-tabs-nav { display:flex; }
+.nv-tab { position:relative; padding:12px 20px; border:none; background:transparent; font-size:14px; font-weight:600; color:#409eff; cursor:pointer; }
+.nv-tab::after { content:''; position:absolute; bottom:0; left:20px; right:20px; height:2px; background:#409eff; }
+.nv-tabs-body { flex:1; display:flex; align-items:center; justify-content:center; }
+.ta-placeholder { color:#909399; font-size:14px; }
 </style>
