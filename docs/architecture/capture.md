@@ -108,10 +108,20 @@ cargo test
 | AF_PACKET RX | ~30 ns（poll + 块/帧 walk） |
 | L2-L4 解析 | ~40 ns |
 | 流表 upsert | ~30 ns |
+| nDPI 协议识别（per-flow 前 N 包） | ~200 ns（仅命中时） |
 | IPC 写 | ~30 ns |
-| **合计** | **~130 ns/包 → ~7-8 Mpps/核** |
+| **合计（无 nDPI）** | **~130 ns/包 → ~7-8 Mpps/核** |
+| **合计（含 nDPI 均摊）** | **~160 ns/包 → ~6 Mpps/核** |
 
 10G 64B 小包 = 14.88 Mpps，**2-3 个核能扛**；标准混合流量 1-2 个核足够。
+
+### IPC Wire 格式 v4
+
+| Frame 类型 | 用途 |
+|---|---|
+| Packet | 原始帧（snaplen 截断）+ L2/L3/L4 元数据（MAC/IP/port/proto/flags）|
+| FlowSnapshot | 流终结快照：五元组 + nDPI 分类 + risk bits + L2 字段 + Host |
+| Heartbeat | 每秒心跳：per-worker rx/ipc/drops 计数 + 进程健康 |
 
 ## 调优
 
@@ -126,7 +136,8 @@ cargo test
 
 | 阶段 | 工作 | 单机目标 |
 |---|---|---|
-| **M1** ✅ | AF_PACKET v3 + mmap + 多核 fanout + SHM IPC | 10 Gbps 稳定 |
+| **M1** ✅ | AF_PACKET v3 + mmap + 多核 fanout + SHM IPC + nDPI | 10 Gbps 稳定 |
+| **M1.5** ✅ | Wire v4（L2 字段）、全流量 PCAP 存储 + .idx 索引 | 10 Gbps + 全量取证 |
 | M2 | AF_XDP 后端可选；eBPF socket trace 做 PID 归属 | 10 Gbps + 更少 CPU |
 | M3 | SIMD 解析 + cache-line 优化 | 单机峰值 25 Gbps |
 

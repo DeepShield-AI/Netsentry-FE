@@ -183,15 +183,6 @@ type AgentConfig struct {
 		} `yaml:"retention"`
 	} `yaml:"store"`
 
-	// Mazu configures the MAZU flow-digest collection engine.
-	// Feature extraction runs on the agent; inference (AE+OCSVM) is server-side.
-	Mazu struct {
-		WindowSec        float64 `yaml:"window_sec"`         // detection window (default 5s)
-		SampleFlows      int     `yaml:"sample_flows"`       // max flows sampled per window (default 50)
-		DecayAlpha       float64 `yaml:"decay_alpha"`        // EWMA decay factor (default 0.7)
-		PacketSampleRate uint32  `yaml:"packet_sample_rate"` // 1-in-N packet gate for Collector.OnMeta (default 1=all; try 4-8 at wire rate)
-	} `yaml:"mazu"`
-
 	// NetVisor integrates the NetVisor controller dashboard.
 	NetVisor struct {
 		ControllerURL string `yaml:"controller_url"` // e.g. "http://127.0.0.1:9091"

@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"netsentry/probe/agent/internal/alert"
-	"netsentry/probe/agent/internal/anomaly/mazu"
 	"netsentry/probe/agent/internal/cache"
 	"netsentry/probe/agent/internal/causal"
 	"netsentry/probe/agent/internal/intel"
@@ -363,21 +362,6 @@ func main() {
 	slog.Info("VPN detection engine enabled", "behavioral", true)
 	slog.Info("flow filter", "enabled", cfg.FlowFilter.Enabled, "tcp_min_packets", cfg.FlowFilter.TCPMinPackets, "tcp_min_bytes", cfg.FlowFilter.TCPMinBytes, "ignore_ports", cfg.FlowFilter.IgnorePorts)
 
-	// ─── MAZU anomaly detection engine ──────────────────────────────────────
-	mazuCfg := &mazu.Config{
-		MazuWindowSec:   cfg.Mazu.WindowSec,
-		MazuSampleFlows: cfg.Mazu.SampleFlows,
-		MazuDecayAlpha:  cfg.Mazu.DecayAlpha,
-	}
-	mazuEngine := mazu.NewEngine(mazuCfg)
-	dispatcher.SetMazuEngine(mazuEngine)
-	if cfg.Mazu.PacketSampleRate > 1 {
-		dispatcher.SetMazuSampleRate(cfg.Mazu.PacketSampleRate)
-	}
-	slog.Info("MAZU anomaly detection engine enabled",
-		"window_sec", mazuCfg.GetMazuWindowSecFloat(),
-		"packet_sample_rate", cfg.Mazu.PacketSampleRate)
-
 	// ─── Traffic statistics aggregator ──────────────────────────────────────
 	tsAgg := trafficstats.NewAggregator()
 	dispatcher.SetTrafficStats(tsAgg)
@@ -527,8 +511,6 @@ func main() {
 	// Historical (ClickHouse-backed) day/week/month traffic metrics rollup.
 	// Returns 503 {disabled:true} when ClickHouse is off.
 	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))
-	// ─── MAZU anomaly detection status ──────────────────────────────────────
-	mux.HandleFunc("/mazu/status", mazuStatusHandler(mazuEngine))
 	// ─── Intel enrichment hits (token-billed server lookups) ─────────────────
 	mux.HandleFunc("/intel/hits", intelHitsHandler(dispatcher.IntelEnricher()))
 	// Full-traffic PCAP storage (written by the capture sidecar): stats,
@@ -865,47 +847,6 @@ func main() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("HTTP server error", "err", err)
 			os.Exit(1)
-		}
-	}()
-
-	// MAZU periodic window feature extraction (every window_sec seconds).
-	go func() {
-		winSec := mazuCfg.GetMazuWindowSecFloat()
-		t := time.NewTicker(time.Duration(winSec * float64(time.Second)))
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				mazuEngine.RunWindow(ctx)
-			}
-		}
-	}()
-
-	// MAZU window upload — sends extracted features to server for inference.
-	go func() {
-		// Upload slightly after extraction to allow pending data to settle.
-		winSec := mazuCfg.GetMazuWindowSecFloat()
-		t := time.NewTicker(time.Duration((winSec + 1) * float64(time.Second)))
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				client := uplinkManager.Client()
-				if client == nil {
-					continue
-				}
-				wd := mazuEngine.TakePendingWindow()
-				if wd == nil {
-					continue
-				}
-				if err := client.UploadMazuWindow(ctx, wd); err != nil {
-					slog.Debug("[mazu] upload failed", "err", err)
-				}
-			}
 		}
 	}()
 

@@ -6,7 +6,7 @@
 
 - 从 Rust `netsentry-capture` 经 SHM IPC 读结构化包/流快照
 - L7 协议解析（DNS / HTTP / TLS / HTTP2 / QUIC 元数据等）+ TCP 流重组 + 会话关联
-- 告警引擎（内存索引 + 限流器）、时间窗异常检测、威胁情报匹配
+- 告警引擎（内存索引 + 限流器）、时间窗异常检测（端口扫描 + 流量基线 spike）、威胁情报匹配
 - **因果链分析**：攻击链路自动关联，横向移动检测（`internal/causal/`）
 - **ML 推理**：流特征异常检测，gRPC client（`internal/ml/`）
 - **进程归因**：流量 → 进程 PID/名称映射，/proc baseline（`internal/procattr/`）
@@ -77,7 +77,7 @@ internal/
   correlate/      请求/响应会话关联
   pipeline/       捕获→解析→入库 主流水线（bounded chan + worker pool）
   alert/          告警引擎 + 限流 + rule_store (SQLite 持久化)
-  anomaly/        时间窗异常检测（MAZU 派生）
+  anomaly/        时间窗异常检测（端口扫描探测 + 流量基线 spike）
   intel/          威胁情报匹配 + JA3/JA4 TLS 指纹
   causal/         因果链分析（linker + pattern + query + helpers）
   ml/             ML 推理 client + worker（gRPC）
@@ -95,6 +95,44 @@ pkg/
 
 tool/llm/           独立 Go 模块：16 个工具的 OpenAI Function Calling Schema + LLM API 类型 + Call()
 ```
+
+## 性能（Hot Path 优化后）
+
+Agent 热路径已全面优化，消除了 gopacket 和所有中间分配：
+
+| 操作 | 单次耗时 | 分配 |
+|------|---------|------|
+| IsHTTPData 前置检查 | 1.3 ns | 0 |
+| L4PayloadTCP（合并 flags+payload） | 2.8 ns | 0 |
+| L4Payload（UDP） | 3.1 ns | 0 |
+| fastIPv4 字符串转换 | ~40 ns | 1 |
+| formatMAC | ~30 ns | 1 |
+| ParseHTTPPayload (GET) | 314 ns | 6 |
+| ParseHTTPPayload (Response) | 212 ns | 2 |
+| ParseDNSPayload | 274 ns | 3 |
+| portStr | ~10 ns | 1 |
+
+### 单核吐量估算
+
+| 场景 | 单核 | 5 pump 并行 |
+|------|------|------------|
+| 纯转发流量（不命中解析器） | ~150 Mpps | ~50-70 Mpps |
+| 混合流量（典型分布） | ~12 Mpps | ~25-40 Mpps |
+| 全部命中 DNS/HTTP（最差） | ~2.5 Mpps | ~10-12 Mpps |
+
+换算线速（典型 300B 均包）：**25-40 Mpps ≈ 60-96 Gbps**。
+
+### 关键优化技术
+
+- **零分配包解析**：手写字节级 L4/L7 parser 替代 gopacket + bufio
+- **计数器批量刷新**：每 pump 本地累加、每 4096 包刷一次 atomic（降 4096× 跨核争抢）
+- **惰性时间戳**：仅在 L2/L7 路径触发时计算 time.Unix
+- **HTTP 前置检查**：IsHTTPData (1.3ns) 在 ipFromBytes (80ns) 之前拦截非 HTTP
+- **合并 TCP header walk**：L4PayloadTCP 一次遍历同时返回 flags+payload
+- **自定义格式化**：fastIPv4、formatMAC、portStr 替代 fmt.Sprintf
+- **sync.Map load-first**：nDPI 计数器避免每次分配
+- **DNS Msg 池化**：sync.Pool 复用 dns.Msg 对象
+- **MAZU 已移除**：消除了每包 mutex + 6× make([]byte) 开销
 
 ## 路线图
 

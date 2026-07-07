@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"netsentry/probe/agent/internal/anomaly/mazu"
 	"netsentry/probe/agent/internal/intel"
 	"netsentry/probe/agent/internal/trafficstats"
 )
@@ -58,16 +57,6 @@ func trafficBandwidthHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(agg.BandwidthHistory(seconds))
-	}
-}
-
-func mazuStatusHandler(engine *mazu.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"enabled":      true,
-			"last_summary": engine.LastSummary(),
-		})
 	}
 }
 

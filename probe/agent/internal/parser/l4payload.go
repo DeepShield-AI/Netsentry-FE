@@ -119,3 +119,83 @@ func L4Payload(frame []byte, isV6 bool, l4Proto uint8, vlanDepth uint8) []byte {
 	}
 	return frame[off:]
 }
+
+// L4PayloadTCP is a specialized variant of L4Payload for TCP (proto=6)
+// that also returns the TCP flags byte. This avoids a second header walk
+// that tcpFlagsFromFrame would otherwise perform.
+//
+// Returns (payload, flags, true) on success; (nil, 0, false) on truncation.
+// The flags byte is at TCP header offset 13 (CWR|ECE|URG|ACK|PSH|RST|SYN|FIN).
+func L4PayloadTCP(frame []byte, isV6 bool, vlanDepth uint8) (payload []byte, flags uint8, ok bool) {
+	off := 14
+	if vlanDepth > 0 {
+		off += 4 * int(vlanDepth)
+	}
+
+	if !isV6 {
+		if off+20 > len(frame) {
+			return nil, 0, false
+		}
+		ihl := int(frame[off]&0x0f) * 4
+		if ihl < 20 || off+ihl > len(frame) {
+			return nil, 0, false
+		}
+		off += ihl
+	} else {
+		if off+40 > len(frame) {
+			return nil, 0, false
+		}
+		nh := frame[off+6]
+		off += 40
+		for i := 0; i < 8; i++ {
+			switch nh {
+			case 0, 43, 60:
+				if off+8 > len(frame) {
+					return nil, 0, false
+				}
+				nh = frame[off]
+				extLen := (int(frame[off+1]) + 1) * 8
+				off += extLen
+				if off > len(frame) {
+					return nil, 0, false
+				}
+			case 44:
+				if off+8 > len(frame) {
+					return nil, 0, false
+				}
+				fragOffAndFlags := uint16(frame[off+2])<<8 | uint16(frame[off+3])
+				if (fragOffAndFlags & 0xfff8) != 0 {
+					return nil, 0, false
+				}
+				nh = frame[off]
+				off += 8
+			case 51:
+				if off+8 > len(frame) {
+					return nil, 0, false
+				}
+				nh = frame[off]
+				ahLen := (int(frame[off+1]) + 2) * 4
+				off += ahLen
+			default:
+				goto v6DoneTCP
+			}
+		}
+	v6DoneTCP:
+		_ = nh
+	}
+
+	// TCP header — extract flags at offset 13, then advance past header.
+	if off+20 > len(frame) {
+		return nil, 0, false
+	}
+	flags = frame[off+13]
+	dataOff := int(frame[off+12]>>4) * 4
+	if dataOff < 20 || off+dataOff > len(frame) {
+		return nil, flags, true // flags valid, payload truncated
+	}
+	off += dataOff
+	if off > len(frame) {
+		return nil, flags, true
+	}
+	return frame[off:], flags, true
+}

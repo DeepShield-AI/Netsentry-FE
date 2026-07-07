@@ -18,6 +18,7 @@ package pipeline
 import (
 	"fmt"
 	"hash/fnv"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -25,7 +26,6 @@ import (
 
 	"netsentry/probe/agent/internal/alert"
 	"netsentry/probe/agent/internal/anomaly"
-	"netsentry/probe/agent/internal/anomaly/mazu"
 	"netsentry/probe/agent/internal/cache"
 	"netsentry/probe/agent/internal/correlate"
 	"netsentry/probe/agent/internal/intel"
@@ -171,8 +171,16 @@ type workerHbSnap struct {
 }
 
 // IncNdpiProto bumps the per-(master, app) counter and returns the new value.
+// Uses Load-first pattern: after warm-up (first few hundred distinct protos)
+// the fast path is just an atomic pointer load + Add — no allocation. The old
+// LoadOrStore allocated a fresh *atomic.Uint64 on EVERY call only to discard
+// it 99.9% of the time.
 func (s *Stats) IncNdpiProto(master, app uint16) uint64 {
 	key := uint32(master)<<16 | uint32(app)
+	if c, ok := s.NdpiProtoCounts.Load(key); ok {
+		return c.(*atomic.Uint64).Add(1)
+	}
+	// Slow path: first time seeing this (master, app) pair.
 	c, _ := s.NdpiProtoCounts.LoadOrStore(key, &atomic.Uint64{})
 	return c.(*atomic.Uint64).Add(1)
 }
@@ -263,16 +271,6 @@ type Dispatcher struct {
 	// Nil-safe; nil disables VPN detection.
 	vpnDetector *vpndetect.Detector
 
-	// mazuEngine runs MAZU flow-digest anomaly detection (P4 feature + AE/OCSVM).
-	// Nil-safe; nil disables MAZU.
-	mazuEngine *mazu.Engine
-	// mazuSampleRate=N means only 1-of-N packets are fed to the MAZU engine.
-	// 0/1 = every packet (no sampling). MAZU takes a global mutex per packet
-	// so at wire rate this is a hot cross-core lock; sampling 4× or 8× cuts
-	// contention proportionally with negligible detection-quality impact.
-	mazuSampleRate uint32
-	mazuPktSeq     atomic.Uint64 // deterministic counter for sampling gate
-
 	// trafficStats aggregates real-time top-N domains/apps/connections and
 	// online users for the dashboard.
 	trafficStats *trafficstats.Aggregator
@@ -332,30 +330,10 @@ func (d *Dispatcher) SetVPNDetector(det *vpndetect.Detector) {
 	d.vpnDetector = det
 }
 
-// SetMazuEngine enables MAZU flow-digest anomaly detection.
-func (d *Dispatcher) SetMazuEngine(e *mazu.Engine) {
-	d.mazuEngine = e
-}
-
-// SetMazuSampleRate sets 1-in-N packet sampling for the MAZU engine.
-// rate=1 means every packet (default); rate=4 means 25% sampling, etc.
-// MAZU is a statistical anomaly detector so moderate sampling (2–8) has
-// negligible detection loss but eliminates the per-packet mutex bottleneck
-// (Collector.OnMeta takes a global lock). Recommended at wire rate.
-func (d *Dispatcher) SetMazuSampleRate(rate uint32) {
-	if rate == 0 {
-		rate = 1
-	}
-	d.mazuSampleRate = rate
-}
-
 // SetTrafficStats enables real-time traffic statistics aggregation.
 func (d *Dispatcher) SetTrafficStats(a *trafficstats.Aggregator) {
 	d.trafficStats = a
 }
-
-// MazuEngine returns the MAZU engine (may be nil).
-func (d *Dispatcher) MazuEngine() *mazu.Engine { return d.mazuEngine }
 
 // TrafficStats returns the traffic stats aggregator (may be nil).
 func (d *Dispatcher) TrafficStats() *trafficstats.Aggregator { return d.trafficStats }
@@ -467,12 +445,22 @@ func (d *Dispatcher) attributFlow(flow *model.Flow) {
 	}
 }
 
-// fiveTupleHash computes a FNV-1a hash of the five-tuple string for use
-// as a limiter key. This doesn't need to match the capture-side hash —
-// it just needs to be a stable identifier for the same flow.
+// fiveTupleHash computes a FNV-1a hash of the five-tuple for use as a
+// limiter key. Uses io.WriteString + manual port encoding to avoid
+// fmt.Fprintf (which allocates []interface{} + reflect per call).
 func fiveTupleHash(ft model.FiveTuple) uint64 {
 	h := fnv.New64a()
-	fmt.Fprintf(h, "%s:%s:%d:%d:%s", ft.SrcIP, ft.DstIP, ft.SrcPort, ft.DstPort, ft.Protocol)
+	_, _ = io.WriteString(h, ft.SrcIP)
+	h.Write([]byte{':'})
+	_, _ = io.WriteString(h, ft.DstIP)
+	h.Write([]byte{':'})
+	var portBuf [4]byte
+	portBuf[0] = byte(ft.SrcPort >> 8)
+	portBuf[1] = byte(ft.SrcPort)
+	portBuf[2] = byte(ft.DstPort >> 8)
+	portBuf[3] = byte(ft.DstPort)
+	h.Write(portBuf[:])
+	_, _ = io.WriteString(h, ft.Protocol)
 	return h.Sum64()
 }
 
@@ -592,43 +580,18 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	// they should still see accurate counts — the batched shim only wraps
 	// pump→dispatcher; direct callers hit AddPacketDirect below.
 
-	// Feed MAZU anomaly engine using the fast metadata path (no gopacket).
-	// The old byte-buffer path is still exposed for tests via OnPacket.
-	// Optional 1-in-N sampling gates the global lock inside Collector.OnMeta
-	// so the pump doesn't serialize on MAZU at wire rate.
-	if d.mazuEngine != nil && !p.IsV6 && (p.Protocol == 6 || p.Protocol == 17) &&
-		(d.mazuSampleRate <= 1 || uint32(d.mazuPktSeq.Add(1))%d.mazuSampleRate == 0) {
-		ts := time.Unix(0, int64(p.TsNs))
-		var tcpFlags uint8
-		if p.Protocol == 6 {
-			if f, ok := tcpFlagsFromFrame(p.Bytes); ok {
-				tcpFlags = f
-			}
-		}
-		// payloadLen approximation: pktLen minus L3+L4 headers. Mazu only
-		// uses this as a coarse counter, so a small over/under-estimate
-		// (e.g. TCP options unaccounted) is harmless.
-		var payloadLen uint16
-		if p.OrigLen > 40 {
-			payloadLen = uint16(p.OrigLen - 40)
-		}
-		d.mazuEngine.OnMeta(
-			p.SrcIP[:4], p.DstIP[:4],
-			p.Protocol,
-			p.SrcPort, p.DstPort,
-			p.OrigLen,
-			payloadLen,
-			tcpFlags,
-			ts,
-		)
-	}
+	// Lazy timestamp: only computed on paths that need it (L2, L7 parsers).
+	// For the ~70% of packets that hit neither, we skip the ~8ns conversion.
+	var now time.Time
+	tsComputed := false
 
 	// ── L2-only frames (ARP/LLDP/STP etc) — no flow table, push directly ──
 	// These go to the dedicated L2Events ring so they aren't overwritten
 	// by the much more frequent IP flow snapshots in the Flows ring.
 	if p.L2Flags&ipc.L2FlagHasL3 == 0 && p.L2Proto != 0 {
 		if d.caches != nil && d.caches.L2Events != nil {
-			now := time.Unix(0, int64(p.TsNs))
+			now = time.Unix(0, int64(p.TsNs))
+			tsComputed = true
 			ft := fiveTupleFromIPC(p.SrcIP, p.DstIP, p.SrcPort, p.DstPort, p.Protocol, p.IsV6)
 			flow := &model.Flow{
 				Timestamp:   now,
@@ -700,7 +663,10 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		return
 	}
 
-	now := time.Unix(0, int64(p.TsNs))
+	// Compute timestamp for L7 parser path.
+	if !tsComputed {
+		now = time.Unix(0, int64(p.TsNs))
+	}
 
 	switch p.Protocol {
 	case 17: // UDP
@@ -730,9 +696,10 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			}
 		}
 		// QUIC: only try long-header packets on 443/8443. Short-header
-		// packets are rejected in O(1) inside ParseQUICPayload before any
-		// allocation, so this is safe to call every time.
-		if hotQUIC {
+		// packets (steady-state 1-RTT traffic, ~95% of QUIC volume) are
+		// rejected with a single byte check before we touch any string or
+		// Session allocation.
+		if hotQUIC && len(payload) > 0 && payload[0]&0x80 != 0 {
 			if sess, err := parser.ParseQUICPayload(payload, srcIP, dstIP, p.SrcPort, p.DstPort, now); err == nil {
 				sess.Direction = d.dirFor(srcIP, dstIP)
 				d.caches.TLS.Push(sess)
@@ -742,34 +709,40 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		}
 
 	case 6: // TCP
-		// TCP handshake tracking uses only the flags byte — cheap.
+		// Combined flags + payload extraction: a single header walk gives us
+		// both the TCP flags byte AND the L7 payload slice — one pass over
+		// the Ethernet+IP+TCP headers instead of two.
+		payload, tcpFlags, hdrOk := parser.L4PayloadTCP(p.Bytes, p.IsV6, p.VlanDepth)
 		var srcIPStr, dstIPStr string
-		if needTCPFlags {
-			if flags, ok := tcpFlagsFromFrame(p.Bytes); ok {
-				syn := flags&tcpFlagSYN != 0
-				ack := flags&tcpFlagACK != 0
-				if syn && !ack {
-					if srcIPStr == "" {
-						srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
-						dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
-					}
-					ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
-					d.tcpConn.OnSYN(ft, now)
-				} else if syn && ack {
-					if srcIPStr == "" {
-						srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
-						dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
-					}
-					ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
-					d.tcpConn.OnSYNACK(ft, now)
-				}
+
+		// Handshake tracking (SYN / SYN-ACK).
+		if needTCPFlags && hdrOk {
+			syn := tcpFlags&tcpFlagSYN != 0
+			ack := tcpFlags&tcpFlagACK != 0
+			if syn && !ack {
+				srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
+				dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
+				ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
+				d.tcpConn.OnSYN(ft, now)
+			} else if syn && ack {
+				srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
+				dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
+				ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
+				d.tcpConn.OnSYNACK(ft, now)
 			}
 		}
 
 		if !hotHTTP && !hotTLS {
 			return
 		}
-		payload := parser.L4Payload(p.Bytes, p.IsV6, 6, p.VlanDepth)
+
+		// Defer IP string allocation: for HTTP-only paths (no TLS), check
+		// IsHTTPData BEFORE computing ipFromBytes. On a typical network ~60%
+		// of TCP data on port 80 passes this check; the remaining 40% (ACKs,
+		// retransmits, non-HTTP) avoids 2 string allocations entirely.
+		if hotHTTP && !hotTLS && (len(payload) == 0 || !parser.IsHTTPData(payload)) {
+			return
+		}
 		if srcIPStr == "" {
 			srcIPStr = ipFromBytes(p.SrcIP, p.IsV6)
 			dstIPStr = ipFromBytes(p.DstIP, p.IsV6)
@@ -925,9 +898,9 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			d.trafficStats.RecordDomain(flow.Host, flow.BytesCount, uint64(flow.PacketCount))
 		}
 		if app != "" {
-			d.trafficStats.RecordApp(string(app), flow.BytesCount, uint64(flow.PacketCount))
+			d.trafficStats.RecordApp(app, flow.BytesCount, uint64(flow.PacketCount))
 		}
-		connKey := fmt.Sprintf("%s:%d→%s:%d", ft.SrcIP, ft.SrcPort, ft.DstIP, ft.DstPort)
+		connKey := ft.SrcIP + ":" + portStr(ft.SrcPort) + "→" + ft.DstIP + ":" + portStr(ft.DstPort)
 		d.trafficStats.RecordConnection(connKey, flow.BytesCount, uint64(flow.PacketCount))
 		d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", flow.BytesCount, uint64(flow.PacketCount))
 		// NOTE: bandwidth timeline is driven by capture heartbeat deltas in
@@ -1068,12 +1041,29 @@ func fastIPv4(a, b, c, d byte) string {
 }
 
 // ip4String converts a 4-byte IPv4 address to its dotted-quad string.
-// Returns "" for all-zero (empty) addresses.
+// Returns "" for all-zero (empty) addresses. Uses fastIPv4 to avoid
+// fmt.Sprintf (which allocates reflect + interface wrappers per call).
 func ip4String(ip [4]byte) string {
 	if ip == [4]byte{} {
 		return ""
 	}
-	return fmt.Sprintf("%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3])
+	return fastIPv4(ip[0], ip[1], ip[2], ip[3])
+}
+
+// portStr converts a uint16 port to its decimal string without fmt.Sprintf.
+// Uses a small stack buffer — single allocation for the returned string.
+func portStr(p uint16) string {
+	if p == 0 {
+		return "0"
+	}
+	var buf [5]byte // max "65535"
+	i := len(buf)
+	for p > 0 {
+		i--
+		buf[i] = byte('0' + p%10)
+		p /= 10
+	}
+	return string(buf[i:])
 }
 
 func protoName(p uint8) string {
@@ -1315,13 +1305,32 @@ func isExpectedParseSkip(err error) bool {
 }
 
 // formatMAC formats a 6-byte MAC address as "aa:bb:cc:dd:ee:ff".
-// Returns empty string for all-zero MACs.
+// Returns empty string for all-zero MACs. Single string allocation
+// (17 bytes) vs fmt.Sprintf which allocates 6 interface wrappers + buffer.
 func formatMAC(mac [6]byte) string {
 	if mac == [6]byte{} {
 		return ""
 	}
-	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x",
-		mac[0], mac[1], mac[2], mac[3], mac[4], mac[5])
+	const hex = "0123456789abcdef"
+	var buf [17]byte
+	buf[0] = hex[mac[0]>>4]
+	buf[1] = hex[mac[0]&0x0f]
+	buf[2] = ':'
+	buf[3] = hex[mac[1]>>4]
+	buf[4] = hex[mac[1]&0x0f]
+	buf[5] = ':'
+	buf[6] = hex[mac[2]>>4]
+	buf[7] = hex[mac[2]&0x0f]
+	buf[8] = ':'
+	buf[9] = hex[mac[3]>>4]
+	buf[10] = hex[mac[3]&0x0f]
+	buf[11] = ':'
+	buf[12] = hex[mac[4]>>4]
+	buf[13] = hex[mac[4]&0x0f]
+	buf[14] = ':'
+	buf[15] = hex[mac[5]>>4]
+	buf[16] = hex[mac[5]&0x0f]
+	return string(buf[:])
 }
 
 // l2SessionType maps L2Proto enum to a human-readable session type string
@@ -1396,51 +1405,6 @@ func (d *Dispatcher) emitVolumeSpikeAlert(spike anomaly.SpikeEvent) {
 		Details: fmt.Sprintf("src=%s rate=%.0f B/s baseline=%.0f B/s (%.1fx)",
 			spike.SrcIP, spike.RateBps, spike.BaselineBps, multiplier),
 	})
-}
-
-// tcpFlagsFromFrame extracts the TCP flags byte from a raw ethernet frame.
-// Returns (flags, true) if the frame is Ethernet→IPv4/IPv6→TCP; (0, false) otherwise.
-// Lightweight: only parses enough to reach the flags byte (offset 13 in TCP header).
-func tcpFlagsFromFrame(b []byte) (flags uint8, ok bool) {
-	if len(b) < 14 {
-		return 0, false
-	}
-	off := 14
-	etherType := uint16(b[12])<<8 | uint16(b[13])
-
-	// Skip single VLAN tag (0x8100).
-	for etherType == 0x8100 {
-		off += 4
-		if len(b) < off+2 {
-			return 0, false
-		}
-		etherType = uint16(b[off-2])<<8 | uint16(b[off-1])
-	}
-
-	switch etherType {
-	case 0x0800: // IPv4
-		if len(b) < off+20 {
-			return 0, false
-		}
-		ihl := int(b[off]&0x0f) * 4
-		if ihl < 20 || len(b) < off+ihl+20 {
-			return 0, false
-		}
-		if b[off+9] != 6 { // protocol != TCP
-			return 0, false
-		}
-		return b[off+ihl+13], true
-
-	case 0x86dd: // IPv6
-		if len(b) < off+40+20 {
-			return 0, false
-		}
-		if b[off+6] != 6 { // next header != TCP
-			return 0, false
-		}
-		return b[off+40+13], true
-	}
-	return 0, false
 }
 
 // TCP flag bits.

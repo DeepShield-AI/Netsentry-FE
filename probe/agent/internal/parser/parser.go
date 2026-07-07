@@ -434,29 +434,40 @@ func ParseICMP(pkt *model.Packet) (*model.Session, error) {
 	return session, nil
 }
 
-// isHTTPData checks if data looks like HTTP
-func isHTTPData(data []byte) bool {
+// IsHTTPData checks if data looks like an HTTP request or response.
+// Zero-allocation: dispatches on first byte to avoid slice/loop overhead.
+// Exported so the dispatcher can pre-check before allocating IP strings.
+func IsHTTPData(data []byte) bool {
 	if len(data) < 4 {
 		return false
 	}
-
-	// Check for HTTP methods or response
-	httpPrefixes := [][]byte{
-		[]byte("GET "),
-		[]byte("POST "),
-		[]byte("PUT "),
-		[]byte("DELETE "),
-		[]byte("HEAD "),
-		[]byte("OPTIONS "),
-		[]byte("PATCH "),
-		[]byte("HTTP/1."),
-	}
-
-	for _, prefix := range httpPrefixes {
-		if bytes.HasPrefix(data, prefix) {
+	switch data[0] {
+	case 'G': // GET
+		return len(data) >= 4 && data[1] == 'E' && data[2] == 'T' && data[3] == ' '
+	case 'P': // POST, PUT, PATCH
+		if len(data) >= 5 && data[1] == 'O' && data[2] == 'S' && data[3] == 'T' && data[4] == ' ' {
 			return true
 		}
+		if len(data) >= 4 && data[1] == 'U' && data[2] == 'T' && data[3] == ' ' {
+			return true
+		}
+		if len(data) >= 6 && data[1] == 'A' && data[2] == 'T' && data[3] == 'C' && data[4] == 'H' && data[5] == ' ' {
+			return true
+		}
+	case 'D': // DELETE
+		return len(data) >= 7 && data[1] == 'E' && data[2] == 'L' && data[3] == 'E' && data[4] == 'T' && data[5] == 'E' && data[6] == ' '
+	case 'H': // HEAD, HTTP/1.
+		if len(data) >= 5 && data[1] == 'E' && data[2] == 'A' && data[3] == 'D' && data[4] == ' ' {
+			return true
+		}
+		if len(data) >= 7 && data[1] == 'T' && data[2] == 'T' && data[3] == 'P' && data[4] == '/' && data[5] == '1' && data[6] == '.' {
+			return true
+		}
+	case 'O': // OPTIONS
+		return len(data) >= 8 && data[1] == 'P' && data[2] == 'T' && data[3] == 'I' && data[4] == 'O' && data[5] == 'N' && data[6] == 'S' && data[7] == ' '
 	}
-
 	return false
 }
+
+// isHTTPData is an unexported alias kept for internal callers.
+func isHTTPData(data []byte) bool { return IsHTTPData(data) }
