@@ -57,6 +57,7 @@
           <el-menu-item index="/nv/passive-domain">被动域名</el-menu-item>
           <el-menu-item index="/nv/dns-tunnel">DNS隧道</el-menu-item>
           <el-menu-item index="/vpn">VPN检测</el-menu-item>
+          <el-menu-item index="/alerts">安全告警</el-menu-item>
           <el-menu-item index="/nv/system-alerts">系统告警</el-menu-item>
           <el-menu-item index="/nv/anomaly-detection">异常检测</el-menu-item>
         </el-sub-menu>
@@ -92,6 +93,7 @@
           <el-menu-item index="/nv/pq-retransmission">协议重传</el-menu-item>
           <el-menu-item index="/nv/pq-segment-latency">分段时延</el-menu-item>
           <el-menu-item index="/nv/pq-whitelist">质量白名单</el-menu-item>
+          <el-menu-item index="/nv/pq-layer-stats">分层统计</el-menu-item>
         </el-sub-menu>
 
         <!-- 7. 溯源分析 -->
@@ -163,29 +165,11 @@
           <el-menu-item index="/nv/ar-protocol-search">协议搜索定位</el-menu-item>
         </el-sub-menu>
 
-        <!-- 11. 安全告警 -->
-        <el-menu-item index="/alerts">
-          <el-icon><WarningFilled /></el-icon>
-          <span>安全告警</span>
-        </el-menu-item>
-
         <!-- 12. 全流量分析 -->
         <el-menu-item index="/traffic/forensics">
           <el-icon><VideoCamera /></el-icon>
           <span>全流量分析</span>
         </el-menu-item>
-
-        <!-- 13. 协议解析 -->
-        <el-sub-menu index="protocol">
-          <template #title>
-            <el-icon><Connection /></el-icon>
-            <span>协议解析</span>
-          </template>
-          <el-menu-item index="/protocol/link">链路层</el-menu-item>
-          <el-menu-item index="/protocol/network">网络层</el-menu-item>
-          <el-menu-item index="/protocol/transport">传输层</el-menu-item>
-          <el-menu-item index="/protocol/application">应用层</el-menu-item>
-        </el-sub-menu>
 
         <!-- 15. 系统维护 -->
         <el-sub-menu index="nv-sysmaint">
@@ -276,15 +260,15 @@ const pageTitle = computed(() => (route.meta?.title as string) ?? '')
 const openedMenus = computed(() => {
   const p = route.path
   const opened: string[] = []
-  if (p.startsWith('/protocol')) opened.push('protocol')
+  if (p.startsWith('/protocol')) opened.push('nv-quality')
   if (p.startsWith('/app')) opened.push('app')
   if (p.startsWith('/tx')) opened.push('app')
   if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
   // NetVisor groups
   if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
-  if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/vpn') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
+  if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/vpn') || p.startsWith('/alerts') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
   if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
-  if (p.startsWith('/nv/pq-')) opened.push('nv-quality')
+  if (p.startsWith('/nv/pq-') || p.startsWith('/protocol')) opened.push('nv-quality')
   if (p.startsWith('/nv/ta-')) opened.push('nv-trace')
   if (p.startsWith('/nv/da-')) opened.push('nv-directed')
   if (p.startsWith('/nv/om-')) opened.push('nv-object')

@@ -10,31 +10,18 @@ const router = createRouter({
       redirect: '/nv/traffic-overview',
     },
 
-    // ── 2. 协议解析 ──────────────────────────────────────────────────
+    // ── 2. 分层统计（原协议解析，现在是 tab 页） ───────────────────────
     {
-      path: '/protocol/link',
-      name: 'protocol-link',
-      component: () => import('@/views/protocol/LinkLayerView.vue'),
-      meta: { title: '协议解析 — 链路层' },
+      path: '/nv/pq-layer-stats',
+      name: 'layer-stats',
+      component: () => import('@/views/protocol/LayerStatsView.vue'),
+      meta: { title: '分层统计' },
     },
-    {
-      path: '/protocol/network',
-      name: 'protocol-network',
-      component: () => import('@/views/protocol/NetworkLayerView.vue'),
-      meta: { title: '协议解析 — 网络层' },
-    },
-    {
-      path: '/protocol/transport',
-      name: 'protocol-transport',
-      component: () => import('@/views/protocol/TransportLayerView.vue'),
-      meta: { title: '协议解析 — 传输层' },
-    },
-    {
-      path: '/protocol/application',
-      name: 'protocol-application',
-      component: () => import('@/views/protocol/ApplicationLayerView.vue'),
-      meta: { title: '协议解析 — 应用层' },
-    },
+    // 旧路由重定向到 tab 页
+    { path: '/protocol/link', redirect: '/nv/pq-layer-stats?tab=link' },
+    { path: '/protocol/network', redirect: '/nv/pq-layer-stats?tab=network' },
+    { path: '/protocol/transport', redirect: '/nv/pq-layer-stats?tab=transport' },
+    { path: '/protocol/application', redirect: '/nv/pq-layer-stats?tab=application' },
 
     // ── 3. 事务查看 → 已合并到应用分析，保留重定向 ──────────────────
     { path: '/tx/video', redirect: '/app/cat/streaming' },
@@ -45,12 +32,12 @@ const router = createRouter({
     { path: '/tx/game', redirect: '/app/cat/game' },
     { path: '/tx/cloud', redirect: '/app/cat/cloud' },
     { path: '/tx/finance', redirect: '/app/cat/finance' },
-    { path: '/tx/dns', redirect: '/protocol/application' },
-    { path: '/tx/http', redirect: '/protocol/application' },
-    { path: '/tx/https', redirect: '/protocol/application' },
-    { path: '/tx/ssh', redirect: '/protocol/application' },
-    { path: '/tx/mail', redirect: '/protocol/application' },
-    { path: '/tx/database', redirect: '/protocol/application' },
+    { path: '/tx/dns', redirect: '/nv/pq-layer-stats?tab=application' },
+    { path: '/tx/http', redirect: '/nv/pq-layer-stats?tab=application' },
+    { path: '/tx/https', redirect: '/nv/pq-layer-stats?tab=application' },
+    { path: '/tx/ssh', redirect: '/nv/pq-layer-stats?tab=application' },
+    { path: '/tx/mail', redirect: '/nv/pq-layer-stats?tab=application' },
+    { path: '/tx/database', redirect: '/nv/pq-layer-stats?tab=application' },
 
     // ── 4. VPN 检测 ──────────────────────────────────────────────────
     {
