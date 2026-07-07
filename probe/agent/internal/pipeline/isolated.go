@@ -38,10 +38,6 @@ type IsolatedHandler struct {
 	maxBufSize int
 	lastFlush  time.Time
 	flushEvery time.Duration
-
-	// Packet/byte counters (pump-local, flushed in bulk).
-	localPkts  uint64
-	localBytes uint64
 }
 
 // localPumpStats accumulates counters locally, flushed to shared Stats.
@@ -103,15 +99,16 @@ func (h *IsolatedHandler) OnHeartbeat(hb ipc.HeartbeatFrame) {
 }
 
 // FlushPacketBatch satisfies ipc.PacketBatchSink for pump-level batching.
+// The pump already batches (flushes every ring-drain ≈64–512 packets), so
+// we forward immediately to the shared stats. A second 4096-packet
+// threshold here caused counters to stall when traffic is spread across
+// many pumps — each pump rarely accumulates 4096 packets within a stats
+// snapshot window.
 func (h *IsolatedHandler) FlushPacketBatch(pkts, bytes uint64) {
-	h.localPkts += pkts
-	h.localBytes += bytes
-	// Flush to shared stats every 4096 packets.
-	if h.localPkts >= 4096 {
-		h.shared.FlushPacketBatch(h.localPkts, h.localBytes)
-		h.localPkts = 0
-		h.localBytes = 0
+	if pkts == 0 && bytes == 0 {
+		return
 	}
+	h.shared.FlushPacketBatch(pkts, bytes)
 }
 
 // ───── HandlerFactory ──────────────────────────────────────────────────────

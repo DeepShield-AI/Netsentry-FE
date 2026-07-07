@@ -44,13 +44,7 @@
           <el-menu-item index="/nv/domain-overview">域名概况</el-menu-item>
         </el-sub-menu>
 
-        <!-- 3. 应用分析（NetVisor） -->
-        <el-menu-item index="/nv/app-analysis">
-          <el-icon><Monitor /></el-icon>
-          <span>应用分析</span>
-        </el-menu-item>
-
-        <!-- 4. 安全态势 -->
+        <!-- 3. 安全态势 -->
         <el-sub-menu index="nv-security">
           <template #title>
             <el-icon><Lock /></el-icon>

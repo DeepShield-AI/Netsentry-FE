@@ -42,6 +42,11 @@ pub struct IpcWriter {
     map_len: usize,
     capacity: u64,
     slot_size: u64,
+    /// High-water mark: normal (packet) pushes are rejected when the ring
+    /// occupancy reaches this threshold, reserving the remaining slots for
+    /// priority control frames (heartbeats, flow snapshots). Set to 7/8 of
+    /// capacity so ~12.5% of the ring is always available for control data.
+    normal_limit: u64,
     header: *mut Header,
     slots_base: *mut u8,
     /// 保留 fd 让 mmap 持续可访问（mmap 不依赖 fd 但保留更稳妥）
@@ -124,20 +129,39 @@ impl IpcWriter {
         // SAFETY: slots_base is within mapped region.
         let slots_base = unsafe { (map as *mut u8).add(header_size) };
 
+        let cap64 = capacity as u64;
         Ok(Self {
             map: map as *mut u8,
             map_len: total,
-            capacity: capacity as u64,
+            capacity: cap64,
             slot_size: slot_size as u64,
+            // Reserve 1/8 of slots for control frames.
+            normal_limit: cap64 - (cap64 >> 3),
             header: header_ptr,
             slots_base,
             _file: file,
         })
     }
 
-    /// 非阻塞推送。`Err(())` = ring 满或 payload 过大，已计入 drop_count。
+    /// Normal-priority push (packet data). Rejected when ring occupancy
+    /// reaches the high-water mark (~87.5%), preserving headroom for control
+    /// frames. This is the hot-path call.
     #[inline]
     pub fn try_push(&self, payload: &[u8]) -> std::result::Result<(), ()> {
+        self.push_inner(payload, self.normal_limit)
+    }
+
+    /// Priority push for control frames (heartbeats, flow snapshots). Uses
+    /// the full ring capacity so these critical frames are only dropped when
+    /// the ring is truly 100% full.
+    #[inline]
+    pub fn try_push_priority(&self, payload: &[u8]) -> std::result::Result<(), ()> {
+        self.push_inner(payload, self.capacity)
+    }
+
+    /// Internal push with configurable occupancy limit.
+    #[inline(always)]
+    fn push_inner(&self, payload: &[u8], limit: u64) -> std::result::Result<(), ()> {
         let max_payload = self.slot_size as usize - 4;
         if payload.len() > max_payload {
             // SAFETY: header is a valid pointer to live Header.
@@ -152,7 +176,7 @@ impl IpcWriter {
             (w, r)
         };
 
-        if w.wrapping_sub(r) >= self.capacity {
+        if w.wrapping_sub(r) >= limit {
             unsafe { (*self.header).drop_count.fetch_add(1, Ordering::Relaxed); }
             return Err(());
         }

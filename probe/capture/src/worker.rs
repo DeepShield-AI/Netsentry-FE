@@ -511,7 +511,7 @@ fn push_flow_snapshots(
             );
         }
 
-        if writer.try_push(&buf).is_err() {
+        if writer.try_push_priority(&buf).is_err() {
             metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -554,7 +554,12 @@ fn push_heartbeat(writer: &IpcWriter, worker_id: u32, metrics: &Metrics) {
         );
     }
 
-    let _ = writer.try_push(&buf);
+    // Heartbeats use priority push: the ring reserves 12.5% capacity for
+    // control frames, so heartbeats are only dropped when truly 100% full.
+    if writer.try_push_priority(&buf).is_err() {
+        tracing::warn!(worker_id, "heartbeat IPC push failed — ring 100% full");
+        metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 // ───────────────────────────────────────────────────────────────────────────

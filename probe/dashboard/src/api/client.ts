@@ -152,6 +152,14 @@ export const api = {
   ndpiNamed: () => getJSON<NdpiNamedHistogram>('/ndpi/named'),
   alertLimiter: () => getJSON<AlertLimiterStats>('/alert/limiter'),
   storeStats: () => getJSON<StoreStats>('/store/stats'),
+  systemInfo: () => getJSON<{
+    system_time: string; uptime_seconds: number; version: string; go_version: string;
+    os: string; arch: string; num_cpu: number; hostname: string;
+    cpu_usage: number; mem_total: number; mem_used: number; mem_usage: number;
+    disk_total: number; disk_used: number; disk_usage: number;
+    interfaces: Array<{ name: string; status: string; ip: string; mac: string; rx_bytes: number; tx_bytes: number }>;
+    load_avg_1: number; load_avg_5: number; load_avg_15: number;
+  }>('/system-info'),
   // Rolling per-second bandwidth samples (up to 300s). Bare array response.
   // Currently-active users (IPs with a 5-minute activity TTL).
   trafficOnlineUsers: () =>

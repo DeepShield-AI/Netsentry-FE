@@ -242,19 +242,20 @@ function updateChart(c: echarts.ECharts, buf: { t: string; v: number }[]) {
 
 async function refresh() {
   try {
-    const [statsResp, onlineResp, bwResp] = await Promise.all([
+    const [sysResp, statsResp, onlineResp, bwResp] = await Promise.all([
+      api.systemInfo().catch(() => null),
       api.stats().catch(() => ({} as any)),
       api.trafficOnlineUsers().catch(() => [] as any[]),
       api.trafficBandwidth(10).catch(() => [] as any[]),
     ])
+    const sys: any = sysResp || {}
     const s: any = statsResp || {}
     const online: any[] = Array.isArray(onlineResp) ? onlineResp : []
     const samples: any[] = Array.isArray(bwResp) ? bwResp : []
 
-    // System time
-    systemTime.value = new Date().toLocaleString('zh-CN')
-    // Uptime
-    const uptimeSec = Number(s.uptime_seconds || 0)
+    // System time & uptime (from real /system-info)
+    systemTime.value = sys.system_time || new Date().toLocaleString('zh-CN')
+    const uptimeSec = Number(sys.uptime_seconds || 0)
     if (uptimeSec > 0) {
       const d = Math.floor(uptimeSec / 86400)
       const h = Math.floor((uptimeSec % 86400) / 3600)
@@ -262,37 +263,36 @@ async function refresh() {
       uptime.value = `${d}天 ${h}小时 ${m}分钟`
     }
     // Version
-    if (s.version) version.value = s.version
+    version.value = sys.version ? `NetSentry ${sys.version}` : 'NetSentry v0.1.0'
 
     // Online users
     onlineUsers.value = online.length
 
-    // Resource usage
-    cpuUsage.value = Math.round(Number(s.cpu_usage || 0))
-    memUsage.value = Math.round(Number(s.mem_usage || 0))
-    if (s.mem_used && s.mem_total) {
-      memUsed.value = fmtBytes(s.mem_used)
-      memTotal.value = fmtBytes(s.mem_total)
+    // Resource usage (real system metrics)
+    cpuUsage.value = Math.round(Number(sys.cpu_usage || 0))
+    memUsage.value = Math.round(Number(sys.mem_usage || 0))
+    if (sys.mem_total) {
+      memUsed.value = fmtBytes(sys.mem_used || 0)
+      memTotal.value = fmtBytes(sys.mem_total)
     }
-    diskUsage.value = Math.round(Number(s.disk_usage || 0))
-    if (s.disk_used && s.disk_total) {
-      diskUsed.value = fmtBytes(s.disk_used)
-      diskTotal.value = fmtBytes(s.disk_total)
+    diskUsage.value = Math.round(Number(sys.disk_usage || 0))
+    if (sys.disk_total) {
+      diskUsed.value = fmtBytes(sys.disk_used || 0)
+      diskTotal.value = fmtBytes(sys.disk_total)
     }
 
-    // Network interfaces
-    const iface = s.capture_interface || 'eth0'
-    const last = samples.length ? samples[samples.length - 1] : null
-    const rxRate = last ? fmtRate((last.bytes_in || 0)) : '0 B/s'
-    const txRate = last ? fmtRate((last.bytes_out || 0)) : '0 B/s'
-    interfaces.value = [{
-      name: iface,
-      status: 'up',
-      ip: s.listen_addr || '—',
-      rxRate,
-      txRate,
-      connections: String(s.capture_flow_count || 0),
-    }]
+    // Network interfaces (real data from /system-info)
+    const sysIfaces: any[] = sys.interfaces || []
+    if (sysIfaces.length > 0) {
+      interfaces.value = sysIfaces.map((ifc: any) => ({
+        name: ifc.name,
+        status: ifc.status || 'down',
+        ip: ifc.ip || '—',
+        rxRate: fmtBytes(ifc.rx_bytes || 0),
+        txRate: fmtBytes(ifc.tx_bytes || 0),
+        connections: '—',
+      }))
+    }
 
     // Connection rate
     const nowSec = Date.now() / 1000
@@ -306,19 +306,21 @@ async function refresh() {
     prevFlows = flowsCum
 
     // Performance KPIs
+    const last = samples.length ? samples[samples.length - 1] : null
     const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
     perfUpstream.value = last ? fmtRate(last.bytes_out || 0) : '0 B/s'
     perfDownstream.value = last ? fmtRate(last.bytes_in || 0) : '0 B/s'
-    perfConnections.value = fmtNum(Number(s.connections || s.capture_flow_count || 0))
+    perfConnections.value = fmtNum(Number(s.capture_flow_count || 0))
     perfTcp.value = fmtNum(Number(s.tcp_connections || 0))
     perfUdp.value = fmtNum(Number(s.udp_connections || 0))
-    perfIcmp.value = fmtNum(Number(s.icmp_connections || 0))
+    perfIcmp.value = fmtNum(Number(s.icmp_parsed || 0))
     perfPps.value = fmtNum(pps)
-    perfSyn.value = s.syn_pps != null ? fmtNum(Number(s.syn_pps)) : 'N/A'
-    perfConcurrent.value = fmtNum(Number(s.concurrent_connections || s.capture_flow_count || 0))
+    perfSyn.value = 'N/A'
+    perfConcurrent.value = fmtNum(Number(s.capture_flow_count || 0))
     perfNewConn.value = fmtNum(Math.round(newConnRate))
-    perfLoss.value = s.loss_rate != null ? Number(s.loss_rate).toFixed(2) + '%' : '0%'
-    perfLatency.value = s.avg_latency != null ? Number(s.avg_latency).toFixed(2) + ' ms' : '— ms'
+    const dropRate = Number(s.ipc_drop_rate || 0)
+    perfLoss.value = (dropRate * 100).toFixed(2) + '%'
+    perfLatency.value = '— ms'
 
     // Push to rolling buffers
     const t = tsLabel()

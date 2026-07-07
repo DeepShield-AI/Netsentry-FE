@@ -495,6 +495,7 @@ func main() {
 	mux.HandleFunc("/health", handleHealth)
 	mux.HandleFunc("/version", handleVersion)
 	mux.HandleFunc("/stats", statsHandler(stats))
+	mux.HandleFunc("/system-info", systemInfoHandler())
 	mux.HandleFunc("/recent/dns", recentHandler(caches.DNS))
 	mux.HandleFunc("/recent/http", recentHandler(caches.HTTP))
 	mux.HandleFunc("/recent/icmp", recentHandler(caches.ICMP))
