@@ -327,6 +327,46 @@ impl AfPacketRing {
             _marker: std::marker::PhantomData,
         })
     }
+
+    /// Acquire the next user-owned block without RAII release. The caller is
+    /// responsible for calling `release_current_block()` when done reading.
+    ///
+    /// Returns `(block_ptr, num_pkts, offset_to_first_pkt)` or `None`.
+    ///
+    /// This is the safe API for code that stores raw frame pointers and must
+    /// keep the block kernel-locked until all frames are consumed.
+    pub fn next_block_no_release(&mut self) -> Option<(*mut u8, u32, usize)> {
+        let block_ptr = unsafe { self.map.add(self.block_idx * self.block_size) };
+        let status_ptr = unsafe { block_ptr.add(BLOCK_STATUS_OFFSET) };
+        let status = unsafe {
+            (*(status_ptr as *const AtomicU32)).load(Ordering::Acquire)
+        };
+        if status & TP_STATUS_USER == 0 {
+            return None;
+        }
+        let hdr = block_ptr as *const TpacketBdHeader;
+        let (num, offset) = unsafe {
+            (
+                std::ptr::read_unaligned(&(*hdr).num_pkts),
+                std::ptr::read_unaligned(&(*hdr).offset_to_first_pkt) as usize,
+            )
+        };
+        Some((block_ptr, num, offset))
+    }
+
+    /// Release the current block back to the kernel and advance the cursor.
+    ///
+    /// Must be called exactly once per successful `next_block_no_release()`
+    /// call, after all frame data has been fully consumed.
+    pub fn release_current_block(&mut self) {
+        let block_ptr = unsafe { self.map.add(self.block_idx * self.block_size) };
+        unsafe {
+            let status_ptr = block_ptr.add(BLOCK_STATUS_OFFSET);
+            (*(status_ptr as *const AtomicU32))
+                .store(TP_STATUS_KERNEL, Ordering::Release);
+        }
+        self.block_idx = (self.block_idx + 1) % self.block_count;
+    }
 }
 
 impl Drop for AfPacketRing {
@@ -386,6 +426,21 @@ impl<'a> Drop for Block<'a> {
 // ───────────────────────────────────────────────────────────────────────────
 // Frame iterator
 // ───────────────────────────────────────────────────────────────────────────
+
+/// Create a frame iterator from a raw block pointer + metadata.
+/// Used by `AfPacketSource` with manual block lifecycle management.
+///
+/// # Safety
+/// `block_ptr` must point to a valid user-owned TPACKET_V3 block, and remain
+/// valid (not released to kernel) for the lifetime `'a` of the returned iterator.
+pub unsafe fn iter_block_frames(block_ptr: *const u8, num_pkts: u32, offset: usize) -> FrameIter<'static> {
+    let cursor = unsafe { block_ptr.add(offset) };
+    FrameIter {
+        cursor,
+        remaining: num_pkts,
+        _marker: std::marker::PhantomData,
+    }
+}
 
 pub struct FrameIter<'a> {
     cursor: *const u8,

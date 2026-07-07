@@ -2,23 +2,33 @@
 //!
 //! Wraps the existing `AfPacketRing` so the worker hot loop can use
 //! either AF_PACKET or AF_XDP through the same `PacketSource` interface.
+//!
+//! # Block lifecycle (2026-07 fix)
+//!
+//! Previous implementation released the block back to the kernel immediately
+//! after extracting frame pointers, then read those pointers later in
+//! `next_frame()`. This was unsound: the kernel is free to overwrite block
+//! memory as soon as `block_status = TP_STATUS_KERNEL`. Under high traffic
+//! (especially with multiple FANOUT workers), the kernel recycled blocks fast
+//! enough that `next_frame()` read corrupt/overwritten data → parse failures
+//! ("no packets captured") or SIGSEGV in downstream processing.
+//!
+//! Fix: we now hold the block kernel-locked (USER status) until ALL frames
+//! are consumed, then release it in `drain_current_block()`.
 
-use crate::afpacket::AfPacketRing;
+use crate::afpacket::{self, AfPacketRing};
 use crate::error::Result;
 use crate::source::{PacketSource, RxFrame, SourceStats};
 
 /// Adapter that implements `PacketSource` for the existing `AfPacketRing`.
 pub struct AfPacketSource {
     ring: AfPacketRing,
-    // Current block being iterated; we need to hold it across `next_frame`
-    // calls, but Rust's lifetime system makes this tricky with the Block
-    // borrow. Instead, we drain frames from the block into a small buffer.
-    pending: Vec<crate::afpacket::Frame<'static>>,
-    // We use a trick: store frames as raw pointers + metadata so we can
-    // reconstruct slices. Since the block lives as long as `&mut self`,
-    // and we drop the block before getting a new one, this is safe.
+    // Frame pointers from the currently held block. Valid only while
+    // `has_block == true` (block is still kernel-locked / USER-owned).
     block_frames: Vec<RawFrame>,
     block_idx: usize,
+    // Whether we currently hold a block that needs releasing.
+    has_block: bool,
 }
 
 struct RawFrame {
@@ -34,9 +44,9 @@ impl AfPacketSource {
     pub fn new(ring: AfPacketRing) -> Self {
         AfPacketSource {
             ring,
-            pending: Vec::new(),
             block_frames: Vec::new(),
             block_idx: 0,
+            has_block: false,
         }
     }
 
@@ -60,8 +70,13 @@ impl AfPacketSource {
         Ok(Self::new(ring))
     }
 
+    /// Release the currently held block back to the kernel and clear frame
+    /// pointers. No-op if no block is held.
     fn drain_current_block(&mut self) {
-        // Drop all pending frames — this releases the block back to kernel.
+        if self.has_block {
+            self.ring.release_current_block();
+            self.has_block = false;
+        }
         self.block_frames.clear();
         self.block_idx = 0;
     }
@@ -82,13 +97,17 @@ impl PacketSource for AfPacketSource {
             return Ok(false);
         }
 
-        // Try to acquire the next block.
-        if let Some(block) = self.ring.next_block() {
-            // Collect all frames from this block into our buffer.
-            // The block is dropped at the end of this scope, but the
-            // mmap'd memory remains valid until the ring is dropped.
-            // We store raw pointers and reconstruct slices later.
-            for frame in block.iter() {
+        // Acquire the next block WITHOUT releasing it. The block stays in
+        // USER status (kernel cannot overwrite) until we call
+        // drain_current_block() after all frames are consumed.
+        if let Some((block_ptr, num_pkts, offset)) = self.ring.next_block_no_release() {
+            self.has_block = true;
+
+            // SAFETY: block is user-owned and will remain so until
+            // drain_current_block() is called. The mmap region is valid for
+            // the lifetime of self.ring.
+            let iter = unsafe { afpacket::iter_block_frames(block_ptr, num_pkts, offset) };
+            for frame in iter {
                 self.block_frames.push(RawFrame {
                     ts_ns: frame.ts_sec as u64 * 1_000_000_000 + frame.ts_nsec as u64,
                     orig_len: frame.orig_len,
@@ -96,8 +115,6 @@ impl PacketSource for AfPacketSource {
                     data_len: frame.data.len(),
                 });
             }
-            // Block is dropped here → released to kernel, cursor advances.
-            // But the mmap'd data is still valid because the ring owns the mmap.
             Ok(!self.block_frames.is_empty())
         } else {
             Ok(false)
@@ -112,9 +129,9 @@ impl PacketSource for AfPacketSource {
         let rf = &self.block_frames[self.block_idx];
         self.block_idx += 1;
 
-        // SAFETY: The data_ptr points into the mmap'd ring buffer which is
-        // owned by `self.ring` and lives as long as `&mut self`. The slice
-        // borrows from `&mut self` implicitly.
+        // SAFETY: data_ptr points into the mmap'd ring buffer. The block is
+        // still in USER status (has_block == true) so the kernel cannot
+        // overwrite it. The slice borrows from &mut self.
         let data = unsafe {
             std::slice::from_raw_parts(rf.data_ptr, rf.data_len)
         };
@@ -134,5 +151,12 @@ impl PacketSource for AfPacketSource {
             }),
             Err(_) => Ok(SourceStats::default()),
         }
+    }
+}
+
+impl Drop for AfPacketSource {
+    fn drop(&mut self) {
+        // Release any held block before the ring is dropped.
+        self.drain_current_block();
     }
 }

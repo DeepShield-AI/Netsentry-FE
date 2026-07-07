@@ -39,6 +39,8 @@ import (
 	"netsentry/probe/agent/internal/vpndetect"
 	"netsentry/probe/agent/pkg/model"
 	"netsentry/tool/llm"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
 const (
@@ -597,9 +599,13 @@ func main() {
 	mux.HandleFunc("/api/ip/lookup", ipLookupHandler)
 	mux.HandleFunc("/alert/limiter", alertLimiterHandler(limiter))
 	mux.HandleFunc("/alert/rules", alertRulesHandler(ruleStore))
-	mux.HandleFunc("/causal/chain", causalChainHandler(chQuery.Conn(), cfg.Agent.TenantID, cfg.Agent.ProbeID))
+	var causalConn driver.Conn
+	if chQuery != nil {
+		causalConn = chQuery.Conn()
+	}
+	mux.HandleFunc("/causal/chain", causalChainHandler(causalConn, cfg.Agent.TenantID, cfg.Agent.ProbeID))
 	mux.HandleFunc("/causal/patterns", causalPatternsHandler())
-	mux.HandleFunc("/causal/match", causalMatchHandler(chQuery.Conn(), cfg.Agent.TenantID, cfg.Agent.ProbeID))
+	mux.HandleFunc("/causal/match", causalMatchHandler(causalConn, cfg.Agent.TenantID, cfg.Agent.ProbeID))
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
