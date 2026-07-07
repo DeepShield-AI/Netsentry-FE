@@ -28,27 +28,25 @@ import ApplicationLayerView from './ApplicationLayerView.vue'
 const route = useRoute()
 const router = useRouter()
 
-// Map old route paths to tab names for backward compat.
-const pathToTab: Record<string, string> = {
-  '/protocol/link': 'link',
-  '/protocol/network': 'network',
-  '/protocol/transport': 'transport',
-  '/protocol/application': 'application',
+// Use 'layer' query param (not 'tab') to avoid conflict with
+// sub-views that use route.query.tab internally.
+const validLayers = ['link', 'network', 'transport', 'application']
+
+function resolveLayer(): string {
+  const q = route.query.layer as string
+  if (q && validLayers.includes(q)) return q
+  return 'link'
 }
 
-const defaultTab = () => pathToTab[route.path] || (route.query.tab as string) || 'link'
-const activeTab = ref(defaultTab())
+const activeTab = ref(resolveLayer())
 
-watch(activeTab, (tab) => {
-  // Update URL query without navigation to keep state bookmarkable.
-  router.replace({ path: '/nv/pq-layer-stats', query: { tab } })
+watch(activeTab, (layer) => {
+  router.replace({ path: '/nv/pq-layer-stats', query: { layer } })
 })
 
-// If navigated directly to /protocol/X, pick the right tab.
-watch(() => route.path, (p) => {
-  if (pathToTab[p]) {
-    activeTab.value = pathToTab[p]
-  }
+watch(() => route.query.layer, () => {
+  const l = resolveLayer()
+  if (l !== activeTab.value) activeTab.value = l
 })
 </script>
 

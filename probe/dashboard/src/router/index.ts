@@ -18,10 +18,10 @@ const router = createRouter({
       meta: { title: '分层统计' },
     },
     // 旧路由重定向到 tab 页
-    { path: '/protocol/link', redirect: '/nv/pq-layer-stats?tab=link' },
-    { path: '/protocol/network', redirect: '/nv/pq-layer-stats?tab=network' },
-    { path: '/protocol/transport', redirect: '/nv/pq-layer-stats?tab=transport' },
-    { path: '/protocol/application', redirect: '/nv/pq-layer-stats?tab=application' },
+    { path: '/protocol/link', redirect: '/nv/pq-layer-stats?layer=link' },
+    { path: '/protocol/network', redirect: '/nv/pq-layer-stats?layer=network' },
+    { path: '/protocol/transport', redirect: '/nv/pq-layer-stats?layer=transport' },
+    { path: '/protocol/application', redirect: '/nv/pq-layer-stats?layer=application' },
 
     // ── 3. 事务查看 → 已合并到应用分析，保留重定向 ──────────────────
     { path: '/tx/video', redirect: '/app/cat/streaming' },
@@ -32,12 +32,12 @@ const router = createRouter({
     { path: '/tx/game', redirect: '/app/cat/game' },
     { path: '/tx/cloud', redirect: '/app/cat/cloud' },
     { path: '/tx/finance', redirect: '/app/cat/finance' },
-    { path: '/tx/dns', redirect: '/nv/pq-layer-stats?tab=application' },
-    { path: '/tx/http', redirect: '/nv/pq-layer-stats?tab=application' },
-    { path: '/tx/https', redirect: '/nv/pq-layer-stats?tab=application' },
-    { path: '/tx/ssh', redirect: '/nv/pq-layer-stats?tab=application' },
-    { path: '/tx/mail', redirect: '/nv/pq-layer-stats?tab=application' },
-    { path: '/tx/database', redirect: '/nv/pq-layer-stats?tab=application' },
+    { path: '/tx/dns', redirect: '/nv/pq-layer-stats?layer=application' },
+    { path: '/tx/http', redirect: '/nv/pq-layer-stats?layer=application' },
+    { path: '/tx/https', redirect: '/nv/pq-layer-stats?layer=application' },
+    { path: '/tx/ssh', redirect: '/nv/pq-layer-stats?layer=application' },
+    { path: '/tx/mail', redirect: '/nv/pq-layer-stats?layer=application' },
+    { path: '/tx/database', redirect: '/nv/pq-layer-stats?layer=application' },
 
     // ── 4. VPN 检测 ──────────────────────────────────────────────────
     {
