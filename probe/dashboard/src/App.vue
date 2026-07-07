@@ -9,9 +9,6 @@
       <div class="header-right">
         <span class="header-datetime">日期：{{ currentDate }}</span>
         <span class="header-datetime">时间：{{ currentTime }}</span>
-        <span class="header-divider">|</span>
-        <span v-if="lastUpdateLabel" class="header-stamp">{{ lastUpdateLabel }}</span>
-        <button class="header-refresh-btn" @click="store.refresh()">⟳ 刷新</button>
       </div>
     </header>
 
@@ -235,11 +232,9 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Document, VideoCamera, SetUp, Files, Cpu } from '@element-plus/icons-vue'
-import { useProbeStore } from '@/stores/probe'
 import ConnectionBadge from '@/components/ConnectionBadge.vue'
 
 const route = useRoute()
-const store = useProbeStore()
 
 const activeRoute = computed(() => route.path)
 const pageTitle = computed(() => (route.meta?.title as string) ?? '')
@@ -265,36 +260,22 @@ const openedMenus = computed(() => {
   return opened
 })
 
-// Live "updated 3s ago" label, recomputed once per second.
-const nowTick = ref(Date.now())
-let tick: number | null = null
 const currentDate = ref('')
 const currentTime = ref('')
+let tick: number | null = null
 
 function tickClock() {
   const now = new Date()
   currentDate.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0')
   currentTime.value = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ':' + String(now.getSeconds()).padStart(2, '0')
-  nowTick.value = Date.now()
 }
 
 onMounted(() => {
-  store.startPolling(2000)
   tickClock()
   tick = window.setInterval(tickClock, 1000)
 })
 onBeforeUnmount(() => {
-  store.stopPolling()
   if (tick != null) window.clearInterval(tick)
-})
-
-const lastUpdateLabel = computed(() => {
-  if (!store.lastUpdateMs) return ''
-  const ageMs = nowTick.value - store.lastUpdateMs
-  const s = Math.max(0, Math.round(ageMs / 1000))
-  if (s < 1) return '刚刚更新'
-  if (s < 60) return `${s} 秒前`
-  return `${Math.floor(s / 60)} 分钟前`
 })
 
 const openDocs = () => {
@@ -344,27 +325,6 @@ const openDocs = () => {
   font-size: 13px;
   color: rgba(255, 255, 255, 0.85);
   letter-spacing: 0.3px;
-}
-.header-divider {
-  color: rgba(255, 255, 255, 0.3);
-  font-size: 14px;
-}
-.header-stamp {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.75);
-}
-.header-refresh-btn {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: #fff;
-  font-size: 13px;
-  padding: 4px 12px;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.header-refresh-btn:hover {
-  background: rgba(255, 255, 255, 0.25);
 }
 
 /* ═══ Body container ═══ */

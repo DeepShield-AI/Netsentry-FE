@@ -198,6 +198,8 @@ const ppsBuf: { t: string; v: number }[] = []
 let prevFlows = 0
 let prevTs = 0
 let refreshTimer: any = null
+// Previous interface byte counters for rate calculation
+const prevIfaceBytes: Map<string, { rx: number; tx: number; ts: number }> = new Map()
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1e12) return (bytes / 1e12).toFixed(1) + ' TB'
@@ -282,16 +284,34 @@ async function refresh() {
     }
 
     // Network interfaces (real data from /system-info)
+    // Compute actual rates from cumulative byte counter deltas.
     const sysIfaces: any[] = sys.interfaces || []
+    const nowMs = Date.now()
     if (sysIfaces.length > 0) {
-      interfaces.value = sysIfaces.map((ifc: any) => ({
-        name: ifc.name,
-        status: ifc.status || 'down',
-        ip: ifc.ip || '—',
-        rxRate: fmtBytes(ifc.rx_bytes || 0),
-        txRate: fmtBytes(ifc.tx_bytes || 0),
-        connections: '—',
-      }))
+      interfaces.value = sysIfaces.map((ifc: any) => {
+        const name = ifc.name
+        const curRx = Number(ifc.rx_bytes || 0)
+        const curTx = Number(ifc.tx_bytes || 0)
+        let rxRateStr = '0 B/s'
+        let txRateStr = '0 B/s'
+        const prev = prevIfaceBytes.get(name)
+        if (prev) {
+          const dt = Math.max((nowMs - prev.ts) / 1000, 1)
+          const rxPerSec = Math.max(0, (curRx - prev.rx) / dt)
+          const txPerSec = Math.max(0, (curTx - prev.tx) / dt)
+          rxRateStr = fmtRate(rxPerSec)
+          txRateStr = fmtRate(txPerSec)
+        }
+        prevIfaceBytes.set(name, { rx: curRx, tx: curTx, ts: nowMs })
+        return {
+          name,
+          status: ifc.status || 'down',
+          ip: ifc.ip || '—',
+          rxRate: rxRateStr,
+          txRate: txRateStr,
+          connections: '—',
+        }
+      })
     }
 
     // Connection rate
