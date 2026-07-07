@@ -51,6 +51,7 @@ type Reader struct {
 	shmDir    string
 	pattern   string
 	handler   Handler
+	factory   HandlerFactory // if non-nil, each pump gets its own Handler
 	logger    *slog.Logger
 	pollIdle  time.Duration // sleep when ring is empty
 	scanEvery time.Duration // periodic rescan for new workers
@@ -59,6 +60,13 @@ type Reader struct {
 	pumps   map[string]*pump // path → pump
 	stopped bool
 }
+
+// HandlerFactory creates a per-pump Handler instance. When set via
+// SetHandlerFactory, each new pump gets its own isolated Handler instead
+// of sharing the Reader-level Handler. This enables shared-nothing
+// architecture where each pump goroutine operates on local state with
+// zero cross-core synchronization on the hot path.
+type HandlerFactory func() Handler
 
 // Config configures the Reader.
 type Config struct {
@@ -95,6 +103,13 @@ func New(cfg Config, h Handler) *Reader {
 		scanEvery: cfg.RescanInterval,
 		pumps:     make(map[string]*pump),
 	}
+}
+
+// SetHandlerFactory configures a per-pump handler factory. Must be called
+// before Start. When set, each new pump gets a fresh Handler from the
+// factory instead of sharing the Reader-level handler.
+func (r *Reader) SetHandlerFactory(f HandlerFactory) {
+	r.factory = f
 }
 
 // Start blocks until ctx is canceled. It returns the first scan error or
@@ -145,7 +160,12 @@ func (r *Reader) rescan() error {
 			r.logger.Warn("ipc: open ring failed", "path", path, "err", err)
 			continue
 		}
-		p := newPump(path, ring, r.handler, r.logger, r.pollIdle)
+		// Per-pump handler: use factory if available, else shared handler.
+		h := r.handler
+		if r.factory != nil {
+			h = r.factory()
+		}
+		p := newPump(path, ring, h, r.logger, r.pollIdle)
 		r.pumps[path] = p
 		p.start()
 		r.logger.Info("ipc: pump started", "path", path,

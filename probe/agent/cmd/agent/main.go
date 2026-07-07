@@ -400,6 +400,11 @@ func main() {
 		RescanInterval: cfg.rescanInterval(),
 		Logger:         logger.With("component", "ipc"),
 	}, dispatcher)
+	// Enable per-pump isolation (shared-nothing): each pump gets its own
+	// IsolatedHandler that buffers locally before flushing to the shared
+	// dispatcher. This eliminates cross-core atomic/channel contention.
+	hPool := pipeline.NewHandlerPool(dispatcher)
+	reader.SetHandlerFactory(func() ipc.Handler { return hPool.Factory()() })
 
 	// ─── PCAP Segment Manifest ──────────────────────────────────────────
 	// Track sealed PCAP segments with time ranges for efficient pruning.
