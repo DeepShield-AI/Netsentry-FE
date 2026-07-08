@@ -17,7 +17,7 @@ const (
 	// Receivers accept WireVersionMin..WireVersionCurrent for back-compat.
 	// v3 added the nDPI-extracted host_server_name to FlowSnapshotEntry.
 	// v4 adds L2 link layer fields (MAC, EtherType, VLAN, ARP, L2Proto).
-	WireVersionCurrent uint16 = 4
+	WireVersionCurrent uint16 = 5
 	WireVersionMin     uint16 = 1
 
 	// 文件头 magic（与 ring.rs 一致）

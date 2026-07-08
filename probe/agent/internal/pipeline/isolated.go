@@ -102,8 +102,9 @@ func (h *IsolatedHandler) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		return
 	}
 
-	// Time-based flush: check only every 16 flows to avoid clock overhead.
-	if len(h.flowBuf)&0xF == 0 {
+	// Time-based flush: at low rates (< 16 buffered), check every flow;
+	// at high rates, check every 16th flow to amortize clock overhead.
+	if len(h.flowBuf) < 16 || len(h.flowBuf)&0xF == 0 {
 		if time.Since(h.lastFlush) >= h.flushEvery {
 			h.flushFlows()
 		}
