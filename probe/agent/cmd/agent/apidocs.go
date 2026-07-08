@@ -198,6 +198,44 @@ pre.example .s{color:#cc99cd}
 </div>
 </div>
 
+<div class="endpoint" data-url="/traffic/key-protocols?proto=TCP&seconds=60">
+<div class="ep-header" onclick="toggle(this)">
+<span class="ep-method get">GET</span>
+<span class="ep-path">/traffic/key-protocols</span>
+<span class="ep-desc">Per-protocol latency, PPS, distribution, and quality analysis</span>
+<span class="tag tag-live">Live</span>
+</div>
+<div class="ep-body">
+<div class="ep-section-label">Parameters</div>
+<table class="ep-params">
+<tr><th>Param</th><th>Type</th><th>Default</th><th>Description</th></tr>
+<tr><td>proto</td><td>string</td><td>TCP</td><td>Protocol: TCP, DNS, HTTP, HTTPS</td></tr>
+<tr><td>seconds</td><td>int</td><td>300</td><td>Number of seconds of history (max 300)</td></tr>
+</table>
+<div class="ep-section-label">Response</div>
+<table class="ep-params">
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td>protocol</td><td>string</td><td>Protocol name</td></tr>
+<tr><td>samples</td><td>array</td><td>Per-second data: ts, client_latency_ms, server_latency_ms, avg_latency_ms, pps</td></tr>
+<tr><td>client_latency_dist</td><td>object</td><td>Client latency distribution buckets (e.g. "≤1ms": 42, "1-10ms": 156)</td></tr>
+<tr><td>server_latency_dist</td><td>object</td><td>Server latency distribution buckets</td></tr>
+<tr><td>poor_sources</td><td>array</td><td>Top 10 high-latency sources: ip, requests, failures, avg_latency_ms</td></tr>
+<tr><td>poor_destinations</td><td>array</td><td>Top 10 high-latency destinations: ip, requests, failures, avg_latency_ms</td></tr>
+</table>
+<pre class="example">{
+  <span class="k">"protocol"</span>: "TCP",
+  <span class="k">"samples"</span>: [{"ts":"...","client_latency_ms":2.3,"server_latency_ms":0,"avg_latency_ms":2.3,"pps":1024}],
+  <span class="k">"client_latency_dist"</span>: {"≤1ms":12,"1-10ms":89,"10-50ms":34},
+  <span class="k">"server_latency_dist"</span>: {},
+  <span class="k">"poor_sources"</span>: [{"ip":"10.0.0.5","requests":50,"failures":3,"avg_latency_ms":145.2}],
+  <span class="k">"poor_destinations"</span>: [{"ip":"203.0.113.1","requests":30,"failures":0,"avg_latency_ms":220.5}]
+}</pre>
+<button class="try-btn" onclick="tryAPI('/traffic/key-protocols?proto=TCP&seconds=60')">Try TCP</button>
+<button class="try-btn" onclick="tryAPI('/traffic/key-protocols?proto=DNS&seconds=60')">Try DNS</button>
+<button class="try-btn" onclick="tryAPI('/traffic/key-protocols?proto=HTTP&seconds=60')">Try HTTP</button>
+</div>
+</div>
+
 <div class="endpoint" data-url="/traffic/online-users">
 <div class="ep-header" onclick="toggle(this)">
 <span class="ep-method get">GET</span>

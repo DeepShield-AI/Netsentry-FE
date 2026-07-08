@@ -657,6 +657,10 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 			} else if tx.Timeout {
 				stats.DNSTxTimeout.Add(1)
 			}
+			// Feed key-protocol stats for DNS
+			if d.trafficStats != nil {
+				d.trafficStats.RecordProtocolLatency("DNS", tx.LatencyMs, 0, tx.ClientIP, tx.ServerIP, tx.Timeout)
+			}
 		})
 	}
 	if caches != nil && caches.HTTPTx != nil {
@@ -668,6 +672,14 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 				stats.HTTPTxPaired.Add(1)
 			} else if tx.Timeout {
 				stats.HTTPTxTimeout.Add(1)
+			}
+			// Feed key-protocol stats for HTTP/HTTPS
+			if d.trafficStats != nil {
+				proto := "HTTP"
+				if tx.ServerPort == 443 {
+					proto = "HTTPS"
+				}
+				d.trafficStats.RecordProtocolLatency(proto, 0, tx.LatencyMs, tx.ClientIP, tx.ServerIP, tx.Timeout)
 			}
 		})
 	}
@@ -910,6 +922,11 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
 				if ms, ok := d.tcpConn.OnSYNACK(ft, now); ok {
 					d.stats.RecordLatency(ms)
+					// Feed TCP key-protocol stats (SYN-ACK is server→client, so
+					// client = DstIP, server = SrcIP from the SYN-ACK frame).
+					if d.trafficStats != nil {
+						d.trafficStats.RecordProtocolLatency("TCP", ms, 0, dstIPStr, srcIPStr, false)
+					}
 				}
 			}
 		}
@@ -1116,6 +1133,17 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", deltaB, deltaP)
 			uiCat := trafficstats.NdpiCategoryToUICategory(cat)
 			d.trafficStats.RecordCategoryBandwidth(uiCat, deltaB, deltaP)
+			// Feed per-protocol PPS for key protocols
+			switch {
+			case ft.Protocol == "TCP" && (app == "HTTP" || app == ""):
+				d.trafficStats.RecordProtocolPackets("TCP", deltaP)
+			case app == "DNS":
+				d.trafficStats.RecordProtocolPackets("DNS", deltaP)
+			case app == "HTTP":
+				d.trafficStats.RecordProtocolPackets("HTTP", deltaP)
+			case app == "TLS" || app == "HTTPS" || app == "QUIC":
+				d.trafficStats.RecordProtocolPackets("HTTPS", deltaP)
+			}
 		}
 	}
 	// Persist the link-layer view of this flow into l2_frames (decoupled

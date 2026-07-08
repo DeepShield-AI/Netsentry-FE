@@ -142,6 +142,21 @@ func trafficBandwidthByCategoryHandler(agg *trafficstats.Aggregator) http.Handle
 	}
 }
 
+func trafficKeyProtocolsHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		proto := r.URL.Query().Get("proto")
+		if proto == "" {
+			proto = "TCP"
+		}
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+		if seconds <= 0 {
+			seconds = 300
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetProtocolStats(proto, seconds))
+	}
+}
+
 func intelHitsHandler(enricher *intel.Enricher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -117,6 +117,91 @@ type CategoryBandwidthSample struct {
 	ConnByCategory map[string]uint64 `json:"conn_by_category"`
 }
 
+// ProtocolSample is a per-second snapshot for a key protocol.
+type ProtocolSample struct {
+	Timestamp     time.Time `json:"ts"`
+	ClientLatency float64   `json:"client_latency_ms"` // avg TCP connect / DNS query time in this second
+	ServerLatency float64   `json:"server_latency_ms"` // avg server response time
+	AvgLatency    float64   `json:"avg_latency_ms"`    // overall average
+	PPS           uint64    `json:"pps"`               // packets in this second
+}
+
+// ProtocolPeer tracks a source or destination with latency/failure info.
+type ProtocolPeer struct {
+	IP         string  `json:"ip"`
+	Requests   uint64  `json:"requests"`
+	Failures   uint64  `json:"failures"`
+	AvgLatency float64 `json:"avg_latency_ms"`
+}
+
+// ProtocolStatsResult is the API response for a key protocol.
+type ProtocolStatsResult struct {
+	Protocol          string            `json:"protocol"`
+	Samples           []ProtocolSample  `json:"samples"`
+	ClientLatencyDist map[string]uint64 `json:"client_latency_dist"` // bucket → count
+	ServerLatencyDist map[string]uint64 `json:"server_latency_dist"`
+	PoorSources       []ProtocolPeer    `json:"poor_sources"`
+	PoorDestinations  []ProtocolPeer    `json:"poor_destinations"`
+}
+
+// protoStats tracks per-protocol metrics internally.
+type protoStats struct {
+	// Per-second ring buffer
+	samples    []ProtocolSample
+	head       int
+	maxSamples int
+
+	// Current second accumulator
+	curSecond      int64
+	curClientSum   float64
+	curClientCount int
+	curServerSum   float64
+	curServerCount int
+	curPkts        uint64
+
+	// Latency distribution buckets (cumulative)
+	clientLatencyDist map[string]uint64
+	serverLatencyDist map[string]uint64
+
+	// Per-IP stats for quality issues
+	srcStats map[string]*peerAccum
+	dstStats map[string]*peerAccum
+}
+
+type peerAccum struct {
+	requests   uint64
+	failures   uint64
+	latencySum float64
+}
+
+func newProtoStats(maxSamples int) *protoStats {
+	return &protoStats{
+		samples:           make([]ProtocolSample, maxSamples),
+		maxSamples:        maxSamples,
+		clientLatencyDist: make(map[string]uint64),
+		serverLatencyDist: make(map[string]uint64),
+		srcStats:          make(map[string]*peerAccum),
+		dstStats:          make(map[string]*peerAccum),
+	}
+}
+
+func latencyBucket(ms float64) string {
+	switch {
+	case ms <= 1:
+		return "≤1ms"
+	case ms <= 10:
+		return "1-10ms"
+	case ms <= 50:
+		return "10-50ms"
+	case ms <= 100:
+		return "50-100ms"
+	case ms <= 500:
+		return "100-500ms"
+	default:
+		return ">500ms"
+	}
+}
+
 // Aggregator maintains real-time traffic statistics in memory.
 type Aggregator struct {
 	mu sync.RWMutex
@@ -150,6 +235,9 @@ type Aggregator struct {
 	curCatConns  map[string]uint64
 	curCatSecond int64
 
+	// Per-protocol key metrics (TCP, DNS, HTTP, HTTPS)
+	protoMetrics map[string]*protoStats
+
 	// TTL for online users (default 5 min)
 	userTTL time.Duration
 
@@ -175,17 +263,24 @@ type MinuteMetric struct {
 
 // NewAggregator creates a new traffic stats aggregator.
 func NewAggregator() *Aggregator {
+	const maxSamples = 300
 	return &Aggregator{
 		topDomains:     make(map[string]*TopEntry),
 		topApps:        make(map[string]*TopEntry),
 		topConnections: make(map[string]*TopEntry),
 		onlineUsers:    make(map[string]*OnlineUser),
-		bwSamples:      make([]BandwidthSample, 300), // 5 minutes of 1-second samples
-		bwMaxSamples:   300,
-		catSamples:     make([]CategoryBandwidthSample, 300),
+		bwSamples:      make([]BandwidthSample, maxSamples), // 5 minutes of 1-second samples
+		bwMaxSamples:   maxSamples,
+		catSamples:     make([]CategoryBandwidthSample, maxSamples),
 		curCatBytes:    make(map[string]uint64),
-		userTTL:        5 * time.Minute,
-		minuteIPs:      make(map[string]struct{}),
+		protoMetrics: map[string]*protoStats{
+			"TCP":   newProtoStats(maxSamples),
+			"DNS":   newProtoStats(maxSamples),
+			"HTTP":  newProtoStats(maxSamples),
+			"HTTPS": newProtoStats(maxSamples),
+		},
+		userTTL:   5 * time.Minute,
+		minuteIPs: make(map[string]struct{}),
 	}
 }
 
@@ -546,4 +641,208 @@ func (a *Aggregator) topN(m map[string]*TopEntry, n int) []TopEntry {
 		entries = entries[:n]
 	}
 	return entries
+}
+
+// RecordProtocolLatency records a latency observation for a key protocol.
+// proto: "TCP", "DNS", "HTTP", "HTTPS"
+// clientMs: client-side latency (TCP connect time, DNS query time)
+// serverMs: server-side latency (time to first byte / response time)
+// srcIP, dstIP: for quality-issue tracking
+// failed: whether this transaction failed (timeout, error)
+func (a *Aggregator) RecordProtocolLatency(proto string, clientMs, serverMs float64, srcIP, dstIP string, failed bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ps := a.protoMetrics[proto]
+	if ps == nil {
+		return
+	}
+	now := time.Now().Unix()
+	if now != ps.curSecond {
+		// Flush previous second
+		if ps.curSecond > 0 {
+			var cl, sl, avg float64
+			if ps.curClientCount > 0 {
+				cl = ps.curClientSum / float64(ps.curClientCount)
+			}
+			if ps.curServerCount > 0 {
+				sl = ps.curServerSum / float64(ps.curServerCount)
+			}
+			total := ps.curClientCount + ps.curServerCount
+			if total > 0 {
+				avg = (ps.curClientSum + ps.curServerSum) / float64(total)
+			}
+			idx := ps.head % ps.maxSamples
+			ps.samples[idx] = ProtocolSample{
+				Timestamp:     time.Unix(ps.curSecond, 0),
+				ClientLatency: cl,
+				ServerLatency: sl,
+				AvgLatency:    avg,
+				PPS:           ps.curPkts,
+			}
+			ps.head++
+		}
+		ps.curSecond = now
+		ps.curClientSum = 0
+		ps.curClientCount = 0
+		ps.curServerSum = 0
+		ps.curServerCount = 0
+		ps.curPkts = 0
+	}
+	if clientMs > 0 {
+		ps.curClientSum += clientMs
+		ps.curClientCount++
+		ps.clientLatencyDist[latencyBucket(clientMs)]++
+	}
+	if serverMs > 0 {
+		ps.curServerSum += serverMs
+		ps.curServerCount++
+		ps.serverLatencyDist[latencyBucket(serverMs)]++
+	}
+	// Track per-IP quality stats
+	if srcIP != "" {
+		src := ps.srcStats[srcIP]
+		if src == nil {
+			src = &peerAccum{}
+			ps.srcStats[srcIP] = src
+		}
+		src.requests++
+		if failed {
+			src.failures++
+		}
+		if clientMs > 0 {
+			src.latencySum += clientMs
+		}
+	}
+	if dstIP != "" {
+		dst := ps.dstStats[dstIP]
+		if dst == nil {
+			dst = &peerAccum{}
+			ps.dstStats[dstIP] = dst
+		}
+		dst.requests++
+		if failed {
+			dst.failures++
+		}
+		// Use serverMs if available; otherwise fall back to clientMs
+		// (e.g. DNS: server is destination, latency measured as clientMs).
+		if serverMs > 0 {
+			dst.latencySum += serverMs
+		} else if clientMs > 0 {
+			dst.latencySum += clientMs
+		}
+	}
+}
+
+// RecordProtocolPackets adds packet count for a protocol's PPS tracking.
+func (a *Aggregator) RecordProtocolPackets(proto string, pkts uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ps := a.protoMetrics[proto]
+	if ps == nil {
+		return
+	}
+	now := time.Now().Unix()
+	if now != ps.curSecond {
+		if ps.curSecond > 0 {
+			var cl, sl, avg float64
+			if ps.curClientCount > 0 {
+				cl = ps.curClientSum / float64(ps.curClientCount)
+			}
+			if ps.curServerCount > 0 {
+				sl = ps.curServerSum / float64(ps.curServerCount)
+			}
+			total := ps.curClientCount + ps.curServerCount
+			if total > 0 {
+				avg = (ps.curClientSum + ps.curServerSum) / float64(total)
+			}
+			idx := ps.head % ps.maxSamples
+			ps.samples[idx] = ProtocolSample{
+				Timestamp:     time.Unix(ps.curSecond, 0),
+				ClientLatency: cl,
+				ServerLatency: sl,
+				AvgLatency:    avg,
+				PPS:           ps.curPkts,
+			}
+			ps.head++
+		}
+		ps.curSecond = now
+		ps.curClientSum = 0
+		ps.curClientCount = 0
+		ps.curServerSum = 0
+		ps.curServerCount = 0
+		ps.curPkts = 0
+	}
+	ps.curPkts += pkts
+}
+
+// GetProtocolStats returns the stats result for a key protocol.
+func (a *Aggregator) GetProtocolStats(proto string, seconds int) *ProtocolStatsResult {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	ps := a.protoMetrics[proto]
+	if ps == nil {
+		return &ProtocolStatsResult{Protocol: proto}
+	}
+	if seconds <= 0 || seconds > ps.maxSamples {
+		seconds = ps.maxSamples
+	}
+	count := ps.head
+	if count > ps.maxSamples {
+		count = ps.maxSamples
+	}
+	if seconds < count {
+		count = seconds
+	}
+	samples := make([]ProtocolSample, 0, count)
+	for i := 0; i < count; i++ {
+		idx := (ps.head - count + i) % ps.maxSamples
+		if idx < 0 {
+			idx += ps.maxSamples
+		}
+		s := ps.samples[idx]
+		if !s.Timestamp.IsZero() {
+			samples = append(samples, s)
+		}
+	}
+
+	// Build poor sources (top 10 by avg latency, min 3 requests)
+	poorSrc := make([]ProtocolPeer, 0)
+	for ip, acc := range ps.srcStats {
+		if acc.requests >= 3 {
+			avgLat := float64(0)
+			if acc.requests > 0 {
+				avgLat = acc.latencySum / float64(acc.requests)
+			}
+			poorSrc = append(poorSrc, ProtocolPeer{IP: ip, Requests: acc.requests, Failures: acc.failures, AvgLatency: avgLat})
+		}
+	}
+	sort.Slice(poorSrc, func(i, j int) bool { return poorSrc[i].AvgLatency > poorSrc[j].AvgLatency })
+	if len(poorSrc) > 10 {
+		poorSrc = poorSrc[:10]
+	}
+
+	// Build poor destinations (top 10 by avg latency, min 3 requests)
+	poorDst := make([]ProtocolPeer, 0)
+	for ip, acc := range ps.dstStats {
+		if acc.requests >= 3 {
+			avgLat := float64(0)
+			if acc.requests > 0 {
+				avgLat = acc.latencySum / float64(acc.requests)
+			}
+			poorDst = append(poorDst, ProtocolPeer{IP: ip, Requests: acc.requests, Failures: acc.failures, AvgLatency: avgLat})
+		}
+	}
+	sort.Slice(poorDst, func(i, j int) bool { return poorDst[i].AvgLatency > poorDst[j].AvgLatency })
+	if len(poorDst) > 10 {
+		poorDst = poorDst[:10]
+	}
+
+	return &ProtocolStatsResult{
+		Protocol:          proto,
+		Samples:           samples,
+		ClientLatencyDist: ps.clientLatencyDist,
+		ServerLatencyDist: ps.serverLatencyDist,
+		PoorSources:       poorSrc,
+		PoorDestinations:  poorDst,
+	}
 }
