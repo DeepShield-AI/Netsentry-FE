@@ -248,7 +248,7 @@ async function refresh() {
       api.systemInfo().catch(() => null),
       api.stats().catch(() => ({} as any)),
       api.trafficOnlineUsers().catch(() => [] as any[]),
-      api.trafficBandwidth(10).catch(() => [] as any[]),
+      api.trafficBandwidth(ppsBuf.length === 0 ? 60 : 10).catch(() => [] as any[]),
     ])
     const sys: any = sysResp || {}
     const s: any = statsResp || {}
@@ -264,8 +264,10 @@ async function refresh() {
       const m = Math.floor((uptimeSec % 3600) / 60)
       uptime.value = `${d}天 ${h}小时 ${m}分钟`
     }
-    // Version
-    version.value = sys.version ? `NetSentry ${sys.version}` : 'NetSentry v0.1.0'
+    // Version — prefer agent-reported version, with Git commit if available
+    if (sys.version) {
+      version.value = `NetSentry v${sys.version}`
+    }
 
     // Online users
     onlineUsers.value = online.length
@@ -303,13 +305,16 @@ async function refresh() {
           txRateStr = fmtRate(txPerSec)
         }
         prevIfaceBytes.set(name, { rx: curRx, tx: curTx, ts: nowMs })
+        // Per-interface active connections: use capture_flow_count for the
+        // primary capture iface, '—' for others.
+        const flowCount = (name === 'eth0') ? fmtNum(Number(s.capture_flow_count || 0)) : '—'
         return {
           name,
           status: ifc.status || 'down',
           ip: ifc.ip || '—',
           rxRate: rxRateStr,
           txRate: txRateStr,
-          connections: '—',
+          connections: flowCount,
         }
       })
     }
@@ -330,26 +335,54 @@ async function refresh() {
     const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
     perfUpstream.value = last ? fmtRate(last.bytes_out || 0) : '0 B/s'
     perfDownstream.value = last ? fmtRate(last.bytes_in || 0) : '0 B/s'
-    perfConnections.value = fmtNum(Number(s.capture_flow_count || 0))
-    perfTcp.value = fmtNum(Number(s.tcp_connections || 0))
-    perfUdp.value = fmtNum(Number(s.udp_connections || 0))
-    perfIcmp.value = fmtNum(Number(s.icmp_parsed || 0))
+    const flowCount = Number(s.capture_flow_count || 0)
+    const tcpPkts = Number(s.tcp_packets || 0)
+    const udpPkts = Number(s.udp_packets || 0)
+    const icmpPkts = Number(s.icmp_packets || 0)
+    const totalPkts = tcpPkts + udpPkts + icmpPkts
+    perfConnections.value = fmtNum(flowCount)
+    // Estimate per-protocol active connections by packet ratio
+    if (totalPkts > 0) {
+      perfTcp.value = fmtNum(Math.round(flowCount * tcpPkts / totalPkts))
+      perfUdp.value = fmtNum(Math.round(flowCount * udpPkts / totalPkts))
+      perfIcmp.value = fmtNum(Math.round(flowCount * icmpPkts / totalPkts))
+    } else {
+      perfTcp.value = '0'
+      perfUdp.value = '0'
+      perfIcmp.value = '0'
+    }
     perfPps.value = fmtNum(pps)
-    perfSyn.value = 'N/A'
-    perfConcurrent.value = fmtNum(Number(s.capture_flow_count || 0))
+    // SYN PPS: SYN count / heartbeat count (~1/s)
+    const synTotal = Number(s.syn_count || 0)
+    const hbCount = Math.max(Number(s.heartbeats || 1), 1)
+    perfSyn.value = fmtNum(Math.round(synTotal / hbCount))
+    perfConcurrent.value = fmtNum(flowCount)
     perfNewConn.value = fmtNum(Math.round(newConnRate))
     const dropRate = Number(s.ipc_drop_rate || 0)
     perfLoss.value = (dropRate * 100).toFixed(2) + '%'
-    perfLatency.value = '— ms'
+    perfLatency.value = s.avg_latency != null ? Number(s.avg_latency).toFixed(2) + ' ms' : '— ms'
 
-    // Push to rolling buffers
-    const t = tsLabel()
-    usersBuf.push({ t, v: online.length })
-    if (usersBuf.length > 60) usersBuf.shift()
-    connsBuf.push({ t, v: Math.round(newConnRate) })
-    if (connsBuf.length > 60) connsBuf.shift()
-    ppsBuf.push({ t, v: pps })
-    if (ppsBuf.length > 60) ppsBuf.shift()
+    // Pre-fill charts with historical bandwidth data on first load
+    const isFirst = ppsBuf.length === 0
+    if (isFirst && samples.length > 1) {
+      for (const sample of samples) {
+        const ts = new Date(sample.ts)
+        const tl = ts.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        const samplePps = (sample.pkts_in || 0) + (sample.pkts_out || 0)
+        ppsBuf.push({ t: tl, v: samplePps })
+        connsBuf.push({ t: tl, v: 0 })
+        usersBuf.push({ t: tl, v: online.length })
+      }
+    } else {
+      // Incremental update
+      const t = tsLabel()
+      usersBuf.push({ t, v: online.length })
+      if (usersBuf.length > 60) usersBuf.shift()
+      connsBuf.push({ t, v: Math.round(newConnRate) })
+      if (connsBuf.length > 60) connsBuf.shift()
+      ppsBuf.push({ t, v: pps })
+      if (ppsBuf.length > 60) ppsBuf.shift()
+    }
 
     // Update charts
     if (usersChart) updateChart(usersChart, usersBuf)

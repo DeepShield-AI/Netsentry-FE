@@ -34,6 +34,11 @@ type AgentConfig struct {
 		Iface string `yaml:"iface"`
 	} `yaml:"agent"`
 
+	// LocalCIDRs defines local/internal network ranges for bandwidth
+	// direction classification. Packets from local→external = upstream,
+	// external→local = downstream. Parsed from network.local_cidrs.
+	LocalCIDRs []string `yaml:"-"` // populated by loadUnifiedConfig
+
 	IPC struct {
 		ShmDir          string `yaml:"shm_dir"`
 		PollIdleUs      int    `yaml:"poll_idle_us"`
@@ -543,8 +548,9 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			DataDir  string `yaml:"data_dir"`
 		} `yaml:"global"`
 		Network struct {
-			Iface       string `yaml:"iface"`
-			AgentListen string `yaml:"agent_listen"`
+			Iface       string   `yaml:"iface"`
+			AgentListen string   `yaml:"agent_listen"`
+			LocalCIDRs  []string `yaml:"local_cidrs"`
 		} `yaml:"network"`
 		IPC struct {
 			ShmDir          string `yaml:"shm_dir"`
@@ -655,6 +661,9 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.Network.Iface != "" {
 		cfg.Agent.Iface = u.Network.Iface
+	}
+	if len(u.Network.LocalCIDRs) > 0 {
+		cfg.LocalCIDRs = u.Network.LocalCIDRs
 	}
 	if u.IPC.ShmDir != "" {
 		cfg.IPC.ShmDir = u.IPC.ShmDir

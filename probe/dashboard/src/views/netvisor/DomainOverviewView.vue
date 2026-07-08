@@ -49,7 +49,13 @@ async function load() {
   try {
     const data = await fetch('/traffic/top-domains?n=30').then(r => r.json())
     const arr: any[] = Array.isArray(data) ? data : []
-    items.value = arr.map(e => ({ domain: e.key, count: e.sessions || 0, bytes: e.bytes || 0, users: e.packets || 0 }))
+    items.value = arr.map(e => ({
+      domain: e.key || '',
+      count: e.sessions || 0,
+      bytes: e.bytes || 0,
+      packets: e.packets || 0,
+      users: '-',
+    }))
     renderCharts()
   } catch { items.value = [] } finally { loading.value = false }
 }
@@ -78,8 +84,9 @@ function renderCharts() {
   }
 }
 
-onMounted(() => { load(); window.addEventListener('resize', resizeCharts) })
-onBeforeUnmount(() => { charts.forEach(c => c.dispose()); charts.clear(); window.removeEventListener('resize', resizeCharts) })
+let timer: any = null
+onMounted(() => { load(); timer = setInterval(load, 10000); window.addEventListener('resize', resizeCharts) })
+onBeforeUnmount(() => { if (timer) clearInterval(timer); charts.forEach(c => c.dispose()); charts.clear(); window.removeEventListener('resize', resizeCharts) })
 </script>
 
 <style scoped>

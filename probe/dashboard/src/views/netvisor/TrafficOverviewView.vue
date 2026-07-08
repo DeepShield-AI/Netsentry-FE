@@ -441,11 +441,12 @@ function upsertPieChart(id: string, container: HTMLElement, data: { name: string
 
 async function refresh() {
   try {
-    const [bwResp, statsResp, flowsResp, catResp] = await Promise.all([
+    const [bwResp, statsResp, flowsResp, catResp, usersResp] = await Promise.all([
       api.trafficBandwidth(300).catch(() => [] as any[]),
       api.stats().catch(() => ({} as any)),
       api.recentFlows(500).catch(() => [] as any[]),
       api.trafficBandwidthByCategory(300).catch(() => ({ categories: [], series: {} } as any)),
+      api.trafficOnlineUsers().catch(() => [] as any[]),
     ])
 
     const samples: any[] = Array.isArray(bwResp) ? bwResp : []
@@ -466,23 +467,22 @@ async function refresh() {
     const peakBps = bpsSeries.length ? Math.max(...bpsSeries) : 0
     const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
 
-    // Protocol proportions from recent-flows sample, scaled up to the true
-    // active-flow gauge so sub-counts sum to the headline "连接数".
-    let tcpConns = 0, udpConns = 0, icmpConns = 0
-    const srcIps = new Set<string>()
-    flows.forEach((f: any) => {
-      const proto = (f.five_tuple?.protocol || f.protocol || '').toUpperCase()
-      if (proto === 'TCP' || proto === '6') tcpConns++
-      else if (proto === 'UDP' || proto === '17') udpConns++
-      else if (proto.includes('ICMP')) icmpConns++
-      if (f.five_tuple?.src_ip) srcIps.add(f.five_tuple.src_ip)
-    })
-    const totalConns = (statsResp as any)?.capture_flow_count || flows.length
-    const sample = tcpConns + udpConns + icmpConns
-    const scale = sample > 0 ? totalConns / sample : 0
-    const tcpScaled = Math.round(tcpConns * scale)
-    const udpScaled = Math.round(udpConns * scale)
-    const icmpScaled = Math.round(icmpConns * scale)
+    // Per-protocol connection estimates from packet-ratio × active flow count
+    const s = statsResp as any
+    const flowCount = Number(s?.capture_flow_count || 0)
+    const tcpPkts = Number(s?.tcp_packets || 0)
+    const udpPkts = Number(s?.udp_packets || 0)
+    const icmpPkts = Number(s?.icmp_packets || 0)
+    const totalPkts = tcpPkts + udpPkts + icmpPkts
+    const totalConns = flowCount
+    let tcpScaled = 0, udpScaled = 0, icmpScaled = 0
+    if (totalPkts > 0) {
+      tcpScaled = Math.round(flowCount * tcpPkts / totalPkts)
+      udpScaled = Math.round(flowCount * udpPkts / totalPkts)
+      icmpScaled = Math.round(flowCount * icmpPkts / totalPkts)
+    }
+    // Online users from dedicated API
+    const onlineUsers: any[] = Array.isArray(usersResp) ? usersResp : []
 
     // If aggregate samples are empty but category data is available,
     // derive current/peak bandwidth from category totals.
@@ -514,8 +514,8 @@ async function refresh() {
     setText('toConnTcp', fmtNum(tcpScaled))
     setText('toConnUdp', fmtNum(udpScaled))
     setText('toConnIcmp', fmtNum(icmpScaled))
-    setText('toUsersCurrent', fmtNum(srcIps.size))
-    setText('toUsersPeak', fmtNum(Math.max(srcIps.size, 1)))
+    setText('toUsersCurrent', fmtNum(onlineUsers.length))
+    setText('toUsersPeak', fmtNum(Math.max(onlineUsers.length, 1)))
     setText('toPpsValue', fmtNum(pps))
     // ndpi_classified is a cumulative counter — showing it as "SYN ACK"
     // instantaneous value is misleading. Show pkts/flow ratio instead.

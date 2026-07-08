@@ -100,24 +100,33 @@ function renderChart() {
 
 async function load() {
   try {
-    const resp = await fetch('/ndpi/named')
-    const data = await resp.json()
-    const protocols: any[] = data?.protocols || []
-    const total = protocols.reduce((s: number, p: any) => s + (p.bytes || 0), 0) || 1
-    apps.value = protocols
-      .map((p: any) => ({ ...p, pct: (p.bytes || 0) / total * 100 }))
-      .sort((a: any, b: any) => b.bytes - a.bytes)
+    const resp = await fetch('/traffic/top-apps?n=50')
+    const data: any[] = await resp.json()
+    const arr = Array.isArray(data) ? data : []
+    const totalBytes = arr.reduce((s: number, p: any) => s + (p.bytes || 0), 0) || 1
+    apps.value = arr.map((p: any) => ({
+      name: p.key || 'Unknown',
+      flows: p.sessions || 0,
+      bytes: p.bytes || 0,
+      packets: p.packets || 0,
+      bytes_in: p.bytes_in || 0,
+      bytes_out: p.bytes_out || 0,
+      pct: (p.bytes || 0) / totalBytes * 100,
+    }))
     renderChart()
   } catch { /* silent */ }
 }
 
 function handleResize() { chart?.resize() }
 
+let timer: any = null
 onMounted(() => {
   load()
+  timer = setInterval(load, 5000)
   window.addEventListener('resize', handleResize)
 })
 onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
   chart?.dispose()
   window.removeEventListener('resize', handleResize)
 })

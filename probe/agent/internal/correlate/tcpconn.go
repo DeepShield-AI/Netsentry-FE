@@ -90,19 +90,19 @@ func (t *TCPConnTracker) OnSYN(ft model.FiveTuple, ts time.Time) {
 }
 
 // OnSYNACK records a SYN-ACK (server → client) packet's timestamp,
-// matches it against a pending SYN, and stashes the resolved connect
-// time for the first L7 packet on that connection to claim.
-func (t *TCPConnTracker) OnSYNACK(ft model.FiveTuple, ts time.Time) {
+// matches it against a pending SYN, stashes the resolved connect time
+// for the first L7 packet to claim, and returns the latency in ms.
+func (t *TCPConnTracker) OnSYNACK(ft model.FiveTuple, ts time.Time) (ms float64, matched bool) {
 	// The SYN-ACK is server→client, so the client-oriented key swaps src/dst.
 	k := tcpConnKey{clientIP: ft.DstIP, serverIP: ft.SrcIP, clientPort: ft.DstPort, serverPort: ft.SrcPort}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	syn, ok := t.syn[k]
 	if !ok || ts.Before(syn.ts) {
-		return
+		return 0, false
 	}
 	delete(t.syn, k) // matched; stop tracking (order slice entry is a harmless stale ref, GC'd on next eviction pass)
-	ms := float64(ts.Sub(syn.ts).Microseconds()) / 1000.0
+	ms = float64(ts.Sub(syn.ts).Microseconds()) / 1000.0
 	if _, exists := t.resolved[k]; !exists {
 		if len(t.resolvedOrder) >= t.cap {
 			victim := t.resolvedOrder[0]
@@ -112,6 +112,7 @@ func (t *TCPConnTracker) OnSYNACK(ft model.FiveTuple, ts time.Time) {
 		t.resolvedOrder = append(t.resolvedOrder, k)
 	}
 	t.resolved[k] = resolvedConn{connectMs: ms, ts: ts}
+	return ms, true
 }
 
 // ConsumeConnectMs looks up (and removes) the resolved connect time for

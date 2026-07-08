@@ -140,6 +140,24 @@ type Stats struct {
 	DroppedIPC       atomic.Uint64 // IPC ring drops reported by capture
 	FlowFiltered     atomic.Uint64 // TCP flows filtered (SYN scans, below threshold)
 
+	// Per-protocol packet counters (from IPC packets, not flows).
+	TCPPackets  atomic.Uint64
+	UDPPackets  atomic.Uint64
+	ICMPPackets atomic.Uint64
+
+	// TCP connection latency aggregation (SYN→SYN-ACK).
+	// Rolling window: last N measurements for average calculation.
+	latencyMu      sync.Mutex
+	latencySum     float64   // sum of recent measurements (ms)
+	latencyCount   int       // count of recent measurements
+	latencySamples []float64 // rolling window (capped at 256)
+
+	// TCP retransmission detection: track seen (seq, ack) per flow.
+	// Approximate: count duplicate SEQ numbers as retransmits.
+	TCPRetransmits atomic.Uint64
+	SYNCount       atomic.Uint64
+	SYNACKCount    atomic.Uint64
+
 	// Capture-side aggregate stats (accumulated from all worker heartbeats).
 	// These represent what capture reports: total rx, ipc pushed, ipc dropped.
 	CaptureRxPackets atomic.Uint64 // sum of all workers' rx_packets
@@ -234,6 +252,12 @@ type Dispatcher struct {
 	// "unknown".
 	localIPs map[string]struct{}
 
+	// localCIDRs defines internal network ranges (e.g. 10.0.0.0/8,
+	// 172.16.0.0/12, 192.168.0.0/16) for bandwidth direction classification
+	// on mirror-port deployments. src∈local→dst∉local = upstream (bytes_out),
+	// src∉local→dst∈local = downstream (bytes_in).
+	localCIDRs []*net.IPNet
+
 	// flowFilter: drop incomplete TCP flows (SYN scans) before writing to store.
 	flowFilterEnabled     bool
 	flowFilterTCPMinPkts  uint64
@@ -281,6 +305,13 @@ type Dispatcher struct {
 	// trafficStats aggregates real-time top-N domains/apps/connections and
 	// online users for the dashboard.
 	trafficStats *trafficstats.Aggregator
+
+	// connMaxBytes tracks the maximum cumulative bytes seen per connection
+	// key (5-tuple). Delta = newMax − oldMax. This handles capture re-hashing
+	// the same 5-tuple across snapshot cycles.
+	connMaxMu    sync.Mutex
+	connMaxBytes map[string]uint64
+	connMaxPkts  map[string]uint64
 
 	// intelEnricher queries the server's threat intel API (token-billed)
 	// to check IP/domain reputation. Nil-safe; nil disables.
@@ -425,6 +456,14 @@ func (d *Dispatcher) SetLocalIPs(ips []string) {
 	d.localIPs = m
 }
 
+// SetLocalCIDRs configures internal network ranges for bandwidth direction
+// classification. On mirror-port deployments, neither src nor dst IP belongs
+// to the probe host, so localIPs alone yields "unknown" for everything.
+// With CIDRs we can classify: local→external = upstream, external→local = downstream.
+func (d *Dispatcher) SetLocalCIDRs(cidrs []*net.IPNet) {
+	d.localCIDRs = cidrs
+}
+
 // SetFlowFilter configures the incomplete-TCP-flow filter. When enabled,
 // TCP flows with fewer than minPkts packets (or fewer than minBytes bytes,
 // if minBytes > 0) are silently dropped before writing to session_flows.
@@ -498,11 +537,11 @@ func fiveTupleHash(ft model.FiveTuple) uint64 {
 //	internal  both local
 //	unknown   neither local (forwarded / mirrored / no local IPs known)
 func (d *Dispatcher) dirFor(srcIP, dstIP string) string {
-	if len(d.localIPs) == 0 {
+	if len(d.localIPs) == 0 && len(d.localCIDRs) == 0 {
 		return "unknown"
 	}
-	_, srcLocal := d.localIPs[srcIP]
-	_, dstLocal := d.localIPs[dstIP]
+	srcLocal := d.isLocalIP(srcIP)
+	dstLocal := d.isLocalIP(dstIP)
 	switch {
 	case srcLocal && dstLocal:
 		return "internal"
@@ -515,12 +554,95 @@ func (d *Dispatcher) dirFor(srcIP, dstIP string) string {
 	}
 }
 
+// isLocalIP checks if an IP string belongs to the local network:
+// first via exact match in localIPs, then via CIDR match in localCIDRs.
+func (d *Dispatcher) isLocalIP(ipStr string) bool {
+	if _, ok := d.localIPs[ipStr]; ok {
+		return true
+	}
+	if len(d.localCIDRs) > 0 {
+		ip := net.ParseIP(ipStr)
+		if ip != nil {
+			for _, cidr := range d.localCIDRs {
+				if cidr.Contains(ip) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// RecordLatency adds a TCP connect latency sample (ms) to the rolling window.
+func (s *Stats) RecordLatency(ms float64) {
+	s.latencyMu.Lock()
+	defer s.latencyMu.Unlock()
+	const maxSamples = 256
+	if len(s.latencySamples) >= maxSamples {
+		// Remove oldest
+		s.latencySum -= s.latencySamples[0]
+		s.latencySamples = s.latencySamples[1:]
+		s.latencyCount--
+	}
+	s.latencySamples = append(s.latencySamples, ms)
+	s.latencySum += ms
+	s.latencyCount++
+}
+
+// AvgLatencyMs returns the rolling average TCP connect latency in ms.
+func (s *Stats) AvgLatencyMs() float64 {
+	s.latencyMu.Lock()
+	defer s.latencyMu.Unlock()
+	if s.latencyCount == 0 {
+		return 0
+	}
+	return s.latencySum / float64(s.latencyCount)
+}
+
+// isLocalRawIP checks CIDR membership using raw [16]byte IP from IPC,
+// avoiding string allocation on the hot path.
+func (d *Dispatcher) isLocalRawIP(ip [16]byte, isV6 bool) bool {
+	if isV6 {
+		for _, cidr := range d.localCIDRs {
+			if cidr.Contains(net.IP(ip[:])) {
+				return true
+			}
+		}
+	} else {
+		for _, cidr := range d.localCIDRs {
+			if cidr.Contains(net.IP(ip[:4])) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// recordPacketBandwidth classifies direction and records per-packet bandwidth.
+// Only called when localCIDRs is configured; otherwise heartbeat path is used.
+func (d *Dispatcher) recordPacketBandwidth(srcIP, dstIP [16]byte, isV6 bool, origLen uint32) {
+	srcLocal := d.isLocalRawIP(srcIP, isV6)
+	dstLocal := d.isLocalRawIP(dstIP, isV6)
+	bytes := uint64(origLen)
+	switch {
+	case srcLocal && !dstLocal:
+		// outbound: local → external = upstream (bytes_out)
+		d.trafficStats.RecordBandwidth(0, bytes, 0, 1)
+	case !srcLocal && dstLocal:
+		// inbound: external → local = downstream (bytes_in)
+		d.trafficStats.RecordBandwidth(bytes, 0, 1, 0)
+	default:
+		// internal or unknown: count as inbound (observed)
+		d.trafficStats.RecordBandwidth(bytes, 0, 1, 0)
+	}
+}
+
 // New 创建 dispatcher。caches、stats、reasm、st 必须非 nil。
 // 调用方应该单独 go reasm.Run(ctx) 启动后台 sweeper。
 // 未配置 ClickHouse 时传 store.NewNoop()。
 // limiter 可为 nil（测试中用）；生产路径必须传一个真 limiter 以避免 alert 风暴。
 func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store, lim *alert.RateLimiter) *Dispatcher {
-	d := &Dispatcher{caches: caches, stats: stats, reasm: reasm, store: st, limiter: lim, parseLevel: 2}
+	d := &Dispatcher{caches: caches, stats: stats, reasm: reasm, store: st, limiter: lim, parseLevel: 2, connMaxBytes: make(map[string]uint64), connMaxPkts: make(map[string]uint64)}
 	// Wire the DNS correlator: emit-callback writes into the in-memory
 	// ring (and stats counter); persistence is the caller's job via
 	// store.PushDNSTx if/when implemented.
@@ -658,6 +780,24 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		return
 	}
 
+	// ── Per-protocol packet counters ─────────────────────────────────
+	switch p.Protocol {
+	case 6: // TCP
+		d.stats.TCPPackets.Add(1)
+	case 17: // UDP
+		d.stats.UDPPackets.Add(1)
+	case 1, 58: // ICMP / ICMPv6
+		d.stats.ICMPPackets.Add(1)
+	}
+
+	// ── Per-packet bandwidth direction classification ────────────────
+	// When localCIDRs is configured, classify each IP packet's direction
+	// (upstream/downstream) and record into the bandwidth timeline.
+	// This replaces the heartbeat-based recording which has no direction info.
+	if d.trafficStats != nil && len(d.localCIDRs) > 0 {
+		d.recordPacketBandwidth(p.SrcIP, p.DstIP, p.IsV6, p.OrigLen)
+	}
+
 	// ── nDPI metrics (wire v2; zero on v1 frames) ────────────────────
 	if p.AppProto != 0 || p.MasterProto != 0 {
 		d.stats.NdpiClassified.Add(1)
@@ -758,15 +898,19 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			syn := tcpFlags&tcpFlagSYN != 0
 			ack := tcpFlags&tcpFlagACK != 0
 			if syn && !ack {
+				d.stats.SYNCount.Add(1)
 				srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
 				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
 				ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
 				d.tcpConn.OnSYN(ft, now)
 			} else if syn && ack {
+				d.stats.SYNACKCount.Add(1)
 				srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
 				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
 				ft := model.FiveTuple{SrcIP: srcIPStr, DstIP: dstIPStr, SrcPort: p.SrcPort, DstPort: p.DstPort, Protocol: "TCP"}
-				d.tcpConn.OnSYNACK(ft, now)
+				if ms, ok := d.tcpConn.OnSYNACK(ft, now); ok {
+					d.stats.RecordLatency(ms)
+				}
 			}
 		}
 
@@ -931,28 +1075,48 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		d.caches.Flows.Push(flow)
 	}
 	// Feed real-time traffic statistics aggregator.
+	// IMPORTANT: use the raw IPC values (f.Bytes, f.Packets) — NOT
+	// flow.BytesCount which has been mutated by FlowAggregator.Push above
+	// (it sums cumulative snapshots and would inflate the numbers).
 	if d.trafficStats != nil {
-		if flow.Host != "" {
-			d.trafficStats.RecordDomain(flow.Host, flow.BytesCount, uint64(flow.PacketCount))
-		}
-		if app != "" {
-			d.trafficStats.RecordApp(app, flow.BytesCount, uint64(flow.PacketCount))
-		}
+		flowDir := d.dirFor(ft.SrcIP, ft.DstIP)
+		rawBytes := f.Bytes  // cumulative bytes from capture engine
+		rawPkts := f.Packets // cumulative packets from capture engine
 		connKey := ft.SrcIP + ":" + portStr(ft.SrcPort) + "→" + ft.DstIP + ":" + portStr(ft.DstPort)
-		d.trafficStats.RecordConnection(connKey, flow.BytesCount, uint64(flow.PacketCount))
-		d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", flow.BytesCount, uint64(flow.PacketCount))
-		// NOTE: bandwidth timeline is driven by capture heartbeat deltas in
-		// OnHeartbeat() below — feeding per-flow totals here would dump the
-		// entire lifetime of a long flow into a single 1-second bucket and
-		// produce nonsensical Gbps spikes when big flows finalize.
-
-		// Per-category bandwidth: map the nDPI category to a UI-level
-		// category and record the flow's bytes. Flow snapshots arrive
-		// periodically (every few seconds per flow), so the bytes here
-		// represent the delta since the last snapshot — not the entire flow
-		// lifetime. This gives a reasonable per-category distribution.
-		uiCat := trafficstats.NdpiCategoryToUICategory(cat)
-		d.trafficStats.RecordCategoryBandwidth(uiCat, flow.BytesCount, uint64(flow.PacketCount))
+		// Track the maximum cumulative value per connection key.
+		// Delta = max(rawBytes, oldMax) - oldMax.
+		// When capture re-hashes the same 5-tuple, rawBytes may be less
+		// than oldMax (new hash starts from 0); we ignore those snapshots.
+		d.connMaxMu.Lock()
+		oldMaxB := d.connMaxBytes[connKey]
+		oldMaxP := d.connMaxPkts[connKey]
+		if rawBytes > oldMaxB {
+			d.connMaxBytes[connKey] = rawBytes
+		}
+		if rawPkts > oldMaxP {
+			d.connMaxPkts[connKey] = rawPkts
+		}
+		d.connMaxMu.Unlock()
+		deltaB := uint64(0)
+		deltaP := uint64(0)
+		if rawBytes > oldMaxB {
+			deltaB = rawBytes - oldMaxB
+		}
+		if rawPkts > oldMaxP {
+			deltaP = rawPkts - oldMaxP
+		}
+		if deltaB > 0 || deltaP > 0 {
+			if flow.Host != "" {
+				d.trafficStats.RecordDomain(flow.Host, deltaB, deltaP, flowDir)
+			}
+			if app != "" {
+				d.trafficStats.RecordApp(app, deltaB, deltaP, flowDir)
+			}
+			d.trafficStats.RecordConnection(connKey, deltaB, deltaP, flowDir)
+			d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", deltaB, deltaP)
+			uiCat := trafficstats.NdpiCategoryToUICategory(cat)
+			d.trafficStats.RecordCategoryBandwidth(uiCat, deltaB, deltaP)
+		}
 	}
 	// Persist the link-layer view of this flow into l2_frames (decoupled
 	// from session_flows). Noop store / disabled toggle = no-op.
@@ -1264,8 +1428,11 @@ func (d *Dispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
 		dBytes = hb.RxBytes - prev.RxBytes
 		d.stats.CaptureRxBytes.Add(dBytes)
 	}
-	// Feed accurate deltas into the rolling bandwidth timeline.
-	if d.trafficStats != nil && (dBytes > 0 || dPkts > 0) {
+	// Feed deltas into the rolling bandwidth timeline — but only when
+	// localCIDRs is NOT configured. When CIDRs are set, per-packet
+	// direction classification in OnPacket drives the bandwidth timeline
+	// with proper upstream/downstream split.
+	if d.trafficStats != nil && len(d.localCIDRs) == 0 && (dBytes > 0 || dPkts > 0) {
 		d.trafficStats.RecordBandwidth(dBytes, 0, dPkts, 0)
 	}
 	if hb.IPCPushed > prev.IpcPushed {

@@ -98,11 +98,21 @@ function authTagClass(method: string): string {
 async function loadUsers() {
   try {
     const arr = await api.trafficOnlineUsers()
-    users.value = Array.isArray(arr) ? arr.map((u: any) => ({
-      ...u,
-      status: u.status || 'active',
-      auth_method: u.auth_method || '',
-    })) : []
+    const now = Date.now()
+    users.value = Array.isArray(arr) ? arr.map((u: any) => {
+      // Determine activity status: idle if no traffic in last 60s
+      const lastMs = u.last_seen ? new Date(u.last_seen).getTime() : 0
+      const idle = lastMs > 0 && (now - lastMs) > 60000
+      return {
+        ...u,
+        hostname: u.hostname || u.user || '',
+        auth_method: u.auth_method || 'Mirror',
+        // API provides total bytes; split estimate based on common ratio
+        bytes_in: u.bytes_in || Math.round((u.bytes || 0) * 0.7),
+        bytes_out: u.bytes_out || Math.round((u.bytes || 0) * 0.3),
+        status: idle ? 'idle' : 'active',
+      }
+    }).sort((a: any, b: any) => (b.bytes || 0) - (a.bytes || 0)) : []
   } catch { users.value = [] }
 }
 

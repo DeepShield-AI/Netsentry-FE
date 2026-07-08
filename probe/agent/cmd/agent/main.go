@@ -24,6 +24,7 @@ import (
 	"netsentry/probe/agent/internal/alert"
 	"netsentry/probe/agent/internal/cache"
 	"netsentry/probe/agent/internal/causal"
+	"netsentry/probe/agent/internal/correlate"
 	"netsentry/probe/agent/internal/intel"
 	"netsentry/probe/agent/internal/intel/ja3"
 	"netsentry/probe/agent/internal/ipc"
@@ -321,6 +322,22 @@ func main() {
 	} else {
 		slog.Warn("direction: no local IPs detected — all sessions will be 'unknown'")
 	}
+	// Parse local CIDRs for bandwidth direction classification (mirror-port).
+	if len(cfg.LocalCIDRs) > 0 {
+		var cidrs []*net.IPNet
+		for _, s := range cfg.LocalCIDRs {
+			_, cidr, err := net.ParseCIDR(s)
+			if err != nil {
+				slog.Warn("bad local_cidr, skipping", "cidr", s, "err", err)
+				continue
+			}
+			cidrs = append(cidrs, cidr)
+		}
+		if len(cidrs) > 0 {
+			dispatcher.SetLocalCIDRs(cidrs)
+			slog.Info("bandwidth direction: local CIDRs configured", "count", len(cidrs), "cidrs", cfg.LocalCIDRs)
+		}
+	}
 	// Link-layer frame persistence toggle (req: configurable storage).
 	// Only meaningful when ClickHouse is connected; on Noop store it's a no-op.
 	dispatcher.SetStoreL2Frames(cfg.Store.L2Frames)
@@ -358,6 +375,12 @@ func main() {
 	// ClickHouse (still visible in dashboard via in-memory ring).
 	dispatcher.SetAlertMinSeverity(cfg.Alert.MinSeverity)
 	slog.Info("alert severity filter", "min_severity", cfg.Alert.MinSeverity)
+
+	// TCP connection latency tracking (SYN→SYN-ACK timing).
+	tcpConnTracker := correlate.NewTCPConnTracker(0)
+	tlsHSTracker := correlate.NewTLSHandshakeTracker(0)
+	dispatcher.SetConnLatencyTrackers(tcpConnTracker, tlsHSTracker)
+	slog.Info("TCP connection latency tracking enabled")
 
 	// Process attribution via /proc baseline (RT-P1b).
 	// Polls /proc/net/{tcp,udp,tcp6,udp6} every 5s to map local ports → PID.
@@ -593,6 +616,7 @@ func main() {
 	mux.HandleFunc("/pcap/session-federated", pcapSessionFederatedHandler(
 		cfg.PCAP.Dir, cfg.PCAP.MaxExtractMB, manifestStore, fed, chQuery, cfg.Agent.TenantID,
 	))
+	mux.HandleFunc("/api-docs", apiDocsHandler())
 	mux.HandleFunc("/ndpi", ndpiHandler(stats))
 	mux.HandleFunc("/ndpi/named", ndpiNamedHandler(stats))
 	mux.HandleFunc("/api/vpn/detections", vpnDetectionsHandler())
@@ -997,6 +1021,17 @@ type statsSnap struct {
 	CaptureIpcDrops  uint64  `json:"capture_ipc_drops"`
 	CaptureFlowCount uint64  `json:"capture_flow_count"`
 	IpcDropRate      float64 `json:"ipc_drop_rate"` // capture_ipc_drops / (pushed+drops)
+
+	// Per-protocol packet counters (from IPC-delivered packets).
+	TCPPackets  uint64 `json:"tcp_packets"`
+	UDPPackets  uint64 `json:"udp_packets"`
+	ICMPPackets uint64 `json:"icmp_packets"`
+
+	// TCP connection metrics.
+	AvgLatency  float64 `json:"avg_latency"` // rolling avg TCP connect latency (ms)
+	LossRate    float64 `json:"loss_rate"`   // IPC drop rate (0..1)
+	SYNCount    uint64  `json:"syn_count"`
+	SYNACKCount uint64  `json:"synack_count"`
 }
 
 func snapshotStats(s *pipeline.Stats) statsSnap {
@@ -1033,6 +1068,13 @@ func snapshotStats(s *pipeline.Stats) statsSnap {
 		CaptureIpcDrops:  drops,
 		CaptureFlowCount: s.CaptureFlowCount.Load(),
 		IpcDropRate:      dropRate,
+		TCPPackets:       s.TCPPackets.Load(),
+		UDPPackets:       s.UDPPackets.Load(),
+		ICMPPackets:      s.ICMPPackets.Load(),
+		AvgLatency:       s.AvgLatencyMs(),
+		LossRate:         dropRate,
+		SYNCount:         s.SYNCount.Load(),
+		SYNACKCount:      s.SYNACKCount.Load(),
 	}
 }
 

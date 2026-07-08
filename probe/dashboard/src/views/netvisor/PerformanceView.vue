@@ -26,8 +26,8 @@
       <div class="pf-card pf-kpi">
         <div class="pf-kpi-label">SYN ACK</div>
         <div class="pf-kpi-value">{{ synAckVal }}</div>
-        <div class="pf-kpi-label" style="margin-top:8px">并发</div>
-        <div class="pf-kpi-value">{{ concurrentVal }}</div>
+        <div class="pf-kpi-label" style="margin-top:8px">新建/s</div>
+        <div class="pf-kpi-value">{{ newConnRate }}</div>
       </div>
       <div class="pf-card pf-kpi">
         <div class="pf-kpi-label">丢包</div>
@@ -84,7 +84,7 @@ const icmpConns = ref('0')
 const ppsVal = ref('0')
 const synVal = ref('N/A')
 const synAckVal = ref('N/A')
-const concurrentVal = ref('0')
+const newConnRate = ref('0')
 const lossRate = ref('0%')
 const latencyVal = ref('— ms')
 
@@ -175,9 +175,13 @@ function updateDualChart(c: echarts.ECharts, upBuf: { t: string; v: number }[], 
 
 async function refresh() {
   try {
+    // On first call, fetch more history so charts are pre-filled immediately.
+    const isFirst = ppsBuf.length === 0
+    const bwSeconds = isFirst ? 60 : 10
+
     const [statsResp, bwResp] = await Promise.all([
       api.stats().catch(() => ({} as any)),
-      api.trafficBandwidth(10).catch(() => [] as any[]),
+      api.trafficBandwidth(bwSeconds).catch(() => [] as any[]),
     ])
     const s: any = statsResp || {}
     const samples: any[] = Array.isArray(bwResp) ? bwResp : []
@@ -188,31 +192,64 @@ async function refresh() {
     const bytesIn = last ? (last.bytes_in || 0) * 8 : 0
     upstreamRate.value = fmtRate(bytesOut)
     downstreamRate.value = fmtRate(bytesIn)
-    totalConns.value = fmtNum(Number(s.connections || s.capture_flow_count || 0))
-    tcpConns.value = fmtNum(Number(s.tcp_connections || 0))
-    udpConns.value = fmtNum(Number(s.udp_connections || 0))
-    icmpConns.value = fmtNum(Number(s.icmp_connections || 0))
+    const flowCount = Number(s.capture_flow_count || 0)
+    const tcpPkts = Number(s.tcp_packets || 0)
+    const udpPkts = Number(s.udp_packets || 0)
+    const icmpPkts = Number(s.icmp_packets || 0)
+    const totalPkts = tcpPkts + udpPkts + icmpPkts
+    totalConns.value = fmtNum(flowCount)
+    // Estimate per-protocol active connections by packet ratio
+    if (totalPkts > 0) {
+      tcpConns.value = fmtNum(Math.round(flowCount * tcpPkts / totalPkts))
+      udpConns.value = fmtNum(Math.round(flowCount * udpPkts / totalPkts))
+      icmpConns.value = fmtNum(Math.round(flowCount * icmpPkts / totalPkts))
+    } else {
+      tcpConns.value = '0'
+      udpConns.value = '0'
+      icmpConns.value = '0'
+    }
 
     const pps = last ? (last.pkts_in || 0) + (last.pkts_out || 0) : 0
     ppsVal.value = fmtNum(pps)
-    synVal.value = s.syn_pps != null ? fmtNum(Number(s.syn_pps)) : 'N/A'
-    synAckVal.value = s.synack_pps != null ? fmtNum(Number(s.synack_pps)) : 'N/A'
-    concurrentVal.value = fmtNum(Number(s.concurrent_connections || s.capture_flow_count || 0))
-    lossRate.value = s.loss_rate != null ? Number(s.loss_rate).toFixed(2) + '%' : '0%'
+    synVal.value = fmtNum(Number(s.syn_count || 0))
+    synAckVal.value = fmtNum(Number(s.synack_count || 0))
+    // New connection rate: SYN packets per second (approximation)
+    const synTotal = Number(s.syn_count || 0)
+    const uptimeSec = Math.max(Number(s.heartbeats || 1), 1)
+    newConnRate.value = fmtNum(Math.round(synTotal / uptimeSec))
+    lossRate.value = s.loss_rate != null ? (Number(s.loss_rate) * 100).toFixed(2) + '%' : '0%'
     latencyVal.value = s.avg_latency != null ? Number(s.avg_latency).toFixed(2) + ' ms' : '— ms'
 
-    // Rolling buffers
-    const t = tsLabel()
-    const latency = Number(s.avg_latency || 0)
-    const loss = Number(s.loss_rate || 0)
-    const retrans = Number(s.retransmission_rate || 0)
+    // Pre-fill rolling buffers from historical bandwidth samples on first load
+    if (isFirst && samples.length > 1) {
+      for (const sample of samples) {
+        const ts = new Date(sample.ts)
+        const t = ts.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        const samplePps = (sample.pkts_in || 0) + (sample.pkts_out || 0)
+        const sampleBpsUp = (sample.bytes_out || 0) * 8
+        const sampleBpsDown = (sample.bytes_in || 0) * 8
+        ppsBuf.push({ t, v: samplePps })
+        bwUpBuf.push({ t, v: sampleBpsUp / 1e6 })
+        bwDownBuf.push({ t, v: sampleBpsDown / 1e6 })
+        // latency/loss/retrans not available per-sample, fill with 0
+        latencyBuf.push({ t, v: 0 })
+        lossBuf.push({ t, v: 0 })
+        retransBuf.push({ t, v: 0 })
+      }
+    } else {
+      // Incremental update
+      const t = tsLabel()
+      const latency = Number(s.avg_latency || 0)
+      const loss = Number(s.loss_rate || 0) * 100
+      const retrans = 0 // retransmission tracking not yet available
 
-    latencyBuf.push({ t, v: latency }); if (latencyBuf.length > 60) latencyBuf.shift()
-    lossBuf.push({ t, v: loss }); if (lossBuf.length > 60) lossBuf.shift()
-    ppsBuf.push({ t, v: pps }); if (ppsBuf.length > 60) ppsBuf.shift()
-    retransBuf.push({ t, v: retrans }); if (retransBuf.length > 60) retransBuf.shift()
-    bwUpBuf.push({ t, v: bytesOut / 1e6 }); if (bwUpBuf.length > 60) bwUpBuf.shift()
-    bwDownBuf.push({ t, v: bytesIn / 1e6 }); if (bwDownBuf.length > 60) bwDownBuf.shift()
+      latencyBuf.push({ t, v: latency }); if (latencyBuf.length > 60) latencyBuf.shift()
+      lossBuf.push({ t, v: loss }); if (lossBuf.length > 60) lossBuf.shift()
+      ppsBuf.push({ t, v: pps }); if (ppsBuf.length > 60) ppsBuf.shift()
+      retransBuf.push({ t, v: retrans }); if (retransBuf.length > 60) retransBuf.shift()
+      bwUpBuf.push({ t, v: bytesOut / 1e6 }); if (bwUpBuf.length > 60) bwUpBuf.shift()
+      bwDownBuf.push({ t, v: bytesIn / 1e6 }); if (bwDownBuf.length > 60) bwDownBuf.shift()
+    }
 
     // Update charts
     if (latencyChart) updateChart(latencyChart, latencyBuf)

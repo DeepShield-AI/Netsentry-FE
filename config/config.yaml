@@ -8,6 +8,12 @@ network:
   iface: eth0
   agent_listen: ':7080'
   watchdog_listen: ':7090'
+  # 内网网段定义（用于区分上行/下行带宽）
+  # 内网→外网 = 上行，外网→内网 = 下行
+  local_cidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
 capture:
   snaplen: 1500
   workers: auto

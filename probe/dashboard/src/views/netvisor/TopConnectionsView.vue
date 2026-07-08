@@ -123,21 +123,52 @@ async function load() {
     const data = await fetch('/traffic/top-connections?n=50').then(r => r.json())
     const arr: any[] = Array.isArray(data) ? data : []
     items.value = arr.map(e => {
-      const parts = (e.key || '').split('→')
+      // key format: "ip:port→ip:port" (Unicode arrow)
+      const parts = (e.key || '').split('\u2192')
+      if (parts.length < 2) {
+        // fallback: try ASCII arrow
+        const parts2 = (e.key || '').split('->')
+        if (parts2.length >= 2) { parts[0] = parts2[0]; parts[1] = parts2[1] }
+      }
       const src = (parts[0] || '').trim()
       const dst = (parts[1] || '').trim()
-      const srcIp = src.split(':')[0] || src
-      const dstParts = dst.split(':')
+      // Parse ip:port — handle IPv6 [addr]:port
+      const srcMatch = src.match(/^(.+):(\d+)$/)
+      const dstMatch = dst.match(/^(.+):(\d+)$/)
+      const srcIp = srcMatch ? srcMatch[1] : src
+      const srcPort = srcMatch ? srcMatch[2] : ''
+      const dstIp = dstMatch ? dstMatch[1] : dst
+      const dstPort = dstMatch ? dstMatch[2] : ''
+      // Infer protocol from port
+      const port = Number(dstPort)
+      let proto = 'TCP'
+      if (port === 53) proto = 'DNS/UDP'
+      else if (port === 443 || port === 8443) proto = 'TLS'
+      else if (port === 80 || port === 8080) proto = 'HTTP'
+
+      // Duration from first_seen/last_seen
+      let duration = '-'
+      if (e.first_seen && e.last_seen) {
+        const dur = (new Date(e.last_seen).getTime() - new Date(e.first_seen).getTime()) / 1000
+        if (dur > 0) {
+          const h = Math.floor(dur / 3600)
+          const m = Math.floor((dur % 3600) / 60)
+          duration = h > 0 ? `${h}小时${m}分` : `${m}分钟`
+        }
+      }
       return {
         src_ip: srcIp,
-        dst_ip: dstParts[0] || dst,
-        dst_port: dstParts[1] || '',
-        protocol: e.protocol || (e.key?.includes('/') ? e.key.split('/').pop() : 'TCP'),
-        status: e.status || 'ESTABLISHED',
-        connections: e.sessions || e.packets || 0,
-        duration: e.duration ? `${Math.floor(e.duration / 3600)}小时${Math.floor((e.duration % 3600) / 60)}分钟` : '-',
-        bytes_out: e.bytes_out || Math.floor((e.bytes || 0) * 0.3),
-        bytes_in: e.bytes_in || Math.floor((e.bytes || 0) * 0.7),
+        src_port: srcPort,
+        dst_ip: dstIp,
+        dst_port: dstPort,
+        protocol: proto,
+        status: 'ACTIVE',
+        connections: e.sessions || 0,
+        bytes_out: e.bytes_out || 0,
+        bytes_in: e.bytes_in || 0,
+        bytes: e.bytes || 0,
+        packets: e.packets || 0,
+        duration,
       }
     })
     maxConn = Math.max(1, ...items.value.map(d => d.connections))
@@ -147,11 +178,14 @@ async function load() {
 
 function handleResize() { chart?.resize() }
 
+let timer: any = null
 onMounted(() => {
   load()
+  timer = setInterval(load, 5000)
   window.addEventListener('resize', handleResize)
 })
 onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
   chart?.dispose()
   window.removeEventListener('resize', handleResize)
 })

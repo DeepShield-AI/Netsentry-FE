@@ -11,11 +11,14 @@ import (
 
 // TopEntry represents a single entry in a "top N" ranking.
 type TopEntry struct {
-	Key      string    `json:"key"`
-	Bytes    uint64    `json:"bytes"`
-	Packets  uint64    `json:"packets"`
-	Sessions uint32    `json:"sessions"`
-	LastSeen time.Time `json:"last_seen"`
+	Key       string    `json:"key"`
+	Bytes     uint64    `json:"bytes"`
+	BytesIn   uint64    `json:"bytes_in"`
+	BytesOut  uint64    `json:"bytes_out"`
+	Packets   uint64    `json:"packets"`
+	Sessions  uint32    `json:"sessions"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
 }
 
 // OnlineUser represents a user/IP currently active on the network.
@@ -186,49 +189,79 @@ func NewAggregator() *Aggregator {
 	}
 }
 
-// RecordDomain updates the top domains counter.
-func (a *Aggregator) RecordDomain(domain string, bytes uint64, packets uint64) {
+// RecordDomain updates the top domains counter with per-snapshot deltas.
+func (a *Aggregator) RecordDomain(domain string, deltaBytes uint64, deltaPkts uint64, dir string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	now := time.Now()
 	e := a.topDomains[domain]
 	if e == nil {
-		e = &TopEntry{Key: domain}
+		e = &TopEntry{Key: domain, FirstSeen: now}
 		a.topDomains[domain] = e
 	}
-	e.Bytes += bytes
-	e.Packets += packets
+	e.Bytes += deltaBytes
+	e.Packets += deltaPkts
+	switch dir {
+	case "outbound":
+		e.BytesOut += deltaBytes
+	case "inbound":
+		e.BytesIn += deltaBytes
+	default:
+		e.BytesIn += deltaBytes / 2
+		e.BytesOut += deltaBytes - deltaBytes/2
+	}
 	e.Sessions++
-	e.LastSeen = time.Now()
+	e.LastSeen = now
 }
 
-// RecordApp updates the top applications counter.
-func (a *Aggregator) RecordApp(appName string, bytes uint64, packets uint64) {
+// RecordApp updates the top applications counter with per-snapshot deltas.
+func (a *Aggregator) RecordApp(appName string, deltaBytes uint64, deltaPkts uint64, dir string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	now := time.Now()
 	e := a.topApps[appName]
 	if e == nil {
-		e = &TopEntry{Key: appName}
+		e = &TopEntry{Key: appName, FirstSeen: now}
 		a.topApps[appName] = e
 	}
-	e.Bytes += bytes
-	e.Packets += packets
+	e.Bytes += deltaBytes
+	e.Packets += deltaPkts
+	switch dir {
+	case "outbound":
+		e.BytesOut += deltaBytes
+	case "inbound":
+		e.BytesIn += deltaBytes
+	default:
+		e.BytesIn += deltaBytes / 2
+		e.BytesOut += deltaBytes - deltaBytes/2
+	}
 	e.Sessions++
-	e.LastSeen = time.Now()
+	e.LastSeen = now
 }
 
-// RecordConnection updates the top connections counter.
-func (a *Aggregator) RecordConnection(connKey string, bytes uint64, packets uint64) {
+// RecordConnection updates the top connections counter with per-snapshot deltas.
+func (a *Aggregator) RecordConnection(connKey string, deltaBytes uint64, deltaPkts uint64, dir string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	now := time.Now()
 	e := a.topConnections[connKey]
 	if e == nil {
-		e = &TopEntry{Key: connKey}
+		e = &TopEntry{Key: connKey, FirstSeen: now}
 		a.topConnections[connKey] = e
 	}
-	e.Bytes += bytes
-	e.Packets += packets
+	e.Bytes += deltaBytes
+	e.Packets += deltaPkts
+	switch dir {
+	case "outbound":
+		e.BytesOut += deltaBytes
+	case "inbound":
+		e.BytesIn += deltaBytes
+	default:
+		e.BytesIn += deltaBytes / 2
+		e.BytesOut += deltaBytes - deltaBytes/2
+	}
 	e.Sessions++
-	e.LastSeen = time.Now()
+	e.LastSeen = now
 }
 
 // RecordUser updates the online users table.
