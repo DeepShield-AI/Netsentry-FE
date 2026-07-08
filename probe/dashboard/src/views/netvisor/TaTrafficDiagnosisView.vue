@@ -39,13 +39,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 const tabs = [
   { key: 'user-traffic', label: '用户流量' },
   { key: 'target-traffic', label: '目标流量' },
   { key: 'settings', label: '设置' },
 ]
 const activeTab = ref('user-traffic')
+const bwData = ref<any>(null)
+let timer: ReturnType<typeof setInterval>|null = null
+async function fetchBw() {
+  try {
+    const r = await fetch('/traffic/bandwidth')
+    if (!r.ok) return
+    bwData.value = await r.json()
+  } catch(e) {}
+}
+onMounted(() => { fetchBw(); timer = setInterval(fetchBw, 5000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>

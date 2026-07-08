@@ -35,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 const tabs = [
   { key: 'source-ip', label: '访问源IP' },
   { key: 'request-trend', label: '请求趋势' },
@@ -43,6 +43,18 @@ const tabs = [
   { key: 'session-log', label: '会话日志' },
 ]
 const activeTab = ref('source-ip')
+const domainProfiles = ref<any[]>([])
+let timer: ReturnType<typeof setInterval>|null = null
+async function fetchDomainData() {
+  try {
+    const r = await fetch('/traffic/domain-profile?limit=20')
+    if (!r.ok) return
+    const d = await r.json()
+    domainProfiles.value = d.items || []
+  } catch(e) {}
+}
+onMounted(() => { fetchDomainData(); timer = setInterval(fetchDomainData, 10000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>

@@ -71,7 +71,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 const tabs = [
   { key: 'app-rank', label: '应用排行' },
   { key: 'visited-domain', label: '访问域名' },
@@ -87,6 +87,18 @@ const tabs = [
   { key: 'access-relation', label: '访问关系' },
 ]
 const activeTab = ref('app-rank')
+const ipProfiles = ref<any[]>([])
+let timer: ReturnType<typeof setInterval>|null = null
+async function fetchIPData() {
+  try {
+    const r = await fetch('/traffic/ip-profile?limit=20')
+    if (!r.ok) return
+    const d = await r.json()
+    ipProfiles.value = d.items || []
+  } catch(e) {}
+}
+onMounted(() => { fetchIPData(); timer = setInterval(fetchIPData, 10000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>
