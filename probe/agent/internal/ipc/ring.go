@@ -141,6 +141,12 @@ func (r *Ring) DropCount() uint64 {
 // the new read_idx. Callers must copy or fully consume in-place.
 func (r *Ring) Pop() ([]byte, bool) {
 	w := atomic.LoadUint64(writeIdxPtr(r.mmap)) // Acquire
+	if w < r.localRead {
+		// Producer reset — resync.
+		r.localRead = w
+		atomic.StoreUint64(readIdxPtr(r.mmap), w)
+		return nil, false
+	}
 	if w == r.localRead {
 		return nil, false
 	}
@@ -187,6 +193,15 @@ func (r *Ring) PopBatch(out [][]byte) int {
 		return 0
 	}
 	w := atomic.LoadUint64(writeIdxPtr(r.mmap)) // Acquire
+	// Detect producer reset: if write_idx wrapped behind our read cursor,
+	// the capture process restarted and re-initialized the ring. Fast-forward
+	// our read pointer to the current write head (lose in-flight frames but
+	// recover automatically without requiring an agent restart).
+	if w < r.localRead {
+		r.localRead = w
+		atomic.StoreUint64(readIdxPtr(r.mmap), w)
+		return 0
+	}
 	avail := w - r.localRead
 	if avail == 0 {
 		return 0
