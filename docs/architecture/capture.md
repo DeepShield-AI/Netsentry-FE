@@ -2,15 +2,20 @@
 
 **Rust 高性能抓包 sidecar，运行在每个探针节点。**
 
+> 状态：截至 2026-07-08，已完成 capture/agent 深度优化 Phase 1–6：Wire v5 安全字段、eBPF Pre-Filter 占位代码、Agent-Embedded Capture FFI 接口等。当前生产路径仍为 AF_PACKET v3 → SHM SPSC ring → Go agent。
+
 ## 职责
 
-- 通过 **AF_XDP** 或 **AF_PACKET v3** 从内核读取数据包（M1 用 AF_PACKET，M2 切 AF_XDP）
+- 通过 **AF_PACKET v3** 从内核读取数据包；AF_XDP 后端已抽象占位（默认回退到 AF_PACKET）
 - L2-L4 解析（链路层 / IP / TCP / UDP / ICMP）
 - 流哈希 + 一致性绑核（同一五元组永远落同一 core）
-- **eBPF (aya)** 程序：BPF 过滤 + socket trace 做进程归属
+- **Wire v5 IPC**：FlowSnapshot 中直接携带 JA3/JA3S/DNS answers/HTTP method/status/TLS cert SHA1/TLS version 等安全字段
+- **eBPF (aya)** 预过滤占位代码：`flow_filter.bpf.c` + `FlowFilter` controller，支持 XDP/TC 挂载；默认未启用
+- **Agent-Embedded Capture FFI**：`--features embedded` 编译为静态库，`probe/agent/internal/embedded/` 提供 cgo 回调接口，保留零 IPC 终极路径
 - 通过 **shared memory ring** 把结构化数据吐给 `netsentry-agent` (Go)
 
-**不做**：L7 协议解析、告警匹配、持久化——这些由 Go agent 承担（见 ADR-003）。
+**不做**：完整 L7 会话重组、告警匹配、持久化——这些由 Go agent 承担（见 ADR-003）。
+**新增职责（Phase 2）**：在流表 drain 阶段提取 JA3/JA3S、DNS answers、HTTP method/status、TLS cert SHA1/version，并通过 Wire v5 FlowSnapshot 直接传给 agent，使 `parse_level: 0` 仍具备安全检测能力。
 
 ## 编译
 
@@ -30,22 +35,34 @@ cargo build --release
 | 模块 | 文件 | 内容 |
 |---|---|---|
 | 抓包内核接口 | `src/afpacket/mod.rs` | TPACKET_V3 mmap ring + FANOUT + 块/帧 RAII 迭代 |
+| 包源抽象 | `src/source/mod.rs` | `PacketSource` trait，预留 AF_XDP 切换点 |
 | L2-L4 解析 | `src/parser/mod.rs` | 零拷贝手写解析（ETH+VLAN+v4/v6+TCP/UDP/ICMP）+ FNV 流哈希 |
-| 流表 | `src/flow/mod.rs` | per-core hashbrown，惰性淘汰，drain 快照 |
+| 流表 | `src/flow/mod.rs` | per-core hashbrown，惰性淘汰，drain 快照；v5 安全字段提取 |
 | nDPI 协议识别 | `src/ndpi/` | nDPI 4.12 FFI 调用，300+ 应用层协议分类 + 风险检测 |
-| IPC | `src/ipc/{ring,wire}.rs` | mmap SHM SPSC ring + 三种 frame（Packet/FlowSnapshot/Heartbeat） |
+| IPC | `src/ipc/{ring,wire}.rs` | mmap SHM SPSC ring + 三种 frame（Packet/FlowSnapshot/Heartbeat）；Wire v5 + ColumnBatch 占位 |
+| eBPF 预过滤 | `src/ebpf/` | XDP/TC `flow_filter.bpf.c` + `FlowFilter` controller； graceful fallback |
 | 全流量 PCAP | `src/storage/` | PCAP 段文件写入 + .idx 偏移索引 + janitor 回收 |
-| Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 ring + 写 IPC |
+| Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 ring + 写 IPC + v5 字段填充 |
+| FFI（Phase 6） | `src/ffi.rs`、`include/netsentry_capture.h` | C ABI exports：`init`/`register_callbacks`/`start`/`stop` |
 | 控制面 | `src/main.rs` | tokio runtime + signal + 周期日志 + Prometheus exporter |
 | 配置 | `src/config.rs` | toml 加载 + 校验（运行时由 start.sh 从 config.yaml 生成） |
 | 指标 | `src/metrics.rs` | 原子计数 + Prometheus exposition |
+
+### 已就位但未默认启用
+
+| 项 | 文件 | 说明 |
+|---|---|---|
+| Wire v5 安全字段 | `src/ipc/wire.rs`、`src/flow/mod.rs`、`src/worker.rs` | 已在生产路径稳定运行 |
+| eBPF 预过滤 | `src/ebpf/flow_filter.bpf.c`、`src/ebpf/mod.rs` | 代码完整，默认未挂载；挂载失败自动回退 |
+| Agent-Embedded FFI | `src/ffi.rs`、`include/netsentry_capture.h`、`Cargo.toml[lib]` | 编译为静态库后由 cgo 调用，单进程零 IPC |
+| ColumnBatch 列式 IPC | `src/ipc/wire.rs` | frame 类型与 header 定义就位 |
 
 ### 待 M2
 
 | 项 | 文件 |
 |---|---|
-| AF_XDP 后端 | `src/xdp/mod.rs`（占位） |
-| eBPF socket trace 做 PID 归属 | `src/ebpf/mod.rs`（占位） |
+| AF_XDP 后端切主路径 | `src/source/mod.rs`（已抽象）、`src/xdp/`（占位） |
+| eBPF socket trace 做 PID 归属 | `src/ebpf/mod.rs`（已有预过滤，待扩展 socket trace） |
 | 控制 socket（运行时 reload） | `src/main.rs::control_socket` |
 | BPF filter 编译 | parser/ |
 
@@ -115,13 +132,32 @@ cargo test
 
 10G 64B 小包 = 14.88 Mpps，**2-3 个核能扛**；标准混合流量 1-2 个核足够。
 
-### IPC Wire 格式 v4
+### IPC Wire 格式 v5
 
 | Frame 类型 | 用途 |
 |---|---|
 | Packet | 原始帧（snaplen 截断）+ L2/L3/L4 元数据（MAC/IP/port/proto/flags）|
-| FlowSnapshot | 流终结快照：五元组 + nDPI 分类 + risk bits + L2 字段 + Host |
+| FlowSnapshot | 流终结快照：五元组 + nDPI 分类 + risk bits + L2 字段 + Host + **JA3/JA3S/DNS answers/HTTP method/status/TLS cert SHA1/TLS version** |
 | Heartbeat | 每秒心跳：per-worker rx/ipc/drops 计数 + 进程健康 |
+| ColumnBatch | 列式批量帧（占位）：SIMD 友好布局，单 header 多行 |
+
+#### v5 FlowSnapshot 安全字段
+
+```rust
+FlowSnapshotV5 {
+    // ... v4 字段 ...
+    ja3_hash: [u8; 16],        // MD5 of JA3 client fingerprint
+    ja3s_hash: [u8; 16],       // MD5 of JA3S server fingerprint
+    dns_answers: [u8; 64],     // 最多 4 个 IPv4/IPv6 answer IPs
+    dns_answer_count: u8,
+    http_method: u8,           // 0=unknown, 1=GET, 2=POST, ...
+    http_status: u16,          // HTTP response status code
+    tls_cert_sha1: [u8; 20],   // first cert SHA1 (TLS 1.2)
+    tls_version: u16,          // 0x0303=TLS1.2, 0x0304=TLS1.3
+}
+```
+
+Agent 端 `DecodeFlowSnapshot` 按 `FrameHeader.Version` 兼容解析 v1–v5。
 
 ## 调优
 
@@ -138,7 +174,8 @@ cargo test
 |---|---|---|
 | **M1** ✅ | AF_PACKET v3 + mmap + 多核 fanout + SHM IPC + nDPI | 10 Gbps 稳定 |
 | **M1.5** ✅ | Wire v4（L2 字段）、全流量 PCAP 存储 + .idx 索引 | 10 Gbps + 全量取证 |
-| M2 | AF_XDP 后端可选；eBPF socket trace 做 PID 归属 | 10 Gbps + 更少 CPU |
+| **Deep Opt P1–P6** ✅ | Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch / Embedded FFI | 10–40 Gbps 演进 |
+| M2 | AF_XDP 后端可选；eBPF socket trace 做 PID 归属；启用 ColumnBatch | 10 Gbps + 更少 CPU |
 | M3 | SIMD 解析 + cache-line 优化 | 单机峰值 25 Gbps |
 
 更高速率：见 `docs/ROADMAP.md` 多探针横向扩展方案。

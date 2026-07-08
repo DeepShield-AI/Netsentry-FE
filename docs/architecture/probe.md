@@ -1,13 +1,13 @@
 # probe/
 
-**NetSentry 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态。
+**NetSentry 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态，已完成 capture/agent 深度优化 Phase 1–6。
 
 ## 组件
 
 | 进程 | 语言 | 路径 | 端口 | 状态 |
 |---|---|---|---|---|
-| `netsentry-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（AF_PACKET v3 + nDPI） |
-| `netsentry-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（NetSentry 网络智能哨兵 + 130+ 视图组件） |
+| `netsentry-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（AF_PACKET v3 + nDPI + Wire v5 + eBPF 占位 FFI） |
+| `netsentry-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（Shared-Nothing Pipeline + WAL Store + SHM 自动恢复 + 130+ 视图组件） |
 | `netsentry-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 健康持久化 + 自动重启） |
 | shared | Go | `shared/` | — | 公共库：统一配置加载 + 日志轮转 |
 | dashboard | Vue 3 | `dashboard/` | 由 agent 在 `/ui/` 托管 | ✅ 可运行 |
@@ -20,8 +20,8 @@
 ## 数据流
 
 ```
-NIC → capture (AF_PACKET v3 + nDPI 4.12, L2-L4) → SHM ring → agent
-        → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → ClickHouse（可选；不可用则 Noop 内存 store）
+NIC → capture (AF_PACKET v3 + nDPI 4.12, L2-L4 + Wire v5 安全字段) → SHM ring → agent
+        → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → WAL Store → ClickHouse（可选；不可用则本地降级）
         → 全流量 PCAP 落盘（段轮转 + .idx 偏移索引）
         → NetSentry 网络智能哨兵（16 工具）→ DeepShield 大模型（统一推理）
         → Uplink（WAL 断线重传 + 配置同步 + Token 定价心跳）
@@ -35,6 +35,23 @@ watchdog（独立进程）→ 监控 capture/agent 存活
         → 刮取 agent /stats 数据 → 写入 ClickHouse probe_health 表
         → 系统资源采集（CPU/内存/磁盘/网卡）
 ```
+
+## 深度优化 Phase 1–6
+
+| Phase | 名称 | 关键改动 | 状态 |
+|---|---|---|---|
+| Phase 1 | Shared-Nothing Pipeline | 每 SHM pump 一个 `IsolatedHandler`，本地缓冲 flow 快照，批量 flush 到共享 Dispatcher | ✅ 已运行 |
+| Phase 2 | Wire v5 结构化提取 | FlowSnapshot 携带 JA3/JA3S/DNS answers/HTTP method/status/TLS cert/version | ✅ 已运行 |
+| Phase 3 | eBPF Pre-Filter | XDP/TC + BPF map 内核态对已分类流计数，默认未启用 | ✅ 代码就位 |
+| Phase 4 | WAL Tiered Store | mmap 追加 WAL segment，异步批量 flush 到 ClickHouse | ✅ 已运行 |
+| Phase 5 | Column-Oriented Batch IPC | 列式 batch frame 类型定义，SIMD 友好 | ✅ 格式就位 |
+| Phase 6 | Agent-Embedded Capture | cgo + Rust FFI 静态库接口，零 IPC 终极路径 | ✅ FFI 就位 |
+
+## 运行期可靠性
+
+- **Wire v5 兼容**：Go agent 已支持最高 v5，自动向后兼容 v1–v4。
+- **低流量 flush**：`IsolatedHandler` 在缓冲 < 16 条时逐帧检查 2 ms 超时，保证低流量实时性。
+- **Capture 重启自愈**：SHM ring 消费者在检测到 capture 重置 `write_idx` 后，自动把 `read_idx` 同步到当前写位置，无需重启 agent。
 
 ## 日志
 

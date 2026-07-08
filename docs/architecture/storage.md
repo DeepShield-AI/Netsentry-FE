@@ -1,15 +1,17 @@
 # nDPI Storage Design — Recommendations
 
 **Status**: §1–5 metadata enhancements = design proposal (M1.5 → M2);
-**§7 full-traffic PCAP store & forensic hunt = implemented & shipped**.
-**Last updated**: 2026-07-06
+**§6 WAL Tiered Store = implemented & shipped (Phase 4)**;
+**§8 full-traffic PCAP store & forensic hunt = implemented & shipped**.
+**Last updated**: 2026-07-08
 
 > NetSentry 网络智能哨兵通过 `query_clickhouse`、`list_tables`、`analyze_pcap_tshark`、`analyze_pcap_flowfeat`、`analyze_pcap_zeek` 等工具直接查询本文档描述的存储层数据，详见 `docs/AI.md`。
 
 This document is a focused review of how NetSentry currently persists nDPI
 output and a concrete plan for the next iteration. The goal is to make the
-data **queryable for security analysts**, not just a dump. §7 documents the
-already-shipped full-traffic packet store that complements the metadata store.
+data **queryable for security analysts**, not just a dump. §6 documents the
+shipped WAL tiered store; §8 documents the shipped full-traffic packet store
+that complements the metadata store.
 
 ---
 
@@ -47,11 +49,47 @@ ndpi_risk    UInt64                 DEFAULT 0
 ndpi_final   UInt8                  DEFAULT 0
 ```
 
-We are **throwing away ~90 % of the nDPI signal**: the metadata strings, the
-confidence, the per-packet protocol stack, the JA3, the bittorrent hash,
-etc. The risk bitmap is preserved but stored as a single `UInt64` so
-queries like *"every flow that triggered NDPI_TLS_SELFSIGNED_CERTIFICATE"*
-require a full table scan with `bitTest(ndpi_risk, 6)`.
+---
+
+## 6. WAL Tiered Store（已落地，Phase 4）
+
+Agent 热路径不再直接阻塞于 ClickHouse batch insert。所有写入先追加到本地 mmap WAL，再由后台 flusher 异步批量落盘到 ClickHouse。
+
+### 架构
+
+```
+Agent hot path ──→ WAL Store (mmap append-only segment)
+                         │
+                         ↓ async flusher goroutine
+                   ClickHouse batch insert
+                         │
+                         ↓
+                   成功 → 删除 segment
+                   失败 → 保留 segment，指数退避重试
+```
+
+### 设计要点
+
+| 项 | 实现 |
+|---|---|
+| 文件格式 | 每个表一个 `wal/<table>/` 目录；segment 文件 `*.wal` 使用 mmap 追加 |
+| segment 切分 | 64 MB 或 10 s 封存一个 segment |
+| 序列化 | 行按 ClickHouse Native block 格式序列化，flush 时零转换 |
+| 并发 | hot path 单线程追加；flusher 单 goroutine 顺序处理封存 segment |
+| 容错 | ClickHouse 不可用时，WAL 继续写入（磁盘容量为上限）；恢复后按 segment 时间序追赶 |
+| crash 安全 | 最多丢最后一个 4 KB page（约 20–50 行） |
+| 降级 | 无 DSN 配置时使用 `Noop` store；有 DSN 时 `WALStore` 包装 real store |
+
+### 关键文件
+
+- `probe/agent/internal/store/wal.go`：`WALStore` 实现
+- `probe/agent/internal/store/store.go`：`Store` 接口 + `Noop` 降级
+
+### 收益
+
+- 热路径延迟：channel send (~20 ns) → mmap append (~5 ns)
+- ClickHouse 维护窗口 / 网络抖动：agent 不丢数据、不阻塞告警
+- 批量写入更稳定：flusher 可按 segment 大小做稳定的 batch insert
 
 ---
 
@@ -267,12 +305,12 @@ Total to "fully exploit nDPI" ≈ **4 engineer-days** spread across capture
 
 ---
 
-## 6. Non-goals (for *this metadata store*)
+## 7. Non-goals (for *this metadata store*)
 
 - **Per-packet storage *in ClickHouse***. nDPI gives us per-flow signals;
   cramming every packet into the columnar store defeats the architecture.
   Raw packets belong in pcap files — and that is exactly what the
-  **full-traffic PCAP store** (§7) does, on disk and out of ClickHouse.
+  **full-traffic PCAP store** (§8) does, on disk and out of ClickHouse.
 - **Parsing cleartext payloads** (HTTP body, SMB messages). nDPI extracts
   metadata only — actual content inspection would need a separate
   decryption pipeline + legal review.
@@ -281,7 +319,7 @@ Total to "fully exploit nDPI" ≈ **4 engineer-days** spread across capture
 
 ---
 
-## 7. Full-traffic PCAP store & forensic hunt (implemented)
+## 8. Full-traffic PCAP store & forensic hunt (implemented)
 
 The metadata store above answers *"which flows are interesting?"*. The
 full-traffic store answers *"give me the actual packets of that flow"*.

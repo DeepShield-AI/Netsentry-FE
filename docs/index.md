@@ -40,10 +40,11 @@
 
 ## 项目概览
 
-**NetSentry** 是一个面向 10 Gbps 国产化商业 NDR（网络检测与响应）产品，具备：
+**NetSentry** 是一个面向 10 Gbps 国产化商业 NDR（网络检测与响应）产品，已完成 capture/agent 深度优化 Phase 1–6，具备：
 
-- **高性能抓包**：Rust AF_PACKET v3 + nDPI 协议识别
+- **高性能抓包**：Rust AF_PACKET v3 + nDPI 协议识别 + Wire v5 安全字段前置
 - **全流量存储**：PCAP 段文件 + .idx 偏移索引 + 多机联邦提取
+- **WAL 分层存储**：mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse
 - **实时分析**：L7 协议解析、告警引擎、异常检测、威胁情报匹配
 - **因果链分析**：攻击链路自动关联，横向移动检测
 - **NetSentry 网络智能哨兵**：16 工具 + LLM Function Calling，统一连接 DeepShield 大模型，SSE 流式输出，Token 审计计费
@@ -56,13 +57,15 @@
 ## 架构总览
 
 ```
-NIC → capture (Rust, AF_PACKET v3 + nDPI 4.12) → SHM ring → agent (Go)
-       → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → ClickHouse
+NIC → capture (Rust, AF_PACKET v3 + nDPI 4.12 + Wire v5 安全字段) → SHM ring → agent (Go)
+       → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → WAL Store → ClickHouse
        → 全流量 PCAP 落盘（段轮转 + .idx 偏移索引）
        → NetSentry 网络智能哨兵 (16 工具) → DeepShield 大模型
        → Uplink（WAL 断线重传 + 配置/定价心跳）
        → HTTP API (:7080) → Dashboard (/ui/, 130+ 组件)
 
+capture 侧：AF_PACKET v3 + eBPF Pre-Filter 占位代码 + Agent-Embedded Capture FFI 接口
+agent 侧：Shared-Nothing per-pump pipeline + SHM ring 自动恢复（capture 重启自愈）
 watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
 ```
 
@@ -70,8 +73,8 @@ watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
 
 | 组件 | 端口 | 职责 |
 |------|------|------|
-| `netsentry-capture` | SHM IPC | 高速抓包 + nDPI + PCAP 写盘 |
-| `netsentry-agent` | `:7080` | L7 解析 + 告警 + NetSentry 网络智能哨兵 + ClickHouse + REST API + Dashboard |
+| `netsentry-capture` | SHM IPC | 高速抓包 + nDPI + Wire v5 安全字段 + eBPF 占位 + Embedded FFI + PCAP 写盘 |
+| `netsentry-agent` | `:7080` | Shared-Nothing Pipeline + WAL Store + SHM 自动恢复 + L7 解析 + 告警 + NetSentry 网络智能哨兵 + ClickHouse + REST API + Dashboard |
 | `netsentry-watchdog` | `:7090` | 进程监控 + 自动重启 + 健康持久化 |
 
 ## 文档结构

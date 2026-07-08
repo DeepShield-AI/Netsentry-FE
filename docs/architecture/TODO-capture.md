@@ -1,6 +1,6 @@
 # Capture & Agent 深度优化路线图
 
-> 状态截止 2026-07-08。Phase 1–5 结构已实现并提交。
+> 状态截止 2026-07-08。Phase 1–6 已全部实现并提交；运行期兼容性 bug 已修复。
 
 ## 已完成（本轮）
 
@@ -19,6 +19,8 @@
 | Phase 4 | WAL Store (mmap append-only + async flusher) | `0c1a0681` |
 | Phase 5 | Column-Oriented Batch IPC (ColumnBatch frame type) | `0c1a0681` |
 | Phase 6 | Agent-Embedded Capture (cgo + Rust FFI, zero IPC) | `dddd02a0` |
+| Fix-1 | WireVersionCurrent bump 4→5 + IsolatedHandler low-rate flush | `95b2a89c` |
+| Fix-2 | SHM ring auto-recovery on capture restart (producer reset detection) | `873db094` |
 
 ---
 
@@ -38,14 +40,19 @@ pump[4] → dispatcher[4] → localBuf[4] ─┘
 
 ### 实现要点
 
-- 每个 pump 创建独立 `Dispatcher` 实例（自己的 ipIntern map、stats、session slice）
-- 热路径 **零锁零 atomic**：纯本地内存追加
-- 每 N ms 或 buffer 满时，swap 给 merge goroutine（单次指针交换）
-- merge goroutine 负责：
-  - cache Ring.Push（仍是 atomic，但单 writer）
-  - store batcher.push（单 writer → channel 无争抢）
-  - 全局 stats 汇总（一次性 Add）
+- 每个 SHM pump 通过 `HandlerFactory` 创建独立的 `IsolatedHandler`
+- `IsolatedHandler` 本地缓冲 flow 快照：`flowBuf []FlowSnapshotFrame`
+- 触发 flush 条件：
+  - 缓冲达到 `maxBufSize = 256`
+  - 距离上次 flush 超过 `flushEvery = 2 ms`（缓冲 < 16 时逐帧检查，避免低流量滞留）
+  - 心跳事件调用 `OnHeartbeat` 时兜底 flush
+- `flushFlows()` 一次性调用共享 `Dispatcher.OnFlowSnapshot`，将每 flow 的锁竞争转化为每 256 flow 一次
 - dashboard 数据新鲜度从 "实时" 变为 "~1-5ms"（可接受）
+
+### 关键文件
+
+- `probe/agent/internal/pipeline/isolated.go`：`IsolatedHandler` + `HandlerPool`
+- `probe/agent/internal/ipc/reader.go`：`SetHandlerFactory` 支持 per-pump handler
 
 ### 预估收益
 
@@ -64,26 +71,29 @@ pump[4] → dispatcher[4] → localBuf[4] ─┘
 
 ```rust
 struct FlowSnapshotV5 {
-    // ...existing v4 fields...
-    ja3_hash: [u8; 16],                    // nDPI 已内部计算
-    ja3s_hash: [u8; 16],                   // server hello 指纹
-    dns_answers: [u8; 64],                 // 最多 4 个 IPv4/IPv6 answer
+    // ...existing v4 fields (186 bytes)...
+    ja3_hash: [u8; 16],          // JA3 client fingerprint (MD5)
+    ja3s_hash: [u8; 16],         // JA3S server fingerprint (MD5)
+    dns_answers: [u8; 64],        // 最多 4 个 IPv4/IPv6 answer IPs
     dns_answer_count: u8,
-    http_method: u8,                       // 0=unknown, 1=GET, 2=POST, ...
-    http_status: u16,                      // 0 if not HTTP response
-    http_path_len: u16,                    // path 长度（bytes in payload）
-    tls_cert_sha1: [u8; 20],              // 首证书指纹（TLS 1.2 only）
-    tls_version: u16,                      // 0x0303 = TLS 1.2, 0x0304 = 1.3
+    http_method: u8,              // 0=unknown, 1=GET, 2=POST, ...
+    http_status: u16,             // 0 if not HTTP response
+    tls_cert_sha1: [u8; 20],     // 首证书指纹（TLS 1.2 only）
+    tls_version: u16,             // 0x0303 = TLS 1.2, 0x0304 = 1.3
+    // padding to 4-byte alignment
 }
 ```
 
+v4 payload 大小 210 字节，v5 payload 大小 **332 字节**（含 2 字节对齐填充后 Wire 实际发送 334 字节）。
+
 ### 实现步骤
 
-1. `src/ndpi_ffi.rs`: 通过 `ndpi_flow_get_ja3_*()` / `ndpi_detected_protocol_*()` 提取字段
-2. `src/ipc/wire.rs`: 扩展 FlowSnapshot 序列化（保持向后兼容 — version 字段判断）
-3. `src/flow_table.rs`: 在 flow 终结时填充 v5 字段
-4. Agent `ipc/decode.go`: 解析 v5 字段，直接填入 model.Flow
-5. Agent 在 `parse_level: 0` 下直接使用 FlowSnapshot 的 JA3/DNS/HTTP 字段
+1. `src/ndpi/detector.rs` / `src/ndpi/mod.rs`: nDPI FFI 调用与 stub 兼容
+2. `src/ipc/wire.rs`: `VERSION: u16 = 5`，扩展 `FlowSnapshotEntry` 序列化/反序列化，保持向后兼容
+3. `src/flow/mod.rs`: `FlowStats` / `FlowSnapshot` 增加 v5 字段；手动实现 `Default`
+4. `src/worker.rs`: 在 flow 终结 / drain 时填充 v5 字段
+5. Agent `internal/ipc/wire.go`: 更新 `FlowSnapshotFrame` 结构体、`DecodeFlowSnapshot`、size constants，支持 v1–v5 兼容
+6. Agent `internal/pipeline/dispatcher.go`: 使用 v5 字段填充告警与 store
 
 ### 预估收益
 
@@ -187,9 +197,34 @@ Agent hot path → WAL (mmap append-only, ~5ns/row)
 
 ### 方案
 
-- `go build -buildmode=c-shared` → `libnetsentry_agent.so`
-- capture `dlopen()` → 注册 `on_packet` / `on_flow` 回调
+与最初设想的「Rust dlopen Go shared lib」相反，实际实现的是 **Go agent 通过 cgo 加载 Rust staticlib**：
+
+- Rust capture 以 `crate-type = ["rlib", "staticlib"]` 编译为 `libnetsentry_capture.a`
+- Go 通过 `//go:build embedded_capture` 编译 `probe/agent/internal/embedded/`，注册 cgo 回调
+- Rust worker 线程直接调用 Go 回调函数指针：`on_packet` / `on_flow` / `on_heartbeat`
 - 同进程、同线程调用，零 cache-line ping-pong
+
+### 关键文件
+
+| 角色 | 文件 | 说明 |
+|---|---|---|
+| Go cgo 桥 | `probe/agent/internal/embedded/ffi.go` | `CaptureEngine` + `Init`/`RegisterCallbacks`/`Start`/`Stop` |
+| Go 回调 | `probe/agent/internal/embedded/callbacks.go` | `//export` 函数，将 Rust 数据转给 `ipc.Handler` |
+| C 头 | `probe/capture/include/netsentry_capture.h` | 公共 FFI 接口：handle、callback 类型、API |
+| Rust FFI | `probe/capture/src/ffi.rs` | `#[no_mangle]` exports + 内部 invoke 函数 |
+| 条件编译 | `probe/capture/Cargo.toml` / `src/lib.rs` | `embedded` feature 启用 staticlib + `pub mod ffi` |
+
+### 构建（非默认）
+
+```bash
+# Rust staticlib
+cd probe/capture
+cargo build --release --features embedded
+
+# Go agent with embedded capture
+cd probe/agent
+go build -tags embedded_capture -o ../../.run/agent ./cmd/agent
+```
 
 ### 权衡
 
@@ -202,20 +237,19 @@ Agent hot path → WAL (mmap append-only, ~5ns/row)
 
 ---
 
-## 优先级与时间线
+## 优先级与时间线（2026-07-08 已更新）
 
 ```
-NOW ────────── Phase 1 (Shared-Nothing) ──→ 1-2 天
-              ↓
-NEXT ─────── Phase 2 (Wire v5 结构化) ───→ 3-5 天 (需要 Rust)
-              ↓
-M2 ────────── Phase 3 (eBPF Pre-Filter) ──→ 1-2 周
-              ↓
-PRE-PROD ──── Phase 4 (WAL Store) ────────→ 3-5 天
-              ↓
-25G+ ──────── Phase 5 (列式 IPC) ─────────→ 1 周
-              ↓
-40G+ ──────── Phase 6 (Agent 内嵌) ───────→ 2 周
+DONE ─── Phase 1 (Shared-Nothing) ──→ 0c1a0681
+DONE ─── Phase 2 (Wire v5 结构化) ──→ 0c1a0681
+DONE ─── Phase 3 (eBPF Pre-Filter) ──→ 0c1a0681
+DONE ─── Phase 4 (WAL Store) ────────→ 0c1a0681
+DONE ─── Phase 5 (列式 IPC) ─────────→ 0c1a0681
+DONE ─── Phase 6 (Agent 内嵌) ───────→ dddd02a0
+DONE ─── 运行期修复（Wire v5 兼容 + 低流量 flush + 重启自愈）──→ 95b2a89c, 873db094
+
+NEXT ─── M2 启用 eBPF Pre-Filter + ColumnBatch 生产化
+NEXT ─── 根据实测数据决定是否切 Phase 6 Embedded Capture 为默认
 ```
 
 ---
@@ -228,3 +262,4 @@ PRE-PROD ──── Phase 4 (WAL Store) ────────→ 3-5 天
 | Phase 1 完成 | 50-80 Mpps / ~150 Gbps | 5 核 |
 | Phase 2 完成 | 80-120 Mpps / ~200 Gbps | 3 核 |
 | Phase 3 完成 | 100+ Mpps / 线速 | 0.5 核 |
+| Phase 4–6 就位 | 生产路径仍是 SHM + WAL；Embedded 路径待实测 | — |

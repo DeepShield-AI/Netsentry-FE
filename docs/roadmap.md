@@ -2,10 +2,11 @@
 
 **目标**：10 Gbps 国产化商业 NDR 产品，18 个月内 GA。
 
-> **进度标注（2026-06-30）**：勾选项 = 已实现可运行。注意实际落地顺序与原计划有偏差：
+> **进度标注（2026-07-08）**：勾选项 = 已实现可运行。注意实际落地顺序与原计划有偏差：
 > 单探针纵切（capture + agent + 本地仪表盘）已超额完成，其中**部分原定 M2 的 capture 能力
-> （L2-L4 解析、per-core 流表、SHM IPC）已提前在 M1 落地**；M1/M2 的集中管控线
-> （Manager / Console 多租户 / gRPC）尚未启动。详见 `../STATUS.md`。
+> （L2-L4 解析、per-core 流表、SHM IPC）已提前在 M1 落地**。
+> **capture/agent 深度优化 Phase 1–6（Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch / Embedded Capture FFI）已全部实现并提交**。
+> M1/M2 的集中管控线（Manager / Console 多租户 / gRPC）尚未启动。详见 `../STATUS.md`。
 
 ---
 
@@ -39,6 +40,10 @@
 - [x] JA3/JA4 TLS 指纹提取
 - [x] Uplink 数据上传（WAL 断线重传 + 配置同步）
 - [x] 告警规则持久化（rule_store + SQLite）
+- [x] **Shared-Nothing per-pump pipeline（Phase 1）**
+- [x] **WAL Tiered Store（Phase 4）**
+- [x] **Wire v5 安全字段 + v1–v5 兼容解析（Phase 2 + 运行期修复）**
+- [x] **SHM ring capture 重启自动恢复**
 - [ ] gRPC API 给 Manager
 
 ### Manager (Go)
@@ -71,8 +76,10 @@
 - [x] 多核 fanout + 流哈希一致性绑核（PACKET_FANOUT_CPU + per-core worker）✅ 提前到 M1
 - [x] L2-L4 解析（零拷贝手写 ETH/VLAN/v4/v6/TCP/UDP/ICMP）✅ 提前到 M1
 - [x] 流表 per-core（hashbrown，惰性淘汰 + drain 快照）✅ 提前到 M1
-- [ ] eBPF socket trace 做进程归属 — `src/ebpf/` 占位（当前用 /proc）
+- [x] eBPF Pre-Filter 占位代码（XDP/TC + BPF map）✅ 提前到 M1/深度优化 Phase 3
+- [ ] eBPF socket trace 做进程归属 — `src/ebpf/` 待扩展 socket trace（当前用 /proc）
 - [x] shared memory ring IPC（mmap SHM SPSC ring）✅ 提前到 M1
+- [x] Agent-Embedded Capture FFI（cgo + Rust staticlib）✅ 提前到 M1/深度优化 Phase 6
 
 ### Probe Agent (Go)
 - [x] 切换到 Rust capture IPC 作为输入 ✅ 提前到 M1
@@ -84,6 +91,9 @@
 - [x] 因果链分析（causal 模块：linker + pattern + query）
 - [x] Uplink 上传层（WAL + tee store + config sync）
 - [x] PCAP 段索引 SQLite manifest store
+- [x] SHM ring 消费者自动恢复（capture 重启后自愈）
+- [x] Wire v5 FlowSnapshot 消费与 v1–v5 兼容解析
+- [x] Column-Oriented Batch IPC 占位（frame type / header 定义）
 
 ### Probe ML (Python)
 - [x] ML 推理 worker + gRPC client（Go 侧已实现）
