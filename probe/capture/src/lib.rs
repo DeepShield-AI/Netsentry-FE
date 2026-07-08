@@ -18,8 +18,3 @@ pub mod pcap;
 pub mod source;
 pub mod worker;
 pub mod xdp;
-
-/// Phase 6: C FFI exports for agent-embedded capture mode.
-/// Only compiled with `--features embedded` (staticlib).
-#[cfg(feature = "embedded")]
-pub mod ffi;

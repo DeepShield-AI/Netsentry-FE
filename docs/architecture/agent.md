@@ -81,7 +81,6 @@ internal/
   reassembly/     TCP 流重组
   correlate/      请求/响应会话关联
   pipeline/       捕获→解析→入库 主流水线（bounded chan + worker pool + IsolatedHandler 本地缓冲）
-  embedded/       Agent-Embedded Capture cgo FFI 桥（Phase 6，占位）
   alert/          告警引擎 + 限流 + rule_store (SQLite 持久化)
   anomaly/        时间窗异常检测（端口扫描探测 + 流量基线 spike）
   intel/          威胁情报匹配 + JA3/JA4 TLS 指纹

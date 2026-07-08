@@ -36,7 +36,7 @@ watchdog（独立进程）→ 监控 capture/agent 存活
         → 系统资源采集（CPU/内存/磁盘/网卡）
 ```
 
-## 深度优化 Phase 1–6
+## 深度优化 Phase 1–5
 
 | Phase | 名称 | 关键改动 | 状态 |
 |---|---|---|---|
@@ -45,7 +45,7 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 | Phase 3 | eBPF Pre-Filter | XDP/TC + BPF map 内核态对已分类流计数，默认未启用 | ✅ 代码就位 |
 | Phase 4 | WAL Tiered Store | mmap 追加 WAL segment，异步批量 flush 到 ClickHouse | ✅ 已运行 |
 | Phase 5 | Column-Oriented Batch IPC | 列式 batch frame 类型定义，SIMD 友好 | ✅ 格式就位 |
-| Phase 6 | Agent-Embedded Capture | cgo + Rust FFI 静态库接口，零 IPC 终极路径 | ✅ FFI 就位 |
+| ~~Phase 6~~ | ~~Agent-Embedded Capture~~ | 10G 下不值得，已删除 | ❌ 已移除 |
 
 ## 运行期可靠性
 

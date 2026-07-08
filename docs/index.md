@@ -64,7 +64,7 @@ NIC → capture (Rust, AF_PACKET v3 + nDPI 4.12 + Wire v5 安全字段) → SHM 
        → Uplink（WAL 断线重传 + 配置/定价心跳）
        → HTTP API (:7080) → Dashboard (/ui/, 130+ 组件)
 
-capture 侧：AF_PACKET v3 + eBPF Pre-Filter 占位代码 + Agent-Embedded Capture FFI 接口
+capture 侧：AF_PACKET v3 + eBPF Pre-Filter 占位代码
 agent 侧：Shared-Nothing per-pump pipeline + SHM ring 自动恢复（capture 重启自愈）
 watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
 ```
@@ -73,7 +73,7 @@ watchdog（独立进程）→ 进程监控 + 自动重启 + 健康持久化
 
 | 组件 | 端口 | 职责 |
 |------|------|------|
-| `netsentry-capture` | SHM IPC | 高速抓包 + nDPI + Wire v5 安全字段 + eBPF 占位 + Embedded FFI + PCAP 写盘 |
+| `netsentry-capture` | SHM IPC | 高速抓包 + nDPI + Wire v5 安全字段 + eBPF 占位 + PCAP 写盘 |
 | `netsentry-agent` | `:7080` | Shared-Nothing Pipeline + WAL Store + SHM 自动恢复 + L7 解析 + 告警 + NetSentry 网络智能哨兵 + ClickHouse + REST API + Dashboard |
 | `netsentry-watchdog` | `:7090` | 进程监控 + 自动重启 + 健康持久化 |
 

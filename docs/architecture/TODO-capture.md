@@ -1,6 +1,6 @@
 # Capture & Agent 深度优化路线图
 
-> 状态截止 2026-07-08。Phase 1–6 已全部实现并提交；运行期兼容性 bug 已修复。
+> 状态截止 2026-07-08。Phase 1–5 已全部实现并提交；Phase 6（Embedded FFI）已删除（10G 下不值得）；运行期兼容性 bug 已修复。
 
 ## 已完成（本轮）
 
@@ -18,7 +18,7 @@
 | Phase 3 | eBPF Pre-Filter (XDP flow_filter.bpf.c + FlowFilter controller) | `0c1a0681` |
 | Phase 4 | WAL Store (mmap append-only + async flusher) | `0c1a0681` |
 | Phase 5 | Column-Oriented Batch IPC (ColumnBatch frame type) | `0c1a0681` |
-| Phase 6 | Agent-Embedded Capture (cgo + Rust FFI, zero IPC) | `dddd02a0` |
+| ~~Phase 6~~ | ~~Agent-Embedded Capture~~ — 已删除（10G 下不值得） | — |
 | Fix-1 | WireVersionCurrent bump 4→5 + IsolatedHandler low-rate flush | `95b2a89c` |
 | Fix-2 | SHM ring auto-recovery on capture restart (producer reset detection) | `873db094` |
 
@@ -191,49 +191,12 @@ Agent hot path → WAL (mmap append-only, ~5ns/row)
 
 ---
 
-## Phase 6: Agent 内嵌 Capture（终极方案，40G+）
+## ~~Phase 6: Agent 内嵌 Capture~~（已删除）
 
-**目标：** 消除 IPC 开销（~30ns/pkt → ~2ns 函数调用）。
+**结论**：10G 场景下 SHM ring IPC ~30ns/pkt 远非瓶颈，Embedded Capture 引入的
+cgo/staticlib 构建复杂度和进程隔离丧失不值得。代码已于 2026-07-08 删除。
 
-### 方案
-
-与最初设想的「Rust dlopen Go shared lib」相反，实际实现的是 **Go agent 通过 cgo 加载 Rust staticlib**：
-
-- Rust capture 以 `crate-type = ["rlib", "staticlib"]` 编译为 `libnetsentry_capture.a`
-- Go 通过 `//go:build embedded_capture` 编译 `probe/agent/internal/embedded/`，注册 cgo 回调
-- Rust worker 线程直接调用 Go 回调函数指针：`on_packet` / `on_flow` / `on_heartbeat`
-- 同进程、同线程调用，零 cache-line ping-pong
-
-### 关键文件
-
-| 角色 | 文件 | 说明 |
-|---|---|---|
-| Go cgo 桥 | `probe/agent/internal/embedded/ffi.go` | `CaptureEngine` + `Init`/`RegisterCallbacks`/`Start`/`Stop` |
-| Go 回调 | `probe/agent/internal/embedded/callbacks.go` | `//export` 函数，将 Rust 数据转给 `ipc.Handler` |
-| C 头 | `probe/capture/include/netsentry_capture.h` | 公共 FFI 接口：handle、callback 类型、API |
-| Rust FFI | `probe/capture/src/ffi.rs` | `#[no_mangle]` exports + 内部 invoke 函数 |
-| 条件编译 | `probe/capture/Cargo.toml` / `src/lib.rs` | `embedded` feature 启用 staticlib + `pub mod ffi` |
-
-### 构建（非默认）
-
-```bash
-# Rust staticlib
-cd probe/capture
-cargo build --release --features embedded
-
-# Go agent with embedded capture
-cd probe/agent
-go build -tags embedded_capture -o ../../.run/agent ./cmd/agent
-```
-
-### 权衡
-
-| 优势 | 劣势 |
-|------|------|
-| 消除全部 IPC 开销 | 丧失进程隔离（一方 panic 全挂）|
-| 可共享流表引用 | Go GC STW 影响 Rust 延迟 |
-| 部署简化（单进程）| 构建复杂（cgo + Rust FFI）|
-| 适合 40G+ 场景 | 10G 下不值得 |
+如未来有 40G+ 需求，可重新评估 Rust → Go FFI 方案。
 
 ---
 
@@ -245,11 +208,10 @@ DONE ─── Phase 2 (Wire v5 结构化) ──→ 0c1a0681
 DONE ─── Phase 3 (eBPF Pre-Filter) ──→ 0c1a0681
 DONE ─── Phase 4 (WAL Store) ────────→ 0c1a0681
 DONE ─── Phase 5 (列式 IPC) ─────────→ 0c1a0681
-DONE ─── Phase 6 (Agent 内嵌) ───────→ dddd02a0
+DEL  ─── Phase 6 (Agent 内嵌) ───────→ 已删除（10G 下不值得）
 DONE ─── 运行期修复（Wire v5 兼容 + 低流量 flush + 重启自愈）──→ 95b2a89c, 873db094
 
 NEXT ─── M2 启用 eBPF Pre-Filter + ColumnBatch 生产化
-NEXT ─── 根据实测数据决定是否切 Phase 6 Embedded Capture 为默认
 ```
 
 ---
@@ -262,4 +224,4 @@ NEXT ─── 根据实测数据决定是否切 Phase 6 Embedded Capture 为默
 | Phase 1 完成 | 50-80 Mpps / ~150 Gbps | 5 核 |
 | Phase 2 完成 | 80-120 Mpps / ~200 Gbps | 3 核 |
 | Phase 3 完成 | 100+ Mpps / 线速 | 0.5 核 |
-| Phase 4–6 就位 | 生产路径仍是 SHM + WAL；Embedded 路径待实测 | — |
+| Phase 4–5 就位 | 生产路径 SHM + WAL；ColumnBatch 待 M2 启用 | — |

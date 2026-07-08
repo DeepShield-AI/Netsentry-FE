@@ -2,7 +2,7 @@
 
 **Rust 高性能抓包 sidecar，运行在每个探针节点。**
 
-> 状态：截至 2026-07-08，已完成 capture/agent 深度优化 Phase 1–6：Wire v5 安全字段、eBPF Pre-Filter 占位代码、Agent-Embedded Capture FFI 接口等。当前生产路径仍为 AF_PACKET v3 → SHM SPSC ring → Go agent。
+> 状态：截至 2026-07-08，已完成 capture/agent 深度优化 Phase 1–5：Wire v5 安全字段、eBPF Pre-Filter 占位代码等。当前生产路径仍为 AF_PACKET v3 → SHM SPSC ring → Go agent。
 
 ## 职责
 
@@ -11,7 +11,6 @@
 - 流哈希 + 一致性绑核（同一五元组永远落同一 core）
 - **Wire v5 IPC**：FlowSnapshot 中直接携带 JA3/JA3S/DNS answers/HTTP method/status/TLS cert SHA1/TLS version 等安全字段
 - **eBPF (aya)** 预过滤占位代码：`flow_filter.bpf.c` + `FlowFilter` controller，支持 XDP/TC 挂载；默认未启用
-- **Agent-Embedded Capture FFI**：`--features embedded` 编译为静态库，`probe/agent/internal/embedded/` 提供 cgo 回调接口，保留零 IPC 终极路径
 - 通过 **shared memory ring** 把结构化数据吐给 `netsentry-agent` (Go)
 
 **不做**：完整 L7 会话重组、告警匹配、持久化——这些由 Go agent 承担（见 ADR-003）。
@@ -43,7 +42,6 @@ cargo build --release
 | eBPF 预过滤 | `src/ebpf/` | XDP/TC `flow_filter.bpf.c` + `FlowFilter` controller； graceful fallback |
 | 全流量 PCAP | `src/storage/` | PCAP 段文件写入 + .idx 偏移索引 + janitor 回收 |
 | Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 ring + 写 IPC + v5 字段填充 |
-| FFI（Phase 6） | `src/ffi.rs`、`include/netsentry_capture.h` | C ABI exports：`init`/`register_callbacks`/`start`/`stop` |
 | 控制面 | `src/main.rs` | tokio runtime + signal + 周期日志 + Prometheus exporter |
 | 配置 | `src/config.rs` | toml 加载 + 校验（运行时由 start.sh 从 config.yaml 生成） |
 | 指标 | `src/metrics.rs` | 原子计数 + Prometheus exposition |
@@ -54,7 +52,6 @@ cargo build --release
 |---|---|---|
 | Wire v5 安全字段 | `src/ipc/wire.rs`、`src/flow/mod.rs`、`src/worker.rs` | 已在生产路径稳定运行 |
 | eBPF 预过滤 | `src/ebpf/flow_filter.bpf.c`、`src/ebpf/mod.rs` | 代码完整，默认未挂载；挂载失败自动回退 |
-| Agent-Embedded FFI | `src/ffi.rs`、`include/netsentry_capture.h`、`Cargo.toml[lib]` | 编译为静态库后由 cgo 调用，单进程零 IPC |
 | ColumnBatch 列式 IPC | `src/ipc/wire.rs` | frame 类型与 header 定义就位 |
 
 ### 待 M2
@@ -174,7 +171,7 @@ Agent 端 `DecodeFlowSnapshot` 按 `FrameHeader.Version` 兼容解析 v1–v5。
 |---|---|---|
 | **M1** ✅ | AF_PACKET v3 + mmap + 多核 fanout + SHM IPC + nDPI | 10 Gbps 稳定 |
 | **M1.5** ✅ | Wire v4（L2 字段）、全流量 PCAP 存储 + .idx 索引 | 10 Gbps + 全量取证 |
-| **Deep Opt P1–P6** ✅ | Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch / Embedded FFI | 10–40 Gbps 演进 |
+| **Deep Opt P1–P5** ✅ | Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch | 10 Gbps 优化 |
 | M2 | AF_XDP 后端可选；eBPF socket trace 做 PID 归属；启用 ColumnBatch | 10 Gbps + 更少 CPU |
 | M3 | SIMD 解析 + cache-line 优化 | 单机峰值 25 Gbps |
 

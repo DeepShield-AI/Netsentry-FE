@@ -5,7 +5,7 @@
 > **进度标注（2026-07-08）**：勾选项 = 已实现可运行。注意实际落地顺序与原计划有偏差：
 > 单探针纵切（capture + agent + 本地仪表盘）已超额完成，其中**部分原定 M2 的 capture 能力
 > （L2-L4 解析、per-core 流表、SHM IPC）已提前在 M1 落地**。
-> **capture/agent 深度优化 Phase 1–6（Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch / Embedded Capture FFI）已全部实现并提交**。
+> **capture/agent 深度优化 Phase 1–5（Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch）已全部实现并提交**。
 > M1/M2 的集中管控线（Manager / Console 多租户 / gRPC）尚未启动。详见 `../STATUS.md`。
 
 ---
@@ -79,7 +79,6 @@
 - [x] eBPF Pre-Filter 占位代码（XDP/TC + BPF map）✅ 提前到 M1/深度优化 Phase 3
 - [ ] eBPF socket trace 做进程归属 — `src/ebpf/` 待扩展 socket trace（当前用 /proc）
 - [x] shared memory ring IPC（mmap SHM SPSC ring）✅ 提前到 M1
-- [x] Agent-Embedded Capture FFI（cgo + Rust staticlib）✅ 提前到 M1/深度优化 Phase 6
 
 ### Probe Agent (Go)
 - [x] 切换到 Rust capture IPC 作为输入 ✅ 提前到 M1

@@ -1,13 +1,13 @@
 # NetSentry Architecture
 
-**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成；已完成 capture/agent 深度优化 Phase 1–6；M2 集中管控为目标态设计
+**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成；已完成 capture/agent 深度优化 Phase 1–5；M2 集中管控为目标态设计
 **Last updated**: 2026-07-08
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
 > 当前真实进度见 `../STATUS.md`，要点：
 > - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / 进程归因 / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
 > - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager 的 gRPC、Kafka 告警总线、Redis 规则缓存。这些组件下文图中标注为「(M2+ 目标)」。
-> - ✅ **深度优化已落地（Phase 1–6）**：Shared-Nothing Pipeline / Wire v5 安全字段 / eBPF Pre-Filter 占位代码 / WAL 分层存储 / 列式批量 IPC 占位 / Agent-Embedded Capture 占位 FFI。生产路径仍为 SHM SPSC ring，Ring 消费者已增加 capture 重启自动恢复机制。
+> - ✅ **深度优化已落地（Phase 1–5）**：Shared-Nothing Pipeline / Wire v5 安全字段 / eBPF Pre-Filter 占位代码 / WAL 分层存储 / 列式批量 IPC 占位。生产路径仍为 SHM SPSC ring，Ring 消费者已增加 capture 重启自动恢复机制。
 > - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP 已实现但默认回退到 AF_PACKET；eBPF 进程归属为 M2 目标，当前用 /proc baseline）。
 
 ---
@@ -20,9 +20,9 @@
 agent 同时内置托管 dashboard 并提供全流量 PCAP 取证。
 watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**无 Manager / Kafka / Redis / ml**。
 
-### 1.1.1 深度优化 Phase 1–6（已落地，2026-07-08）
+### 1.1.1 深度优化 Phase 1–5（已落地，2026-07-08）
 
-为追求 10Gbps+ 单核吞吐、降低跨核争抢与热路径延迟，已完成六轮 capture/agent 深度优化：
+为追求 10Gbps+ 单核吞吐、降低跨核争抢与热路径延迟，已完成五轮 capture/agent 深度优化：
 
 | Phase | 优化项 | 关键文件 | 状态 |
 |---|---|---|---|
@@ -31,9 +31,9 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 | Phase 3 | eBPF Pre-Filter：XDP/TC 程序 + BPF map，内核态对已分类流计数（占位代码，未默认启用） | `probe/capture/src/ebpf/` | ✅ 代码就位 |
 | Phase 4 | WAL Tiered Store：mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse | `probe/agent/internal/store/wal.go` | ✅ 已运行 |
 | Phase 5 | Column-Oriented Batch IPC：SIMD 友好的列式 batch frame 类型定义（占位） | `probe/capture/src/ipc/wire.rs` | ✅ 格式就位 |
-| Phase 6 | Agent-Embedded Capture：cgo + Rust FFI 静态库接口，零 IPC 回调路径（占位） | `probe/agent/internal/embedded/`、`probe/capture/src/ffi.rs` | ✅ FFI 就位 |
+| ~~Phase 6~~ | ~~Agent-Embedded Capture~~（10G 下不值得，已删除） | — | ❌ 已移除 |
 
-> 实际生产路径仍是 **SHM SPSC ring**：Phase 6 的嵌入式路径保留了接口但尚未作为默认启动模式。
+> 实际生产路径为 **SHM SPSC ring**，10G 场景下 IPC 开销可忽略不计。
 
 ### 1.1.2 运行期可靠性修复（2026-07-08）
 
