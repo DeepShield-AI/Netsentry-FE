@@ -18,6 +18,7 @@
 | Phase 3 | eBPF Pre-Filter (XDP flow_filter.bpf.c + FlowFilter controller) | `0c1a0681` |
 | Phase 4 | WAL Store (mmap append-only + async flusher) | `0c1a0681` |
 | Phase 5 | Column-Oriented Batch IPC (ColumnBatch frame type) | `0c1a0681` |
+| Phase 6 | Agent-Embedded Capture (cgo + Rust FFI, zero IPC) | `dddd02a0` |
 
 ---
 
