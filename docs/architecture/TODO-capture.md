@@ -1,6 +1,6 @@
 # Capture & Agent 深度优化路线图
 
-> 状态截止 2026-07-07。已完成 P0–P3 优化后的下一阶段架构级改进。
+> 状态截止 2026-07-08。Phase 1–5 结构已实现并提交。
 
 ## 已完成（本轮）
 
@@ -13,6 +13,11 @@
 | P2 | Session sync.Pool + AcquireSession | `df59eb2b` |
 | P3 | Eventfd 唤醒（Go 侧 + pump 集成） | `df59eb2b` |
 | 前序 | MAZU 模块完全移除 + 零分配 parser | `88ce0240` |
+| Phase 1 | Shared-Nothing Pipeline (IsolatedHandler flow buffering) | `0c1a0681` |
+| Phase 2 | Wire v5 结构化提取 (JA3/DNS/HTTP/TLS fields) | `0c1a0681` |
+| Phase 3 | eBPF Pre-Filter (XDP flow_filter.bpf.c + FlowFilter controller) | `0c1a0681` |
+| Phase 4 | WAL Store (mmap append-only + async flusher) | `0c1a0681` |
+| Phase 5 | Column-Oriented Batch IPC (ColumnBatch frame type) | `0c1a0681` |
 
 ---
 
