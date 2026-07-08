@@ -215,7 +215,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 
 const activeTab = ref('realtime')
 const tabs = [
@@ -232,14 +232,32 @@ const SVG_TEMP = '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor
 const SVG_SELF = '<path d="M12 2 4 6v6c0 5.2 3.4 9.6 8 10.8C16.6 21.6 20 17.2 20 12V6l-8-4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
 const SVG_CA = '<path d="M12 2 4 6v6c0 5.2 3.4 9.6 8 10.8C16.6 21.6 20 17.2 20 12V6l-8-4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m9 12 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
 
-const statCards = [
+const statCards = ref([
   { type: 'expiring', label: '即将到期的证书数量', val: 0, svg: SVG_EXPIRING },
   { type: 'expired', label: '已经到期的证书数量', val: 0, svg: SVG_EXPIRED },
   { type: 'normal', label: '正常证书', val: 0, svg: SVG_NORMAL },
   { type: 'temp', label: '临时证书', val: 0, svg: SVG_TEMP },
   { type: 'self', label: '自签名证书', val: 0, svg: SVG_SELF },
   { type: 'ca', label: 'CA证书', val: 0, svg: SVG_CA },
-]
+])
+
+let timer: ReturnType<typeof setInterval>|null = null
+async function fetchCerts() {
+  try {
+    const r = await fetch('/traffic/cert-analysis')
+    if (!r.ok) return
+    const d = await r.json()
+    const s = d.stats || {}
+    statCards.value[0].val = s.expiring || 0
+    statCards.value[1].val = s.expired || 0
+    statCards.value[2].val = s.normal || 0
+    statCards.value[3].val = s.temporary || 0
+    statCards.value[4].val = s.self_signed || 0
+    statCards.value[5].val = s.ca || 0
+  } catch(e) {}
+}
+onMounted(() => { fetchCerts(); timer = setInterval(fetchCerts, 10000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>

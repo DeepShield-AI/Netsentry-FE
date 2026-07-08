@@ -65,12 +65,18 @@
           <div class="ou-table-wrap">
             <table class="ou-table audit-table">
               <thead><tr><th class="col-idx">序号</th><th v-for="c in t.columns" :key="c">{{ c }}</th></tr></thead>
-              <tbody><tr><td :colspan="(t.columns?.length || 0) + 1" class="ou-empty">无数据</td></tr></tbody>
+              <tbody>
+                <tr v-if="!tableRows.length"><td :colspan="(t.columns?.length || 0) + 1" class="ou-empty">无数据</td></tr>
+                <tr v-for="(row, ri) in tableRows" :key="ri">
+                  <td class="col-idx">{{ ri + 1 }}</td>
+                  <td v-for="(cell, ci) in row" :key="ci"><span class="audit-cell">{{ cell }}</span></td>
+                </tr>
+              </tbody>
             </table>
           </div>
           <div class="ou-footer">
-            <div class="ou-footer-left"><div class="ou-pager"><button class="ou-page-btn" disabled>‹</button><button class="ou-page-btn active" disabled>1</button><button class="ou-page-btn" disabled>›</button></div></div>
-            <div class="ou-footer-right"><span>共 0 条</span><label class="ou-page-size"><select disabled><option>100 条/页</option></select></label></div>
+            <div class="ou-footer-left"><div class="ou-pager"><button class="ou-page-btn active" disabled>1</button></div></div>
+            <div class="ou-footer-right"><span>共 {{ totalCount }} 条</span></div>
           </div>
         </template>
       </div>
@@ -79,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import './nv-shared.css'
 
 interface Filter { label: string; kind?: 'select' | 'input'; placeholder?: string }
@@ -96,10 +102,15 @@ export interface AuditTab {
   kpis?: Kpi[]
   chart?: boolean
   chartTitle?: string
+  api?: string
+  mapRow?: (item: any) => string[]
 }
 
 const props = defineProps<{ title: string; tabs: AuditTab[] }>()
 const active = ref(props.tabs[0]?.key || '')
+const tableRows = ref<string[][]>([])
+const totalCount = ref(0)
+let timer: ReturnType<typeof setInterval> | null = null
 
 const defaultFilters: Filter[] = [
   { label: 'MAC' },
@@ -129,6 +140,29 @@ function filterRows(t: AuditTab): Filter[][] {
   for (let i = 0; i < f.length; i += 5) rows.push(f.slice(i, i + 5))
   return rows
 }
+
+async function fetchData() {
+  const tab = props.tabs.find(t => t.key === active.value)
+  if (!tab?.api) return
+  try {
+    const r = await fetch(tab.api)
+    if (!r.ok) return
+    const d = await r.json()
+    const items = d.items || d || []
+    totalCount.value = d.count || items.length || 0
+    if (tab.mapRow) {
+      tableRows.value = items.map(tab.mapRow)
+    } else {
+      tableRows.value = items.map((item: any) => {
+        return (tab.columns || []).map(() => '—')
+      })
+    }
+  } catch(e) {}
+}
+
+watch(active, () => { tableRows.value = []; totalCount.value = 0; fetchData() })
+onMounted(() => { fetchData(); timer = setInterval(fetchData, 8000) })
+onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>

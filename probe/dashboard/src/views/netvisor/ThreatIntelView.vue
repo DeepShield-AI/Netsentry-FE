@@ -190,10 +190,13 @@
         <div class="ou-table-wrap">
           <table class="ou-table til-table tih-table">
             <thead><tr><th class="col-check"><input type="checkbox" aria-label="全选" /></th><th class="col-time">最新命中时间</th><th class="col-ip">源IP</th><th class="col-ip">目标IP</th><th class="col-proto">协议</th><th class="col-source">情报源</th><th class="col-probe">探针</th><th class="col-level">威胁等级</th><th class="col-type">情报类型</th><th class="col-family">恶意家族</th><th class="col-ioc">IOC</th><th class="col-metric">命中次数</th><th class="col-actions">操作</th></tr></thead>
-            <tbody><tr><td colspan="13" class="ou-empty">无数据</td></tr></tbody>
+            <tbody>
+              <tr v-if="!historyRows.length"><td colspan="13" class="ou-empty">无数据</td></tr>
+              <tr v-for="(r,i) in historyRows" :key="i"><td class="col-check"><input type="checkbox" /></td><td>{{ r.ts }}</td><td>{{ r.srcIp }}</td><td>{{ r.dstIp }}</td><td>{{ r.proto }}</td><td>{{ r.source }}</td><td>—</td><td><span class="ti-level" :class="'ti-level-'+r.level">{{ r.level }}</span></td><td>{{ r.type }}</td><td>{{ r.family }}</td><td><span class="ti-ioc">{{ r.ioc }}</span></td><td>{{ r.count }}</td><td>—</td></tr>
+            </tbody>
           </table>
         </div>
-        <div class="ou-footer"><div class="ou-footer-left"><span>共 0 条</span></div><div class="ou-pager"></div></div>
+        <div class="ou-footer"><div class="ou-footer-left"><span>共 {{ historyCount }} 条</span></div><div class="ou-pager"></div></div>
       </div>
 
       <!-- 数据诊断 -->
@@ -302,7 +305,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 
 const activeTab = ref('overview')
 const tabs = [
@@ -315,6 +318,35 @@ const tabs = [
   { key: 'data-diagnosis', label: '数据诊断' },
   { key: 'ip-stats', label: 'IP统计' },
 ]
+
+const historyRows = ref<any[]>([])
+const historyCount = ref(0)
+let timer: ReturnType<typeof setInterval>|null = null
+
+async function fetchAlerts() {
+  try {
+    const r = await fetch('/recent/alerts')
+    if (!r.ok) return
+    const d = await r.json()
+    historyCount.value = d.count || 0
+    historyRows.value = (d.items || []).map((a: any) => ({
+      ts: a.timestamp?.slice(0,19)?.replace('T',' ') || '—',
+      srcIp: a.five_tuple?.src_ip || '—',
+      dstIp: a.five_tuple?.dst_ip || '—',
+      proto: a.five_tuple?.protocol || '—',
+      source: a.rule_type || '—',
+      level: a.alert_level || 'info',
+      type: a.rule_name || '—',
+      family: '—',
+      ioc: a.details?.slice(0,40) || '—',
+      count: 1,
+    }))
+  } catch(e) {}
+}
+
+watch(activeTab, () => { if(activeTab.value === 'history') fetchAlerts() })
+onMounted(() => { fetchAlerts(); timer = setInterval(fetchAlerts, 10000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>

@@ -213,6 +213,108 @@ func pqRetransmissionHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
 	}
 }
 
+// ─── Security analytics handlers ─────────────────────────────────────────────
+
+func certAnalysisHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"stats":  agg.GetCertStats(),
+			"recent": agg.GetRecentCerts(limit),
+		})
+	}
+}
+
+func passiveDomainsHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 200
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"count": len(agg.GetPassiveDomains(0)),
+			"items": agg.GetPassiveDomains(limit),
+		})
+	}
+}
+
+func crossBorderHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"items": agg.GetCrossBorderEntries(limit),
+		})
+	}
+}
+
+func dnsTunnelHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 50
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"items": agg.GetDNSTunnelSuspects(limit),
+		})
+	}
+}
+
+func ipProfileHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ip := r.URL.Query().Get("ip")
+		w.Header().Set("Content-Type", "application/json")
+		if ip != "" {
+			profile := agg.GetIPProfile(ip)
+			if profile == nil {
+				json.NewEncoder(w).Encode(map[string]any{"found": false})
+			} else {
+				json.NewEncoder(w).Encode(map[string]any{"found": true, "profile": profile})
+			}
+			return
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"items": agg.GetTopIPs(limit),
+		})
+	}
+}
+
+func domainProfileHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		domain := r.URL.Query().Get("domain")
+		w.Header().Set("Content-Type", "application/json")
+		if domain != "" {
+			profile := agg.GetDomainProfile(domain)
+			if profile == nil {
+				json.NewEncoder(w).Encode(map[string]any{"found": false})
+			} else {
+				json.NewEncoder(w).Encode(map[string]any{"found": true, "profile": profile})
+			}
+			return
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"items": agg.GetTopDomainProfiles(limit),
+		})
+	}
+}
+
 func intelHitsHandler(enricher *intel.Enricher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -408,7 +408,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import './nv-shared.css'
 
 const activeTab = ref('realtime-overview')
@@ -432,43 +432,65 @@ const pcActive = ref(pcSubtabs[0])
 const anSubtabs = ['告警规则', '通知方式', '通知记录']
 const anActive = ref(anSubtabs[0])
 
-const cbmRoSrc: any[][] = [
-  ['101.6.15.28', 2864, '760.55 M', '基于VPN应用'],
-  ['183.159.168.190', 1928, '512.38 M', '基于VPN应用'],
-  ['111.226.166.248', 1456, '386.12 M', '基于VPN应用'],
-  ['101.6.68.247', 986, '248.76 M', '基于VPN应用'],
-  ['172.28.8.9', 742, '186.42 M', '基于VPN协议'],
-  ['10.0.12.36', 628, '152.18 M', '基于VPN应用'],
-  ['81.177.6.131', 512, '128.64 M', '基于VPN应用'],
-  ['5.231.242.20', 386, '96.28 M', '基于VPN应用'],
-]
-const cbmRoDst: any[][] = [
-  ['101.6.15.130', 1864, '738.40 M', '基于VPN应用'],
-  ['101.6.6.6', 986, '412.56 M', '基于VPN应用'],
-  ['101.6.15.67', 742, '286.18 M', '基于VPN应用'],
-  ['101.6.8.149', 628, '198.42 M', '基于VPN应用'],
-  ['166.111.5.212', 512, '156.88 M', '基于VPN应用'],
-  ['101.6.28.183', 386, '128.24 M', '基于VPN应用'],
-]
-const cbmRoDom: any[][] = [
-  ['raw.githubusercontent.com', 128, '10.95 M', '基于VPN应用'],
-  ['cn.bing.com', 86, '6.82 M', '基于VPN应用'],
-  ['api.github.com', 42, '3.18 M', '基于VPN应用'],
-  ['st.todesk.com', 28, '2.46 M', '基于VPN应用'],
-  ['slapi.oray.net', 18, '1.52 M', '基于VPN协议'],
-  ['update.example.com', 12, '0.86 M', '基于VPN应用'],
-  ['dns.google', 8, '0.42 M', '基于VPN应用'],
-]
-const cbmRs = [
-  { t: '2026-6-13/19:50:23', mac: 'ec:8e:b5:12:34:56', vendor: 'NewH3CTechnc...', src: '183.159.168.190:59822', dst: '101.6.6.6:5353', proto: 'UDP', protoName: 'FastVPN/…', up: 74, down: 74 },
-  { t: '2026-6-13/19:50:22', mac: 'a4:1a:3a:56:78:90', vendor: 'HuaweiTechno...', src: '111.226.166.248:42108', dst: '101.6.15.130:443', proto: 'TCP', protoName: 'Clash', up: '1.36 K', down: '18.66 K' },
-  { t: '2026-6-13/19:50:21', mac: '00:1a:2b:3c:4d:5e', vendor: 'IntelCorpora...', src: '101.6.68.247:53240', dst: '101.6.8.149:22', proto: 'TCP', protoName: '泡芙云', up: '2.84 K', down: '29.30 K' },
-  { t: '2026-6-13/19:50:20', mac: 'f8:e4:3b:aa:bb:cc', vendor: 'Apple, Inc.', src: '81.177.6.131:42108', dst: '101.6.15.67:22', proto: 'TCP', protoName: 'Clash', up: '1.62 K', down: '10.14 K' },
-  { t: '2026-6-13/19:50:19', mac: 'd0:67:e5:11:22:33', vendor: 'Dell Inc.', src: '172.28.8.9:49822', dst: '166.111.5.212:22', proto: 'TCP', protoName: '泡芙云', up: '2.48 K', down: '5.01 K' },
-  { t: '2026-6-13/19:50:18', mac: 'b8:27:eb:44:55:66', vendor: 'Raspberry Pi', src: '10.0.12.36:52108', dst: '101.6.28.183:443', proto: 'TCP', protoName: 'FastVPN/…', up: 0, down: '7.92 K' },
-  { t: '2026-6-13/19:50:17', mac: '00:50:56:a1:b2:c3', vendor: 'VMware, Inc.', src: '213.209.159.233:31234', dst: '101.6.4.100:443', proto: 'TCP', protoName: 'Clash', up: '1.90 K', down: '17.55 K' },
-  { t: '2026-6-13/19:50:16', mac: 'ac:de:48:00:11:22', vendor: 'Private', src: '5.231.242.20:53240', dst: '101.6.9.234:8443', proto: 'TCP', protoName: '泡芙云', up: '2.14 K', down: 0 },
-]
+const cbmRoSrc = ref<any[][]>([])
+const cbmRoDst = ref<any[][]>([])
+const cbmRoDom = ref<any[][]>([])
+const cbmRs = ref<any[]>([])
+
+function fmtBytes(b: number) {
+  if (b >= 1e9) return (b/1e9).toFixed(2)+' G'
+  if (b >= 1e6) return (b/1e6).toFixed(2)+' M'
+  if (b >= 1e3) return (b/1e3).toFixed(2)+' K'
+  return String(b)
+}
+function fmtTs(s: string) { return s ? s.slice(0,19).replace('T',' ') : '—' }
+
+let timer: ReturnType<typeof setInterval>|null = null
+async function fetchCrossBorder() {
+  try {
+    const r = await fetch('/traffic/cross-border?limit=100')
+    if (!r.ok) return
+    const d = await r.json()
+    const items: any[] = d.items || []
+    // Aggregate for overview tables
+    const srcMap: Record<string, { count: number; bytes: number }> = {}
+    const dstMap: Record<string, { count: number; bytes: number }> = {}
+    const domMap: Record<string, { count: number; bytes: number }> = {}
+    for (const it of items) {
+      const sk = it.src_ip || '—'
+      const dk = it.dst_ip || '—'
+      const dm = it.domain || '—'
+      if (!srcMap[sk]) srcMap[sk] = { count: 0, bytes: 0 }
+      srcMap[sk].count++; srcMap[sk].bytes += it.bytes_count || 0
+      if (!dstMap[dk]) dstMap[dk] = { count: 0, bytes: 0 }
+      dstMap[dk].count++; dstMap[dk].bytes += it.bytes_count || 0
+      if (dm !== '—') {
+        if (!domMap[dm]) domMap[dm] = { count: 0, bytes: 0 }
+        domMap[dm].count++; domMap[dm].bytes += it.bytes_count || 0
+      }
+    }
+    const toRows = (m: Record<string, { count: number; bytes: number }>) =>
+      Object.entries(m).sort((a,b)=>b[1].count-a[1].count).slice(0,8)
+        .map(([k,v]) => [k, v.count, fmtBytes(v.bytes), '基于VPN应用'])
+    cbmRoSrc.value = toRows(srcMap)
+    cbmRoDst.value = toRows(dstMap)
+    cbmRoDom.value = toRows(domMap)
+    // Realtime sessions
+    cbmRs.value = items.slice(0, 8).map(it => ({
+      t: fmtTs(it.timestamp),
+      mac: '—', vendor: '—',
+      src: it.src_ip || '—',
+      dst: `${it.dst_ip}:${it.dst_country || ''}`,
+      proto: it.protocol || 'TCP',
+      protoName: it.domain || '—',
+      up: fmtBytes(it.bytes_count || 0),
+      down: '—',
+    }))
+  } catch(e) {}
+}
+
+onMounted(() => { fetchCrossBorder(); timer = setInterval(fetchCrossBorder, 10000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>

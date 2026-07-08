@@ -241,6 +241,9 @@ type Aggregator struct {
 	// Protocol quality extended state (sessions, retransmission, per-app)
 	pqState *pqState
 
+	// Security analytics state (cert, passive DNS, cross-border, DNS tunnel, IP/domain profiling)
+	secState *securityState
+
 	// TTL for online users (default 5 min)
 	userTTL time.Duration
 
@@ -283,6 +286,7 @@ func NewAggregator() *Aggregator {
 			"HTTPS": newProtoStats(maxSamples),
 		},
 		pqState:   newPqState(),
+		secState:  newSecurityState(),
 		userTTL:   5 * time.Minute,
 		minuteIPs: make(map[string]struct{}),
 	}
@@ -849,4 +853,41 @@ func (a *Aggregator) GetProtocolStats(proto string, seconds int) *ProtocolStatsR
 		PoorSources:       poorSrc,
 		PoorDestinations:  poorDst,
 	}
+}
+
+// ─── Security analytics delegating methods ───────────────────────────────────
+
+func (a *Aggregator) RecordCert(rec CertRecord) { a.secState.RecordCert(rec) }
+func (a *Aggregator) RecordPassiveDNS(domain string, ts time.Time, clientIP string, responseIPs []string, queryType string) {
+	a.secState.RecordPassiveDNS(domain, ts, clientIP, responseIPs, queryType)
+}
+func (a *Aggregator) RecordCrossBorder(entry CrossBorderEntry) { a.secState.RecordCrossBorder(entry) }
+func (a *Aggregator) RecordDNSQuery(baseDomain string, subdomain string, ts time.Time) {
+	a.secState.RecordDNSQuery(baseDomain, subdomain, ts)
+}
+func (a *Aggregator) RecordIPActivity(ip string, ts time.Time, protocol string, bytesCount uint64, packetCount uint64, port uint16, domain string) {
+	a.secState.RecordIPActivity(ip, ts, protocol, bytesCount, packetCount, port, domain)
+}
+func (a *Aggregator) RecordDomainQuery(domain string, ts time.Time, clientIP string, responseIPs []string, latencyMs float64, failed bool) {
+	a.secState.RecordDomainQuery(domain, ts, clientIP, responseIPs, latencyMs, failed)
+}
+func (a *Aggregator) IncrIPAlertCount(ip string)            { a.secState.IncrIPAlertCount(ip) }
+func (a *Aggregator) GetCertStats() CertStats               { return a.secState.GetCertStats() }
+func (a *Aggregator) GetRecentCerts(limit int) []CertRecord { return a.secState.GetRecentCerts(limit) }
+func (a *Aggregator) GetPassiveDomains(limit int) []PassiveDNSEntry {
+	return a.secState.GetPassiveDomains(limit)
+}
+func (a *Aggregator) GetCrossBorderEntries(limit int) []CrossBorderEntry {
+	return a.secState.GetCrossBorderEntries(limit)
+}
+func (a *Aggregator) GetDNSTunnelSuspects(limit int) []DNSTunnelEntry {
+	return a.secState.GetDNSTunnelSuspects(limit)
+}
+func (a *Aggregator) GetIPProfile(ip string) *IPProfile { return a.secState.GetIPProfile(ip) }
+func (a *Aggregator) GetTopIPs(limit int) []IPProfile   { return a.secState.GetTopIPs(limit) }
+func (a *Aggregator) GetDomainProfile(domain string) *DomainProfile {
+	return a.secState.GetDomainProfile(domain)
+}
+func (a *Aggregator) GetTopDomainProfiles(limit int) []DomainProfile {
+	return a.secState.GetTopDomains(limit)
 }

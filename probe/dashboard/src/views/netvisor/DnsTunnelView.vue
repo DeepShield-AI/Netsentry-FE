@@ -208,7 +208,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import './nv-shared.css'
 
 const activeTab = ref('realtime-overview')
@@ -220,32 +220,47 @@ const tabs = [
   { key: 'whitelist', label: '白名单' },
 ]
 
-const roTables = [
-  { title: '源IP', total: 86, rows: [
-    ['101.6.4.70', 128, 92], ['101.6.4.71', 96, 72], ['30:80:9b:8d:90:01', 64, 48], ['172.28.8.9', 42, 32],
-    ['10.0.12.36', 28, 22], ['183.159.168.190', 18, 14], ['111.226.166.248', 12, 10], ['36.170.9.48', 8, 6],
-  ] as any[][] },
-  { title: '目标IP', total: 52, rows: [
-    ['166.111.8.28', 186, 100], ['101.6.15.130', 128, 68], ['8.8.8.8', 96, 52], ['101.6.6.6', 64, 34],
-    ['1.1.1.1', 42, 22], ['114.114.114.114', 28, 15], ['223.5.5.5', 16, 9], ['47.96.147.121', 8, 5],
-  ] as any[][] },
-  { title: '域名', total: 38, rows: [
-    ['_domainkey.example.com', 64, 88], ['tunnel.dns.test', 48, 66], ['data.exfil.net', 32, 44], ['abc123.cdn-node.io', 24, 33],
-    ['query.dns-tunnel.cn', 16, 22], ['sub.domainkey.local', 12, 16], ['txt.payload.net', 8, 11], ['enc.dns.example.org', 4, 6],
-  ] as any[][] },
+const roTables = ref([
+  { title: '源IP', total: 0, rows: [] as any[][] },
+  { title: '目标IP', total: 0, rows: [] as any[][] },
+  { title: '域名', total: 0, rows: [] as any[][] },
   { title: '用户账号', total: 0, rows: [] as any[][] },
-]
+])
 
-const rsRows = [
-  { t: '2026-05-29 16:45:06', mac: '30:80:9b:8d:90:01', src: '101.6.4.71:11483', dst: '166.111.8.28:53', geo: '🇨🇳 北京|教育网', domain: '_domainkey.abc123.tunnel.example.com' },
-  { t: '2026-05-29 16:45:04', mac: '30:80:9b:8d:90:01', src: '101.6.4.70:52816', dst: '166.111.8.28:53', geo: '🇨🇳 北京|教育网', domain: '_domainkey.def456.data.exfil.net' },
-  { t: '2026-05-29 16:45:02', mac: '54-2b-de-6d-10-ae', src: '172.28.8.9:49218', dst: '8.8.8.8:53', geo: '🇺🇸 美国', domain: 'enc.payload.dns-tunnel.cn' },
-  { t: '2026-05-29 16:44:58', mac: '54-2b-de-6d-10-ae', src: '10.0.12.36:38412', dst: '101.6.15.130:53', geo: '🇨🇳 北京|BGP', domain: 'query.sub.domainkey.local' },
-  { t: '2026-05-29 16:44:55', mac: '30:80:9b:8d:90:01', src: '183.159.168.190:60124', dst: '1.1.1.1:53', geo: '🇺🇸 美国', domain: 'txt.abc123.cdn-node.io' },
-  { t: '2026-05-29 16:44:52', mac: '30:80:9b:8d:90:01', src: '111.226.166.248:44328', dst: '101.6.6.6:53', geo: '🇨🇳 浙江', domain: '_domainkey.ghi789.tunnel.dns.test' },
-  { t: '2026-05-29 16:44:48', mac: '54-2b-de-6d-10-ae', src: '36.170.9.48:51206', dst: '114.114.114.114:53', geo: '🇨🇳 北京|BGP', domain: 'data.exfil.net' },
-  { t: '2026-05-29 16:44:44', mac: '30:80:9b:8d:90:01', src: '101.6.68.247:39876', dst: '223.5.5.5:53', geo: '🇨🇳 北京|BGP', domain: 'tunnel.dns.test' },
-]
+const rsRows = ref<any[]>([])
+let timer: ReturnType<typeof setInterval>|null = null
+
+function fmtTs(s: string) { return s ? s.slice(0,19).replace('T',' ') : '—' }
+
+async function fetchTunnel() {
+  try {
+    const r = await fetch('/traffic/dns-tunnel?limit=50')
+    if (!r.ok) return
+    const d = await r.json()
+    const items: any[] = d.items || []
+    // Map to domain overview table
+    roTables.value[2].total = items.length
+    roTables.value[2].rows = items.slice(0, 8).map(it => [
+      it.domain, it.query_count, Math.round(it.entropy_score * 10)
+    ])
+    // Sessions from DNS transactions for tunnel-related domains
+    const r2 = await fetch('/recent/dns_transactions')
+    if (r2.ok) {
+      const d2 = await r2.json()
+      rsRows.value = (d2.items || []).slice(0, 8).map((tx: any) => ({
+        t: fmtTs(tx.query_ts),
+        mac: '—',
+        src: `${tx.client_ip}:${tx.client_port}`,
+        dst: `${tx.server_ip}:${tx.server_port}`,
+        geo: '—',
+        domain: tx.domain || '—',
+      }))
+    }
+  } catch(e) {}
+}
+
+onMounted(() => { fetchTunnel(); timer = setInterval(fetchTunnel, 10000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>

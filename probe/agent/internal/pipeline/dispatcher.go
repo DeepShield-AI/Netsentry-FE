@@ -670,6 +670,13 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 				})
 				d.trafficStats.RecordAppLatency("DNS", tx.LatencyMs, 0, tx.Timeout, 0, 0)
 				d.trafficStats.RecordDomainLatency(tx.Domain, tx.LatencyMs, tx.Timeout)
+				// Security analytics: passive DNS, domain profiling, DNS tunnel detection
+				d.trafficStats.RecordPassiveDNS(tx.Domain, tx.QueryTimestamp, tx.ClientIP, tx.ResponseIPs, tx.QueryType)
+				d.trafficStats.RecordDomainQuery(tx.Domain, tx.QueryTimestamp, tx.ClientIP, tx.ResponseIPs, tx.LatencyMs, tx.Timeout)
+				if len(tx.Domain) > 0 {
+					base, sub := splitDomain(tx.Domain)
+					d.trafficStats.RecordDNSQuery(base, sub, tx.QueryTimestamp)
+				}
 			}
 		})
 	}
@@ -1173,6 +1180,9 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			}
 			// Feed per-app connection count (no latency from flow snapshots)
 			d.trafficStats.RecordAppLatency(appName, 0, 0, false, deltaB, 0)
+			// Security analytics: IP profiling
+			d.trafficStats.RecordIPActivity(ft.SrcIP, flow.Timestamp, ft.Protocol, deltaB, deltaP, ft.DstPort, flow.Host)
+			d.trafficStats.RecordIPActivity(ft.DstIP, flow.Timestamp, ft.Protocol, deltaB, deltaP, ft.SrcPort, "")
 		}
 	}
 	// Feed retransmission delta from reassembly stats
@@ -1586,6 +1596,22 @@ func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
 		d.caches.TLS.Push(s)
 		d.store.PushTLS(s)
 		d.stats.TLSParsed.Add(1)
+		// Security analytics: certificate recording
+		if d.trafficStats != nil && s.CertSHA1 != "" {
+			d.trafficStats.RecordCert(trafficstats.CertRecord{
+				Timestamp:  s.Timestamp,
+				ServerIP:   s.FiveTuple.DstIP,
+				ServerPort: s.FiveTuple.DstPort,
+				Domain:     s.SNI,
+				TLSVersion: s.TLSVersion,
+				Subject:    s.CertSubject,
+				Issuer:     s.CertIssuer,
+				NotBefore:  s.CertNotBefore,
+				NotAfter:   s.CertNotAfter,
+				SelfSigned: s.CertSubject == s.CertIssuer && s.CertSubject != "",
+				JA3:        s.JA3,
+			})
+		}
 		// Intel enrichment: check SNI domain + server IP (token-billed).
 		if d.intelEnricher != nil {
 			if s.SNI != "" {
@@ -1757,4 +1783,24 @@ func severityMeetsThreshold(severity, threshold string) bool {
 		return true // unknown threshold → store everything
 	}
 	return r >= t
+}
+
+// splitDomain splits "sub.example.com" → base="example.com", sub="sub".
+// For 2-level domains like "example.com" → base="example.com", sub="".
+func splitDomain(domain string) (base, sub string) {
+	parts := make([]string, 0, 4)
+	start := 0
+	for i := 0; i < len(domain); i++ {
+		if domain[i] == '.' {
+			parts = append(parts, domain[start:i])
+			start = i + 1
+		}
+	}
+	parts = append(parts, domain[start:])
+	if len(parts) <= 2 {
+		return domain, ""
+	}
+	base = parts[len(parts)-2] + "." + parts[len(parts)-1]
+	sub = domain[:len(domain)-len(base)-1]
+	return base, sub
 }

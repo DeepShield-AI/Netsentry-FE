@@ -39,11 +39,12 @@
           <table class="ou-table">
             <thead><tr><th><input type="checkbox" disabled /></th><th>请求时间</th><th>结束时间</th><th>时长</th><th>MAC</th><th>源IP</th><th>目标IP</th><th>传输协议</th><th>应用协议</th><th>上行包数</th><th>下行包数</th><th>上行流量</th><th>下行流量</th><th>状态</th></tr></thead>
             <tbody>
+              <tr v-if="!mockRows.length"><td colspan="14" class="ou-empty">无数据</td></tr>
               <tr v-for="r in mockRows" :key="r.id"><td><input type="checkbox" disabled /></td><td>{{ r.start }}</td><td>{{ r.end }}</td><td>{{ r.dur }}</td><td>{{ r.mac }}</td><td>{{ r.src }}</td><td>{{ r.dst }}</td><td>{{ r.trans }}</td><td>{{ r.app }}</td><td class="ou-num">{{ r.upPkt }}</td><td class="ou-num">{{ r.dnPkt }}</td><td class="ou-num">{{ r.upTraffic }}</td><td class="ou-num">{{ r.dnTraffic }}</td><td>{{ r.status }}</td></tr>
             </tbody>
           </table>
         </div>
-        <div class="ou-footer"><div class="ou-pager"><button type="button" class="ou-page-btn" disabled>‹</button><button type="button" class="ou-page-btn active" disabled>1</button><button type="button" class="ou-page-btn" disabled>2</button><span>…</span><button type="button" class="ou-page-btn" disabled>›</button></div><span class="ou-total">共 22375688 条</span></div>
+        <div class="ou-footer"><div class="ou-pager"><button type="button" class="ou-page-btn active" disabled>1</button></div><span class="ou-total">共 {{ totalCount }} 条</span></div>
       </div>
       <!-- 历史关系 tab -->
       <div class="ta-panel" :class="{ active: activeTab === 'history-relation' }">
@@ -74,7 +75,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 const tabs = [
   { key: 'traffic', label: '会话流量' },
   { key: 'history-relation', label: '历史关系' },
@@ -82,11 +83,45 @@ const tabs = [
   { key: 'realtime-relation', label: '实时关系' },
 ]
 const activeTab = ref('traffic')
-const mockRows = [
-  { id:1, start:'2026-06-15 14:03:50', end:'2026-06-15 14:23:27', dur:'1177s', mac:'54-2b-de-6d-10-ae', src:'1.24.19.125:17629', dst:'101.6.15.130:443', trans:'TCP', app:'其它HTTPS', upPkt:'186', dnPkt:'428', upTraffic:'28.6 K', dnTraffic:'186.4 K', status:'完成' },
-  { id:2, start:'2026-06-15 14:05:12', end:'2026-06-15 14:18:43', dur:'811s', mac:'54-2b-de-6d-10-ae', src:'166.111.7.7:53', dst:'101.6.10.23:8080', trans:'TCP', app:'WWW', upPkt:'642', dnPkt:'1286', upTraffic:'86.4 K', dnTraffic:'1.28 M', status:'完成' },
-  { id:3, start:'2026-06-15 14:06:28', end:'2026-06-15 14:16:55', dur:'627s', mac:'00-1c-42-a8-b2-f6', src:'183.222.90.184:443', dst:'166.111.7.8:52186', trans:'TCP', app:'其它HTTPS', upPkt:'428', dnPkt:'864', upTraffic:'42.8 K', dnTraffic:'428.6 K', status:'完成' },
-]
+const mockRows = ref<any[]>([])
+const totalCount = ref(0)
+let timer: ReturnType<typeof setInterval>|null = null
+
+function fmtBytes(b: number) {
+  if (b >= 1e9) return (b/1e9).toFixed(2)+' G'
+  if (b >= 1e6) return (b/1e6).toFixed(2)+' M'
+  if (b >= 1e3) return (b/1e3).toFixed(1)+' K'
+  return b+' B'
+}
+function fmtTs(s: string) { return s ? s.slice(0,19).replace('T',' ') : '—' }
+
+async function fetchFlows() {
+  try {
+    const r = await fetch('/recent/flows')
+    if (!r.ok) return
+    const d = await r.json()
+    totalCount.value = d.count || 0
+    mockRows.value = (d.items || []).map((f: any, i: number) => ({
+      id: i,
+      start: fmtTs(f.timestamp),
+      end: f.duration_ms ? fmtTs(f.timestamp) : '—',
+      dur: f.duration_ms ? (f.duration_ms/1000).toFixed(0)+'s' : '0s',
+      mac: '—',
+      src: `${f.five_tuple?.src_ip}:${f.five_tuple?.src_port}`,
+      dst: `${f.five_tuple?.dst_ip}:${f.five_tuple?.dst_port}`,
+      trans: f.five_tuple?.protocol || '—',
+      app: f.app_proto || f.session_type || '—',
+      upPkt: String(f.packet_count || 0),
+      dnPkt: '—',
+      upTraffic: fmtBytes(f.bytes_count || 0),
+      dnTraffic: '—',
+      status: f.duration_ms > 0 ? '完成' : '活跃',
+    }))
+  } catch(e) {}
+}
+
+onMounted(() => { fetchFlows(); timer = setInterval(fetchFlows, 8000) })
+onBeforeUnmount(() => { if(timer) clearInterval(timer) })
 </script>
 
 <style scoped>
