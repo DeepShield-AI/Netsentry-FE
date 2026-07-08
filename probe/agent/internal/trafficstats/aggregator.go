@@ -238,6 +238,9 @@ type Aggregator struct {
 	// Per-protocol key metrics (TCP, DNS, HTTP, HTTPS)
 	protoMetrics map[string]*protoStats
 
+	// Protocol quality extended state (sessions, retransmission, per-app)
+	pqState *pqState
+
 	// TTL for online users (default 5 min)
 	userTTL time.Duration
 
@@ -279,6 +282,7 @@ func NewAggregator() *Aggregator {
 			"HTTP":  newProtoStats(maxSamples),
 			"HTTPS": newProtoStats(maxSamples),
 		},
+		pqState:   newPqState(),
 		userTTL:   5 * time.Minute,
 		minuteIPs: make(map[string]struct{}),
 	}

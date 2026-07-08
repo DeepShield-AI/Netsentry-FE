@@ -64,17 +64,11 @@
           <div class="pqs-overview-grid">
             <section class="tid-chart-panel">
               <div class="tid-chart-head"><h3 class="tid-mini-title">整体时延</h3></div>
-              <div class="tid-chart-body"><div class="to-chart-plot"><div class="to-chart-placeholder">趋势图占位</div></div></div>
+              <div class="tid-chart-body"><div ref="overallChartRef" style="width:100%;height:160px"></div></div>
             </section>
             <section class="tid-chart-panel">
               <div class="tid-chart-head"><h3 class="tid-mini-title">时延分布</h3></div>
-              <div class="tid-chart-body"><div class="to-chart-plot"><div class="to-chart-placeholder">饼图占位</div></div></div>
-            </section>
-          </div>
-          <div class="pqs-per-proto-grid">
-            <section class="tid-chart-panel" v-for="p in perProto" :key="p">
-              <div class="tid-chart-head"><h3 class="tid-mini-title">{{ p }}</h3></div>
-              <div class="tid-chart-body"><div class="to-chart-plot"><div class="to-chart-placeholder">趋势图占位</div></div></div>
+              <div class="tid-chart-body"><div ref="distChartRef" style="width:100%;height:160px"></div></div>
             </section>
           </div>
         </div>
@@ -85,11 +79,46 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import * as echarts from 'echarts'
 import './nv-shared.css'
+
 const tabs = [{ key: 'settings', label: '分段设置' }, { key: 'overview', label: '分段概况' }]
 const activeTab = ref('settings')
-const perProto = ['WWW', 'SSH', 'SMTP', '其它HTTPS', 'DNS', '微信']
+const perProto = ['TCP', 'DNS', 'HTTP', 'HTTPS']
+const overallChartRef = ref<HTMLElement|null>(null)
+const distChartRef = ref<HTMLElement|null>(null)
+let charts: echarts.ECharts[] = []
+let timer: ReturnType<typeof setInterval>|null = null
+
+async function fetchData() {
+  if (activeTab.value !== 'overview') return
+  try {
+    const r = await fetch('/traffic/pq-overview?seconds=300')
+    if (!r.ok) return
+    const d = await r.json()
+    await nextTick()
+    charts.forEach(c=>c.dispose()); charts=[]
+    const samples = d.samples || []
+    if (samples.length && overallChartRef.value) {
+      const times = samples.map((s:any)=>s.ts)
+      const vals = samples.map((s:any)=>s.avg_latency_ms)
+      const c = echarts.init(overallChartRef.value)
+      c.setOption({ grid:{top:10,bottom:20,left:50,right:10}, xAxis:{type:'category',data:times,axisLabel:{fontSize:10,formatter:(v:string)=>v.slice(11,19)}}, yAxis:{type:'value',axisLabel:{fontSize:10}}, tooltip:{trigger:'axis'}, series:[{type:'line',data:vals,smooth:true,symbol:'none',lineStyle:{width:1.5,color:'#5470c6'},areaStyle:{color:'#5470c622'}}] })
+      charts.push(c)
+    }
+    if (d.latency_dist && distChartRef.value) {
+      const dd = Object.entries(d.latency_dist).map(([name,value])=>({name,value}))
+      const c = echarts.init(distChartRef.value)
+      c.setOption({tooltip:{trigger:'item'},series:[{type:'pie',radius:['35%','65%'],data:dd,label:{fontSize:10}}]})
+      charts.push(c)
+    }
+  } catch(e) {}
+}
+
+watch(activeTab, () => { if(activeTab.value==='overview') fetchData() })
+onMounted(()=>{ timer=setInterval(fetchData,5000) })
+onBeforeUnmount(()=>{ if(timer)clearInterval(timer); charts.forEach(c=>c.dispose()) })
 </script>
 
 <style scoped>

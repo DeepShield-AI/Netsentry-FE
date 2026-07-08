@@ -6,7 +6,7 @@
       </div>
     </div>
     <div class="nv-tabs-body">
-      <div v-for="p in protocols" :key="p" class="kp-protocol-content" :class="{ active: activeProtocol === p }">
+      <div class="kp-protocol-content active">
         <div class="kp-subtabs">
           <button type="button" class="kp-subtab" :class="{ active: subTab === 'realtime' }" @click="subTab = 'realtime'">实时分析</button>
           <button type="button" class="kp-subtab" :class="{ active: subTab === 'history' }" @click="subTab = 'history'">历史分析</button>
@@ -179,8 +179,7 @@ watch(activeProtocol, () => fetchData())
 .nv-tab.active::after { content:''; position:absolute; bottom:0; left:20px; right:20px; height:2px; background:#409eff; border-radius:1px 1px 0 0; }
 .nv-tabs-body { flex:1; min-height:0; overflow:hidden; }
 
-.kp-protocol-content { display:none; height:100%; flex-direction:column; overflow:auto; }
-.kp-protocol-content.active { display:flex; }
+.kp-protocol-content { display:flex; height:100%; flex-direction:column; overflow:auto; }
 .kp-subtabs { display:flex; gap:0; padding:0 16px; border-bottom:1px solid #ebeef5; }
 .kp-subtab { padding:10px 18px; border:none; background:transparent; font-size:13px; font-weight:500; color:#606266; cursor:pointer; position:relative; }
 .kp-subtab.active { color:#409eff; }

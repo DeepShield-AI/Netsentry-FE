@@ -34,11 +34,12 @@
             <table class="ou-table">
               <thead><tr><th>序号</th><th>应用名称</th><th>最大时延</th><th>最小时延</th><th>客户时延</th><th>服务时延</th><th>应用时延</th><th>平均时延</th><th>当前在线</th><th>最近新建连</th><th>失败率</th><th>下行速率</th><th>上行速率</th></tr></thead>
               <tbody>
+                <tr v-if="!tableData.length"><td colspan="13" class="ou-empty">无数据</td></tr>
                 <tr v-for="r in tableData" :key="r.idx"><td>{{ r.idx }}</td><td>{{ r.name }}</td><td class="ou-num">{{ r.maxLat }}</td><td class="ou-num">{{ r.minLat }}</td><td class="ou-num">{{ r.clientLat }}</td><td class="ou-num">{{ r.serverLat }}</td><td class="ou-num">{{ r.appLat }}</td><td class="ou-num">{{ r.avgLat }}</td><td class="ou-num">{{ r.online }}</td><td class="ou-num">{{ r.newConn }}</td><td class="ou-num">{{ r.failRate }}</td><td class="ou-num">{{ r.downRate }}</td><td class="ou-num">{{ r.upRate }}</td></tr>
               </tbody>
             </table>
           </div>
-          <div class="ou-footer"><div class="ou-pager"><button type="button" class="ou-page-btn" disabled>‹</button><button type="button" class="ou-page-btn active" disabled>1</button><button type="button" class="ou-page-btn" disabled>2</button><button type="button" class="ou-page-btn" disabled>›</button></div><span class="ou-total">共 12 条</span></div>
+          <div class="ou-footer"><div class="ou-pager"><button type="button" class="ou-page-btn active" disabled>1</button></div><span class="ou-total">共 {{ tableData.length }} 条</span></div>
         </div>
       </div>
     </div>
@@ -46,30 +47,49 @@
 </template>
 
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 
 const treeGroups = reactive([
-  { name: 'HTTP协议', open: true, children: ['HTTP下载', 'HTTP上传', 'HTTPDNS', 'HTTP代理', '常用网站', 'Web视频', 'WEB音乐', 'WebMail'] },
+  { name: 'HTTP协议', open: true, children: ['HTTP', 'HTTPS'] },
   { name: '常用协议', open: false, children: ['DNS', 'SSH', 'FTP', 'SMTP', 'POP3', 'IMAP', 'Telnet', 'RDP', 'ICMP', 'NTP'] },
-  { name: 'P2P下载', open: false, children: ['BitTorrent', 'eMule', '迅雷下载', '百度网盘'] },
-  { name: '社交', open: false, children: ['微信', 'QQ', '企业微信', '钉钉', '微博'] },
-  { name: '流媒体', open: false, children: ['抖音', '快手', 'B站', '爱奇艺', '腾讯视频'] },
-  { name: '金融财经', open: false, children: ['支付宝', '微信支付', '同花顺'] },
-  { name: '商业系统', open: false, children: ['MySQL', 'PostgreSQL', 'Redis', 'MongoDB', 'Oracle'] },
-  { name: '网络游戏', open: false, children: ['英雄联盟', '王者荣耀', '原神'] },
-  { name: '其它', open: false, children: ['其它HTTPS', '其它TCP', '其它UDP', 'RTMP'] },
+  { name: '流媒体', open: false, children: ['QUIC', 'RTMP'] },
+  { name: '其它', open: false, children: ['TLS', 'TCP', 'UDP'] },
 ])
 
-const tableData = [
-  { idx:1, name:'SYN_ACK', maxLat:'1246.757', minLat:'0.030', clientLat:'52.786', serverLat:'18.998', appLat:'71.776', avgLat:'71.793', online:'42864', newConn:'1286', failRate:'92.18%', downRate:'3.30 M', upRate:'1.28 M' },
-  { idx:2, name:'其它HTTPS', maxLat:'986.420', minLat:'0.042', clientLat:'48.642', serverLat:'22.186', appLat:'68.428', avgLat:'83.712', online:'28642', newConn:'864', failRate:'47.86%', downRate:'18.42 M', upRate:'6.28 M' },
-  { idx:3, name:'WWW', maxLat:'842.186', minLat:'0.028', clientLat:'86.428', serverLat:'32.642', appLat:'118.864', avgLat:'136.413', online:'18642', newConn:'642', failRate:'12.42%', downRate:'8.64 M', upRate:'2.86 M' },
-  { idx:4, name:'DNS', maxLat:'428.642', minLat:'0.018', clientLat:'28.642', serverLat:'18.428', appLat:'42.186', avgLat:'62.184', online:'12864', newConn:'428', failRate:'8.64%', downRate:'2.18 M', upRate:'864 K' },
-  { idx:5, name:'Redis', maxLat:'286.428', minLat:'0.024', clientLat:'18.642', serverLat:'12.428', appLat:'28.864', avgLat:'48.642', online:'8642', newConn:'286', failRate:'2.18%', downRate:'1.28 M', upRate:'428 K' },
-  { idx:6, name:'MySQL', maxLat:'642.186', minLat:'0.036', clientLat:'42.864', serverLat:'28.642', appLat:'68.428', avgLat:'98.642', online:'6428', newConn:'186', failRate:'4.28%', downRate:'4.28 M', upRate:'1.86 M' },
-  { idx:7, name:'PostgreSQL', maxLat:'528.642', minLat:'0.032', clientLat:'38.428', serverLat:'24.186', appLat:'58.642', avgLat:'86.428', online:'4286', newConn:'128', failRate:'3.86%', downRate:'2.86 M', upRate:'986 K' },
-  { idx:8, name:'FTP', maxLat:'386.428', minLat:'0.028', clientLat:'28.186', serverLat:'18.642', appLat:'42.864', avgLat:'72.186', online:'2864', newConn:'86', failRate:'6.42%', downRate:'6.42 M', upRate:'1.28 M' },
-]
+const tableData = ref<any[]>([])
+let timer: ReturnType<typeof setInterval>|null = null
+
+function fmtBytes(b: number) {
+  if (b >= 1e6) return (b/1e6).toFixed(2) + ' M'
+  if (b >= 1e3) return (b/1e3).toFixed(1) + ' K'
+  return b.toString()
+}
+
+async function fetchData() {
+  try {
+    const r = await fetch('/traffic/pq-app-latency')
+    if (!r.ok) return
+    const d: any[] = await r.json()
+    tableData.value = d.map((e: any, i: number) => ({
+      idx: i + 1,
+      name: e.name,
+      maxLat: e.max_latency?.toFixed(3) || '0',
+      minLat: e.min_latency?.toFixed(3) || '0',
+      clientLat: e.client_ms?.toFixed(3) || '0',
+      serverLat: e.server_ms?.toFixed(3) || '0',
+      appLat: ((e.client_ms||0) + (e.server_ms||0)).toFixed(3),
+      avgLat: e.avg_latency?.toFixed(3) || '0',
+      online: e.online || 0,
+      newConn: e.new_conn || 0,
+      failRate: (e.fail_rate || 0).toFixed(2) + '%',
+      downRate: fmtBytes(e.bytes_in || 0),
+      upRate: fmtBytes(e.bytes_out || 0),
+    }))
+  } catch(e) {}
+}
+
+onMounted(() => { fetchData(); timer = setInterval(fetchData, 5000) })
+onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>

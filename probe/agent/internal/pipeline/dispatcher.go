@@ -313,6 +313,9 @@ type Dispatcher struct {
 	connMaxBytes map[string]uint64
 	connMaxPkts  map[string]uint64
 
+	// prevRetx tracks last-seen reassembly retransmission count to compute deltas.
+	prevRetx uint64
+
 	// intelEnricher queries the server's threat intel API (token-billed)
 	// to check IP/domain reputation. Nil-safe; nil disables.
 	intelEnricher *intel.Enricher
@@ -660,6 +663,13 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 			// Feed key-protocol stats for DNS
 			if d.trafficStats != nil {
 				d.trafficStats.RecordProtocolLatency("DNS", tx.LatencyMs, 0, tx.ClientIP, tx.ServerIP, tx.Timeout)
+				d.trafficStats.RecordSession(trafficstats.SessionRecord{
+					Timestamp: tx.QueryTimestamp, SrcIP: tx.ClientIP, DstIP: tx.ServerIP,
+					DstPort: tx.ServerPort, Protocol: "DNS", App: "DNS",
+					ClientMs: tx.LatencyMs, TotalMs: tx.LatencyMs, Failed: tx.Timeout, Domain: tx.Domain,
+				})
+				d.trafficStats.RecordAppLatency("DNS", tx.LatencyMs, 0, tx.Timeout, 0, 0)
+				d.trafficStats.RecordDomainLatency(tx.Domain, tx.LatencyMs, tx.Timeout)
 			}
 		})
 	}
@@ -680,6 +690,13 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 					proto = "HTTPS"
 				}
 				d.trafficStats.RecordProtocolLatency(proto, 0, tx.LatencyMs, tx.ClientIP, tx.ServerIP, tx.Timeout)
+				d.trafficStats.RecordSession(trafficstats.SessionRecord{
+					Timestamp: tx.RequestTimestamp, SrcIP: tx.ClientIP, DstIP: tx.ServerIP,
+					SrcPort: tx.ClientPort, DstPort: tx.ServerPort, Protocol: proto, App: proto,
+					ServerMs: tx.LatencyMs, TotalMs: tx.LatencyMs, Failed: tx.Timeout, Domain: tx.Host,
+				})
+				d.trafficStats.RecordAppLatency(proto, 0, tx.LatencyMs, tx.Timeout, 0, 0)
+				d.trafficStats.RecordDomainLatency(tx.Host, tx.LatencyMs, tx.Timeout)
 			}
 		})
 	}
@@ -926,6 +943,12 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 					// client = DstIP, server = SrcIP from the SYN-ACK frame).
 					if d.trafficStats != nil {
 						d.trafficStats.RecordProtocolLatency("TCP", ms, 0, dstIPStr, srcIPStr, false)
+						d.trafficStats.RecordSession(trafficstats.SessionRecord{
+							Timestamp: now, SrcIP: dstIPStr, DstIP: srcIPStr,
+							SrcPort: p.DstPort, DstPort: p.SrcPort, Protocol: "TCP", App: "SYN_ACK",
+							ClientMs: ms, TotalMs: ms,
+						})
+						d.trafficStats.RecordAppLatency("SYN_ACK", ms, 0, false, 0, 0)
 					}
 				}
 			}
@@ -1134,6 +1157,10 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			uiCat := trafficstats.NdpiCategoryToUICategory(cat)
 			d.trafficStats.RecordCategoryBandwidth(uiCat, deltaB, deltaP)
 			// Feed per-protocol PPS for key protocols
+			appName := app
+			if appName == "" {
+				appName = ft.Protocol
+			}
 			switch {
 			case ft.Protocol == "TCP" && (app == "HTTP" || app == ""):
 				d.trafficStats.RecordProtocolPackets("TCP", deltaP)
@@ -1144,7 +1171,18 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			case app == "TLS" || app == "HTTPS" || app == "QUIC":
 				d.trafficStats.RecordProtocolPackets("HTTPS", deltaP)
 			}
+			// Feed per-app connection count (no latency from flow snapshots)
+			d.trafficStats.RecordAppLatency(appName, 0, 0, false, deltaB, 0)
 		}
+	}
+	// Feed retransmission delta from reassembly stats
+	if d.trafficStats != nil && d.reasm != nil {
+		curRetx := d.reasm.Stats().SegmentsRetx.Load()
+		if curRetx > d.prevRetx {
+			delta := curRetx - d.prevRetx
+			d.trafficStats.RecordRetransmission("TCP", flow.PacketCount, delta)
+		}
+		d.prevRetx = curRetx
 	}
 	// Persist the link-layer view of this flow into l2_frames (decoupled
 	// from session_flows). Noop store / disabled toggle = no-op.

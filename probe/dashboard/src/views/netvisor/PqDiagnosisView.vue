@@ -46,8 +46,7 @@
           <div class="pq-mid-grid">
             <section class="tid-chart-panel">
               <div class="tid-chart-head"><h3 class="tid-mini-title">会话趋势</h3></div>
-              <div class="tid-chart-body"><span class="tid-yunit">Session#</span><div class="to-chart-plot"><div class="to-chart-placeholder">趋势图占位</div></div></div>
-              <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>924133</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>178494</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>755133</strong></span></div>
+              <div class="tid-chart-body"><div ref="trendChartRef" style="width:100%;height:120px"></div></div>
             </section>
             <section class="tid-mini-panel">
               <div class="tid-mini-head"><h3 class="tid-mini-title">应用协议</h3><button class="tid-expand-btn" disabled>⛶</button></div>
@@ -84,41 +83,63 @@
 </template>
 
 <script setup lang="ts">
+import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import * as echarts from 'echarts'
 import './nv-shared.css'
-const protos = [
-  { name: '其它HTTPS', req: 792044, reqW: 100, fail: 379081, failW: 48, lat: '83.71', good: true },
-  { name: 'SYN_ACK', req: 402592, reqW: 51, fail: 371160, failW: 92, lat: '147.67', good: false },
-  { name: 'WWW', req: 298640, reqW: 38, fail: 48620, failW: 12, lat: '136.41', good: true },
-  { name: 'DNS', req: 218420, reqW: 28, fail: 28640, failW: 8, lat: '62.18', good: true },
-  { name: 'SSH', req: 118640, reqW: 15, fail: 86420, failW: 22, lat: '752.80', good: false },
-  { name: 'ICMP', req: 98640, reqW: 12, fail: 4280, failW: 3, lat: '18.42', good: true },
-]
-const minis = [
-  { title: '源IP', total: 770202, pages: 7703, rows: [
-    { name: '101.6.14.166', req: 4624, reqW: 100, fail: 4621, failW: 100, lat: '219.00', good: false },
-    { name: '113.120.243.33', req: 4486, reqW: 97, fail: 4480, failW: 100, lat: '200.56', good: false },
-    { name: '101.6.15.28', req: 3286, reqW: 72, fail: 842, failW: 18, lat: '86.24', good: true },
-    { name: '183.221.5.29', req: 2684, reqW: 58, fail: 520, failW: 12, lat: '78.42', good: true },
-    { name: '101.6.10.23', req: 1986, reqW: 42, fail: 286, failW: 8, lat: '62.18', good: true },
-    { name: '223.86.154.174', req: 1642, reqW: 35, fail: 128, failW: 5, lat: '42.86', good: true },
-  ]},
-  { title: '目标IP', total: 25995, pages: 260, rows: [
-    { name: '101.6.15.130', req: 761010, reqW: 100, fail: 621216, failW: 82, lat: '152.22', good: false },
-    { name: '101.6.8.99', req: 518420, reqW: 68, fail: 286420, failW: 45, lat: '186.42', good: false },
-    { name: '101.6.6.6', req: 398640, reqW: 52, fail: 5289, failW: 12, lat: '88.15', good: true },
-    { name: '101.6.15.70', req: 286420, reqW: 38, fail: 6910, failW: 8, lat: '86.99', good: true },
-    { name: '8.8.8.8', req: 168420, reqW: 22, fail: 4280, failW: 5, lat: '72.18', good: true },
-    { name: '101.6.15.66', req: 141035, reqW: 18, fail: 6663, failW: 5, lat: '78.59', good: true },
-  ]},
-  { title: '目标域名', total: 29311, pages: 294, rows: [
-    { name: 'mirrors.tuna.tsinghua.edu.cn', req: 128642, reqW: 100, fail: 36420, failW: 28, lat: '68.42', good: true },
-    { name: 'pypi.tuna.tsinghua.edu.cn', req: 92864, reqW: 72, fail: 18642, failW: 18, lat: '72.18', good: true },
-    { name: 'www.qq.com', req: 72864, reqW: 58, fail: 8642, failW: 12, lat: '86.24', good: true },
-    { name: 'lib.tsinghua.edu.cn', req: 50680, reqW: 42, fail: 3240, failW: 8, lat: '42.18', good: true },
-    { name: 'cloud.tsinghua.edu.cn', req: 26819, reqW: 28, fail: 627, failW: 3, lat: '34.40', good: true },
-    { name: 'dns.google', req: 16842, reqW: 18, fail: 286, failW: 2, lat: '28.64', good: true },
-  ]},
-]
+
+const data = ref<any>(null)
+const trendChartRef = ref<HTMLElement|null>(null)
+let charts: echarts.ECharts[] = []
+let timer: ReturnType<typeof setInterval>|null = null
+
+interface Row { name: string; req: number; reqW: number; fail: number; failW: number; lat: string; good: boolean }
+
+const protos = ref<Row[]>([])
+const minis = ref<{title:string;total:number;pages:number;rows:Row[]}[]>([
+  { title: '源IP', total: 0, pages: 0, rows: [] },
+  { title: '目标IP', total: 0, pages: 0, rows: [] },
+  { title: '目标域名', total: 0, pages: 0, rows: [] },
+])
+
+function toRows(arr: any[]): Row[] {
+  if (!arr || !arr.length) return []
+  const maxReq = Math.max(...arr.map((r:any) => r.requests))
+  return arr.map((r:any) => ({
+    name: r.name, req: r.requests, reqW: maxReq ? Math.round(r.requests/maxReq*100) : 0,
+    fail: r.failures, failW: r.requests ? Math.round(r.failures/r.requests*100) : 0,
+    lat: (r.avg_ms||0).toFixed(2), good: (r.avg_ms||0) < 100
+  }))
+}
+
+function renderChart() {
+  charts.forEach(c=>c.dispose()); charts=[]
+  if (!data.value?.session_trend?.length || !trendChartRef.value) return
+  const times = data.value.session_trend.map((s:any)=>s.ts)
+  const vals = data.value.session_trend.map((s:any)=>s.pps)
+  const c = echarts.init(trendChartRef.value)
+  c.setOption({ grid:{top:10,bottom:20,left:50,right:10}, xAxis:{type:'category',data:times,axisLabel:{fontSize:10,formatter:(v:string)=>v.slice(11,19)}}, yAxis:{type:'value',axisLabel:{fontSize:10},splitLine:{lineStyle:{color:'#f0f2f5'}}}, tooltip:{trigger:'axis'}, series:[{type:'line',data:vals,smooth:true,symbol:'none',lineStyle:{width:1.5,color:'#5470c6'},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#5470c633'},{offset:1,color:'#5470c605'}])}}] })
+  charts.push(c)
+}
+
+async function fetchData() {
+  try {
+    const r = await fetch('/traffic/pq-diagnosis?seconds=300')
+    if (!r.ok) return
+    const d = await r.json()
+    data.value = d
+    protos.value = toRows(d.by_protocol || [])
+    minis.value = [
+      { title: '源IP', total: (d.by_src_ip||[]).length, pages: 1, rows: toRows(d.by_src_ip||[]) },
+      { title: '目标IP', total: (d.by_dst_ip||[]).length, pages: 1, rows: toRows(d.by_dst_ip||[]) },
+      { title: '目标域名', total: (d.by_domain||[]).length, pages: 1, rows: toRows(d.by_domain||[]) },
+    ]
+    await nextTick()
+    renderChart()
+  } catch(e) {}
+}
+
+onMounted(()=>{ fetchData(); timer=setInterval(fetchData,5000) })
+onBeforeUnmount(()=>{ if(timer)clearInterval(timer); charts.forEach(c=>c.dispose()) })
 </script>
 
 <style scoped>

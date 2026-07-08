@@ -30,9 +30,9 @@
       <!-- 重传趋势 -->
       <div class="nv-tab-panel" :class="{ active: activeTab === 'trend' }">
         <div class="pqr-trend-grid">
-          <section class="tid-chart-panel" v-for="c in trendCharts" :key="c">
-            <div class="tid-chart-head"><h3 class="tid-mini-title">{{ c }}</h3></div>
-            <div class="tid-chart-body"><div class="to-chart-plot"><div class="to-chart-placeholder">趋势图占位</div></div></div>
+          <section class="tid-chart-panel">
+            <div class="tid-chart-head"><h3 class="tid-mini-title">TCP重传率趋势</h3></div>
+            <div class="tid-chart-body"><div ref="trendChartRef" style="width:100%;height:180px"></div></div>
           </section>
         </div>
       </div>
@@ -87,19 +87,49 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import * as echarts from 'echarts'
 import './nv-shared.css'
+
 const tabs = [{ key: 'protocol', label: '协议重传' }, { key: 'trend', label: '重传趋势' }, { key: 'history', label: '历史重传' }]
 const activeTab = ref('protocol')
-const trendCharts = ['TCP重传率', 'TCP重传包数', 'HTTP重传率', 'HTTP重传包数', 'HTTPS重传率', 'HTTPS重传包数']
-const protoRows = [
-  { name: 'WWW', conn: 128642, total: '12.86 M', rt: 92864, rate: 0.72 },
-  { name: '其它HTTPS', conn: 98642, total: '9.86 M', rt: 128420, rate: 1.30 },
-  { name: 'SSH', conn: 42864, total: '4.28 M', rt: 68420, rate: 1.60 },
-  { name: 'DNS', conn: 218420, total: '2.18 M', rt: 8642, rate: 0.40 },
-  { name: 'ICMP', conn: 98640, total: '986 K', rt: 428, rate: 0.04 },
-]
+const trendChartRef = ref<HTMLElement|null>(null)
+const protoRows = ref<any[]>([])
 const historyMinis = [{ title: '应用协议' }, { title: '源IP' }, { title: '目标IP' }, { title: '目标域名' }]
+let charts: echarts.ECharts[] = []
+let timer: ReturnType<typeof setInterval>|null = null
+
+function fmtPkts(n: number) {
+  if (n >= 1e6) return (n/1e6).toFixed(2) + ' M'
+  if (n >= 1e3) return (n/1e3).toFixed(1) + ' K'
+  return n.toString()
+}
+
+async function fetchData() {
+  try {
+    const r = await fetch('/traffic/pq-retransmission?seconds=300')
+    if (!r.ok) return
+    const d = await r.json()
+    protoRows.value = (d.entries||[]).map((e: any) => ({
+      name: e.name, conn: e.connections, total: fmtPkts(e.total_pkts), rt: e.retrans_pkts, rate: e.rate?.toFixed(2) || 0
+    }))
+    await nextTick()
+    renderTrendChart(d.samples || [])
+  } catch(e) {}
+}
+
+function renderTrendChart(samples: any[]) {
+  charts.forEach(c=>c.dispose()); charts=[]
+  if (!samples.length || !trendChartRef.value) return
+  const times = samples.map((s:any)=>s.ts)
+  const rates = samples.map((s:any)=>s.rate)
+  const c = echarts.init(trendChartRef.value)
+  c.setOption({ grid:{top:10,bottom:20,left:50,right:10}, xAxis:{type:'category',data:times,axisLabel:{fontSize:10,formatter:(v:string)=>v.slice(11,19)}}, yAxis:{type:'value',name:'%',axisLabel:{fontSize:10},splitLine:{lineStyle:{color:'#f0f2f5'}}}, tooltip:{trigger:'axis'}, series:[{type:'line',data:rates,smooth:true,symbol:'none',lineStyle:{width:1.5,color:'#ee6666'},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#ee666633'},{offset:1,color:'#ee666605'}])}}] })
+  charts.push(c)
+}
+
+onMounted(()=>{ fetchData(); timer=setInterval(fetchData,5000) })
+onBeforeUnmount(()=>{ if(timer)clearInterval(timer); charts.forEach(c=>c.dispose()) })
 </script>
 
 <style scoped>

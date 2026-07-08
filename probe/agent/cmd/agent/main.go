@@ -558,6 +558,11 @@ func main() {
 	mux.HandleFunc("/traffic/bandwidth", trafficBandwidthHandler(tsAgg))
 	mux.HandleFunc("/traffic/bandwidth-by-category", trafficBandwidthByCategoryHandler(tsAgg))
 	mux.HandleFunc("/traffic/key-protocols", trafficKeyProtocolsHandler(tsAgg))
+	mux.HandleFunc("/traffic/pq-overview", pqOverviewHandler(tsAgg))
+	mux.HandleFunc("/traffic/pq-diagnosis", pqDiagnosisHandler(tsAgg))
+	mux.HandleFunc("/traffic/pq-sessions", pqSessionsHandler(tsAgg))
+	mux.HandleFunc("/traffic/pq-app-latency", pqAppLatencyHandler(tsAgg))
+	mux.HandleFunc("/traffic/pq-retransmission", pqRetransmissionHandler(tsAgg))
 	// Historical (ClickHouse-backed) day/week/month traffic metrics rollup.
 	// Returns 503 {disabled:true} when ClickHouse is off.
 	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))

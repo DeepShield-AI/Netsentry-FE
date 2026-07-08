@@ -157,6 +157,62 @@ func trafficKeyProtocolsHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
 	}
 }
 
+func pqOverviewHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+		if seconds <= 0 {
+			seconds = 300
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetPqOverview(seconds))
+	}
+}
+
+func pqDiagnosisHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+		if seconds <= 0 {
+			seconds = 300
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetPqDiagnosis(seconds))
+	}
+}
+
+func pqSessionsHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetPqSessions(limit))
+	}
+}
+
+func pqAppLatencyHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetAppLatency())
+	}
+}
+
+func pqRetransmissionHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	type response struct {
+		Entries []trafficstats.RetransmitEntry  `json:"entries"`
+		Samples []trafficstats.RetransmitSample `json:"samples"`
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+		if seconds <= 0 {
+			seconds = 300
+		}
+		entries, samples := agg.GetRetransmissionStats(seconds)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response{Entries: entries, Samples: samples})
+	}
+}
+
 func intelHitsHandler(enricher *intel.Enricher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

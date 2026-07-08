@@ -44,31 +44,53 @@
 
       <div class="ou-table-wrap">
         <table class="ou-table pqsl-table">
-          <thead><tr><th class="col-check"><input type="checkbox" disabled /></th><th>请求时间</th><th>MAC</th><th>MAC厂商</th><th>用户名称</th><th>源IP</th><th>目标IP</th><th>目标地理位置</th><th>传输协议</th><th>请求域名</th><th>敏感网站</th><th>应用协议</th><th class="col-actions">操作</th></tr></thead>
+          <thead><tr><th class="col-check"><input type="checkbox" disabled /></th><th>请求时间</th><th>源IP</th><th>目标IP</th><th>传输协议</th><th>应用协议</th><th>请求域名</th><th>客户时延</th><th>服务时延</th><th>总时延</th></tr></thead>
           <tbody>
+            <tr v-if="!rows.length"><td colspan="10" class="ou-empty">无数据</td></tr>
             <tr v-for="(r,i) in rows" :key="i">
-              <td><input type="checkbox" disabled /></td><td>{{ r.t }}</td><td>{{ r.mac }}</td><td><span class="dt-ellipsis">{{ r.vendor }}</span></td><td>—</td><td>{{ r.src }}</td><td>{{ r.dst }}</td><td>🇨🇳 北京|BGP</td><td>{{ r.proto }}</td><td>—</td><td>—</td><td>{{ r.app }}</td><td class="col-actions"><button class="link-btn" disabled>数据包</button></td>
+              <td><input type="checkbox" disabled /></td><td>{{ r.t }}</td><td>{{ r.src }}</td><td>{{ r.dst }}</td><td>{{ r.proto }}</td><td>{{ r.app }}</td><td><span class="dt-ellipsis">{{ r.domain }}</span></td><td>{{ r.clientMs }} ms</td><td>{{ r.serverMs }} ms</td><td>{{ r.totalMs }} ms</td>
             </tr>
           </tbody>
         </table>
       </div>
 
       <div class="ou-footer">
-        <div class="ou-footer-left"><div class="ou-pager"><button class="ou-page-btn" disabled>‹</button><button class="ou-page-btn active" disabled>1</button><button class="ou-page-btn" disabled>2</button><button class="ou-page-btn" disabled>3</button><span class="ou-page-ellipsis">…</span><button class="ou-page-btn" disabled>2381</button><button class="ou-page-btn" disabled>›</button></div></div>
-        <div class="ou-footer-right"><label class="ou-page-goto">到第 <input class="ou-page-goto-input" value="1" disabled /> 页 <button class="ou-page-goto-btn" disabled>确定</button></label><span>共 238046 条</span><label class="ou-page-size"><select disabled><option>100 条/页</option></select></label></div>
+        <div class="ou-footer-left"><div class="ou-pager"><button class="ou-page-btn active" disabled>1</button></div></div>
+        <div class="ou-footer-right"><span>共 {{ rows.length }} 条</span></div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import './nv-shared.css'
-const rows = Array.from({ length: 8 }, (_, i) => ({
-  t: `2026-06-15 10:34:${(27 - i).toString().padStart(2, '0')}`,
-  mac: '54-2b-de-6d-10-ae', vendor: 'NewH3CTechno...',
-  src: `223.86.154.174:${18963 - i}`, dst: `101.6.6.6:${9409 - i}`,
-  proto: 'ICMP', app: 'ICMP',
-}))
+
+const rows = ref<any[]>([])
+let timer: ReturnType<typeof setInterval>|null = null
+
+async function fetchData() {
+  try {
+    const r = await fetch('/traffic/pq-sessions?limit=100')
+    if (!r.ok) return
+    const d: any[] = await r.json()
+    rows.value = d.map((s: any) => ({
+      t: s.timestamp?.slice(0, 19)?.replace('T', ' ') || '',
+      mac: '—', vendor: '—',
+      src: `${s.src_ip}:${s.src_port || 0}`,
+      dst: `${s.dst_ip}:${s.dst_port || 0}`,
+      proto: s.protocol || 'TCP',
+      app: s.app || s.protocol || '—',
+      clientMs: (s.client_ms || 0).toFixed(1),
+      serverMs: (s.server_ms || 0).toFixed(1),
+      totalMs: (s.total_ms || 0).toFixed(1),
+      domain: s.domain || '—',
+    }))
+  } catch(e) {}
+}
+
+onMounted(() => { fetchData(); timer = setInterval(fetchData, 5000) })
+onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>
