@@ -14,6 +14,14 @@ path = "src/main.rs"
 # Enabled by default; disable with --no-default-features to build w/o nDPI.
 default = ["ndpi"]
 ndpi = []
+# Phase 6: Build as staticlib for embedding into Go agent (zero IPC mode).
+# Produces libcapture.a with C FFI exports.
+embedded = []
+
+[lib]
+name = "netsentry_capture"
+# Normal: rlib for tests/binary. With embedded: also staticlib for Go cgo.
+crate-type = ["rlib"]
 
 [build-dependencies]
 cc = "1.0"
