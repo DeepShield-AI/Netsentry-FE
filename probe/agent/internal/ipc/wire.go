@@ -46,7 +46,11 @@ const (
 	// PacketPayload: +36 bytes (6+6+2+2+1+1+2+1+1+1+1+4+4+1+3 = 36)
 	// FlowSnapshotEntry: +24 bytes (6+6+2+2+1+1+2+1+1+1+1 = 24)
 	PacketPayloadHeaderSize = 100 // v4
-	FlowSnapshotEntrySize   = 210 // v4: 186 + 24
+	FlowSnapshotEntrySizeV4 = 210 // v4: 186 + 24
+
+	// v5 payload sizes: adds security extraction fields.
+	// FlowSnapshotEntry: +122 bytes (16+16+64+1+1+2+20+2 = 122)
+	FlowSnapshotEntrySize = 332 // v5: 210 + 122
 
 	// PacketPayload nDPI flag bits (mirror probe/capture/src/worker.rs).
 	NdpiFlagFinal    uint16 = 1 << 0
@@ -198,6 +202,16 @@ type FlowSnapshotFrame struct {
 	L3Proto        uint8 // L3 protocol classification
 	Icmpv6Type     uint8 // ICMPv6 message type
 	Ipv6ExtMask    uint8 // IPv6 extension header bitmask
+
+	// Security extraction fields (v5). Zero on v1/v2/v3/v4 frames.
+	JA3Hash        [16]byte // JA3 client fingerprint (MD5)
+	JA3SHash       [16]byte // JA3S server fingerprint (MD5)
+	DNSAnswers     [64]byte // up to 4 IPv4/IPv6 answer IPs
+	DNSAnswerCount uint8    // number of DNS answers
+	HTTPMethod     uint8    // 0=unknown, 1=GET, 2=POST, ...
+	HTTPStatus     uint16   // HTTP response status code
+	TLSCertSHA1    [20]byte // first cert SHA1 (TLS 1.2)
+	TLSVersion     uint16   // 0x0303=TLS1.2, 0x0304=TLS1.3
 }
 
 // HeartbeatFrame is the decoded form of a FrameTypeHeartbeat frame.
@@ -319,9 +333,9 @@ func DecodePacket(h FrameHeader, payload []byte) (PacketFrame, error) {
 
 // DecodeFlowSnapshot parses a FlowSnapshot frame body. PayloadLen is exactly
 // one FlowSnapshotEntry (current capture impl pushes one entry per frame).
-// Supports v1 (74 bytes), v2 (90 bytes), v3 (186 bytes), v4 (210 bytes).
+// Supports v1 (74 bytes), v2 (90 bytes), v3 (186 bytes), v4 (210 bytes), v5 (332 bytes).
 func DecodeFlowSnapshot(h FrameHeader, payload []byte) (FlowSnapshotFrame, error) {
-	entrySize := FlowSnapshotEntrySize // v4
+	entrySize := FlowSnapshotEntrySize // v5
 	switch {
 	case h.Version <= 1:
 		entrySize = FlowSnapshotEntrySizeV1
@@ -329,6 +343,8 @@ func DecodeFlowSnapshot(h FrameHeader, payload []byte) (FlowSnapshotFrame, error
 		entrySize = FlowSnapshotEntrySizeV2
 	case h.Version == 3:
 		entrySize = FlowSnapshotEntrySizeV3
+	case h.Version == 4:
+		entrySize = FlowSnapshotEntrySizeV4
 	}
 	if len(payload) < entrySize {
 		return FlowSnapshotFrame{}, ErrPayloadShort
@@ -378,6 +394,17 @@ func DecodeFlowSnapshot(h FrameHeader, payload []byte) (FlowSnapshotFrame, error
 		f.L3Proto = payload[off+21]
 		f.Icmpv6Type = payload[off+22]
 		f.Ipv6ExtMask = payload[off+23]
+	}
+	if h.Version >= 5 {
+		off := 90 + HostFieldLen + 24 // = 210
+		copy(f.JA3Hash[:], payload[off:off+16])
+		copy(f.JA3SHash[:], payload[off+16:off+32])
+		copy(f.DNSAnswers[:], payload[off+32:off+96])
+		f.DNSAnswerCount = payload[off+96]
+		f.HTTPMethod = payload[off+97]
+		f.HTTPStatus = binary.LittleEndian.Uint16(payload[off+98 : off+100])
+		copy(f.TLSCertSHA1[:], payload[off+100:off+120])
+		f.TLSVersion = binary.LittleEndian.Uint16(payload[off+120 : off+122])
 	}
 	return f, nil
 }

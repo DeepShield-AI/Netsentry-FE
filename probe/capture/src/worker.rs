@@ -515,6 +515,16 @@ fn push_flow_snapshots(
             l3_proto: s.l3_proto as u8,
             icmpv6_type: s.icmpv6_type as u8,
             ipv6_ext_mask: s.ipv6_ext_mask,
+            // v5 security fields
+            ja3_hash: s.ja3_hash,
+            ja3s_hash: s.ja3s_hash,
+            dns_answers: s.dns_answers,
+            dns_answer_count: s.dns_answer_count,
+            http_method: s.http_method,
+            http_status: s.http_status,
+            tls_cert_sha1: s.tls_cert_sha1,
+            tls_version: s.tls_version,
+            _pad_v5: [0; 2],
         };
         // SAFETY: offset within buf.
         unsafe {

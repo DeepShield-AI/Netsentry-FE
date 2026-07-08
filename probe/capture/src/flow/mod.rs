@@ -39,7 +39,6 @@ impl Default for NdpiState {
     }
 }
 
-#[derive(Default)]
 pub struct FlowStats {
     pub packets: u64,
     pub bytes: u64,
@@ -54,6 +53,39 @@ pub struct FlowStats {
     pub icmpv6_type: Icmpv6Type,
     /// IPv6 extension header bitmask.
     pub ipv6_ext_mask: u8,
+    // ─── v5 security fields (populated once per flow) ───────────────
+    pub ja3_hash: [u8; 16],
+    pub ja3s_hash: [u8; 16],
+    pub dns_answers: [u8; 64],
+    pub dns_answer_count: u8,
+    pub http_method: u8,
+    pub http_status: u16,
+    pub tls_cert_sha1: [u8; 20],
+    pub tls_version: u16,
+}
+
+impl Default for FlowStats {
+    fn default() -> Self {
+        Self {
+            packets: 0,
+            bytes: 0,
+            first_seen_ns: 0,
+            last_seen_ns: 0,
+            ndpi: NdpiState::default(),
+            l2: L2Info::default(),
+            l3_proto: L3Proto::default(),
+            icmpv6_type: Icmpv6Type::default(),
+            ipv6_ext_mask: 0,
+            ja3_hash: [0; 16],
+            ja3s_hash: [0; 16],
+            dns_answers: [0; 64],
+            dns_answer_count: 0,
+            http_method: 0,
+            http_status: 0,
+            tls_cert_sha1: [0; 20],
+            tls_version: 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +108,15 @@ pub struct FlowSnapshot {
     pub icmpv6_type: Icmpv6Type,
     /// IPv6 extension header bitmask.
     pub ipv6_ext_mask: u8,
+    // ─── v5 security fields ─────────────────────────────────────────
+    pub ja3_hash: [u8; 16],
+    pub ja3s_hash: [u8; 16],
+    pub dns_answers: [u8; 64],
+    pub dns_answer_count: u8,
+    pub http_method: u8,
+    pub http_status: u16,
+    pub tls_cert_sha1: [u8; 20],
+    pub tls_version: u16,
 }
 
 pub struct FlowTable {
@@ -178,6 +219,14 @@ impl FlowTable {
                 l3_proto: v.l3_proto,
                 icmpv6_type: v.icmpv6_type,
                 ipv6_ext_mask: v.ipv6_ext_mask,
+                ja3_hash: v.ja3_hash,
+                ja3s_hash: v.ja3s_hash,
+                dns_answers: v.dns_answers,
+                dns_answer_count: v.dns_answer_count,
+                http_method: v.http_method,
+                http_status: v.http_status,
+                tls_cert_sha1: v.tls_cert_sha1,
+                tls_version: v.tls_version,
             });
             if v.last_seen_ns < cutoff {
                 to_remove.push(*k);

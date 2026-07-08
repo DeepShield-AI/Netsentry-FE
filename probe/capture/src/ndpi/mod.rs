@@ -53,6 +53,9 @@ mod stub {
 
     impl Detector {
         pub fn new() -> Self { Self(PhantomData) }
+        pub fn revision() -> &'static str { "stub" }
+        pub fn flow_ctx_size(&self) -> usize { 0 }
+        pub fn flow_host(&self, _flow: &FlowCtx) -> Option<String> { None }
         pub fn process(
             &mut self, _flow: &mut Option<Box<FlowCtx>>, _pkt: &[u8], _ts_ms: u64,
         ) -> Classification {
