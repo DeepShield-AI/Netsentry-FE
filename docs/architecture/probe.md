@@ -53,6 +53,20 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 - **低流量 flush**：`IsolatedHandler` 在缓冲 < 16 条时逐帧检查 2 ms 超时，保证低流量实时性。
 - **Capture 重启自愈**：SHM ring 消费者在检测到 capture 重置 `write_idx` 后，自动把 `read_idx` 同步到当前写位置，无需重启 agent。
 
+## 性能
+
+| 维度 | 指标 | 来源 |
+|---|---|---|
+| Capture 单核（无 nDPI） | ~7–8 Mpps | AF_PACKET v3 + 手写 L2-L4 解析 |
+| Capture 单核（含 nDPI 均摊） | ~6 Mpps | 流表 upsert ~30 ns + nDPI 前 N 包 ~200 ns |
+| Agent 单 pump 混合流量 | ~25–40 Mpps / 60–96 Gbps（300B 均包） | Shared-Nothing + IsolatedHandler |
+| Agent 5 pump 并行混合流量 | ~25–40 Mpps（当前），~50–80 Mpps（Phase 1 目标） | `docs/architecture/TODO-capture.md` |
+| IPC 开销 | ~30 ns/pkt | mmap SHM SPSC ring（不成为 10G 瓶颈） |
+| 10G 小包线速 | 14.88 Mpps | 约 2–3 capture 核即可扛住 |
+| 端到端告警延迟 | < 1s（M1 目标） | 告警引擎内存索引 + 限流 |
+
+> 注：以上为设计目标与理论预算，具体实测值依赖网卡、混合流量比例、parse_level 配置。
+
 ## 日志
 
 日志统一写入 `../log/YYYY-MM-DD/component-HHMMSS.log`（按天分文件夹，文件名带时间戳）。
