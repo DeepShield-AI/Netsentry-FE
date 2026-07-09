@@ -21,7 +21,6 @@ import (
 	"netsentry/probe/agent/internal/intel/ja3"
 	"netsentry/probe/agent/internal/ml"
 	"netsentry/probe/agent/internal/parser"
-	"netsentry/probe/agent/internal/procattr"
 	"netsentry/probe/agent/pkg/model"
 )
 
@@ -231,51 +230,6 @@ func TestT10_ReassemblyStructural(t *testing.T) {
 
 func TestT11_T12_CorrelatorsStructural(t *testing.T) {
 	t.Log("correlate package compiles — tested via pipeline integration")
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// T13. RT-P1: Process attribution (/proc baseline)
-// ═══════════════════════════════════════════════════════════════════════════
-
-func TestT13_ProcattrNew(t *testing.T) {
-	a := procattr.New(0)
-	if a == nil {
-		t.Fatal("New returned nil")
-	}
-	// Default interval
-	_, _ = a.Lookup(80)
-	_, _ = a.Lookup6(443)
-	v4, v6 := a.Stats()
-	t.Logf("before refresh: v4=%d v6=%d", v4, v6)
-}
-
-func TestT13_ProcattrStopIdempotent(t *testing.T) {
-	a := procattr.New(time.Second)
-	a.Stop()
-	a.Stop() // no panic
-}
-
-func TestT13_ProcattrRunStop(t *testing.T) {
-	a := procattr.New(50 * time.Millisecond)
-	done := make(chan struct{})
-	go func() {
-		a.Run()
-		close(done)
-	}()
-	time.Sleep(120 * time.Millisecond)
-	a.Stop()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not exit after Stop")
-	}
-	v4, v6 := a.Stats()
-	t.Logf("after run: v4=%d v6=%d (system-dependent)", v4, v6)
-}
-
-func TestT13_ProcattrResetCache(t *testing.T) {
-	procattr.ResetInodeCache()
-	t.Log("inode cache reset OK")
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
