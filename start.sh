@@ -145,7 +145,7 @@ trap cleanup EXIT INT TERM
 
 # 如果 systemd 服务正在运行且我们不是被 systemd 调用，先停掉它，
 # 否则 systemd 会在 5s 后重启并杀死我们的进程。
-if [ -z "$INVOCATION_ID" ] && systemctl is-active netsentry.service >/dev/null 2>&1; then
+if [ -z "${INVOCATION_ID:-}" ] && systemctl is-active netsentry.service >/dev/null 2>&1; then
     echo "▶ 检测到 netsentry.service 正在运行，先停止..."
     systemctl stop netsentry.service 2>/dev/null || true
     sleep 1
