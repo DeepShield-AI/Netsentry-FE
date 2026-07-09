@@ -264,7 +264,7 @@ block_size = ${BLOCK_SIZE:-1048576}
 block_count = ${BLOCK_COUNT:-64}
 frame_size = ${FRAME_SIZE:-2048}
 block_timeout_ms = ${BLOCK_TIMEOUT:-10}
-snaplen = ${CAP_SNAPLEN:-1500}
+snaplen = ${CAP_SNAPLEN:-256}
 workers = $(if [[ "${WORKERS:-auto}" == \[* ]]; then echo "${WORKERS}"; else echo "\"${WORKERS:-auto}\""; fi)
 ipc_backpressure_threshold = ${BACKPRESSURE:-10000}
 max_worker_restarts = ${MAX_RESTARTS:-5}
@@ -272,11 +272,11 @@ max_worker_restarts = ${MAX_RESTARTS:-5}
 [flow_table]
 size_per_core = ${FLOW_SIZE:-65536}
 expire_seconds = ${FLOW_EXPIRE:-60}
-snapshot_interval_ms = ${FLOW_SNAP_INT:-100}
+snapshot_interval_ms = ${FLOW_SNAP_INT:-500}
 
 [ipc]
 shm_dir = "$SHM_DIR"
-ring_capacity = ${RING_CAP:-4096}
+ring_capacity = ${RING_CAP:-65536}
 ring_slot_size = ${RING_SLOT:-2048}
 
 [sample]
