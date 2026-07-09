@@ -57,7 +57,6 @@ ALTER TABLE netsentry.session_flows
 ALTER TABLE netsentry.session_flows
     ADD COLUMN IF NOT EXISTS segment_ids Array(UInt32) DEFAULT [] AFTER host_server_name;
 ALTER TABLE netsentry.session_flows MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
-ALTER TABLE netsentry.flow_features MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
