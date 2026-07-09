@@ -32,7 +32,6 @@ import (
 	"netsentry/probe/agent/internal/ml"
 	"netsentry/probe/agent/internal/pcapfederation"
 	"netsentry/probe/agent/internal/pipeline"
-	"netsentry/probe/agent/internal/procattr"
 	"netsentry/probe/agent/internal/reassembly"
 	"netsentry/probe/agent/internal/store"
 	"netsentry/probe/agent/internal/trafficstats"
@@ -381,12 +380,6 @@ func main() {
 	tlsHSTracker := correlate.NewTLSHandshakeTracker(0)
 	dispatcher.SetConnLatencyTrackers(tcpConnTracker, tlsHSTracker)
 	slog.Info("TCP connection latency tracking enabled")
-
-	// Process attribution: eBPF socket trace (real-time) with /proc fallback.
-	procProvider, procCleanup := procattr.NewProvider(5 * time.Second)
-	defer procCleanup()
-	dispatcher.SetProcAttributor(procProvider)
-	slog.Info("process attribution enabled")
 
 	// JA3 threat intel (RT-P2): match TLS fingerprints against known-bad list.
 	ja3Store := ja3.NewStore()

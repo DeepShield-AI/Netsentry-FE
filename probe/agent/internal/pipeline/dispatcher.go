@@ -32,7 +32,6 @@ import (
 	"netsentry/probe/agent/internal/intel/ja3"
 	"netsentry/probe/agent/internal/ipc"
 	"netsentry/probe/agent/internal/parser"
-	"netsentry/probe/agent/internal/procattr"
 	"netsentry/probe/agent/internal/reassembly"
 	"netsentry/probe/agent/internal/store"
 	"netsentry/probe/agent/internal/trafficstats"
@@ -268,11 +267,6 @@ type Dispatcher struct {
 	// Flow.SegmentIDs at write time for O(K) PCAP extraction. May be nil.
 	segmentLookup func(firstNs, lastNs int64) []uint32
 
-	// procAttributor provides process attribution for local flows.
-	// May be nil — process fields stay zero.
-	// Backed by eBPF socket trace (real-time) or /proc polling (fallback).
-	procAttributor procattr.Provider
-
 	// ja3Store provides JA3 fingerprint threat intel matching. May be nil.
 	ja3Store *ja3.Store
 
@@ -342,12 +336,6 @@ func (d *Dispatcher) SetStoreL2Frames(on bool) { d.storeL2Frames = on }
 // populated, enabling O(K) PCAP extraction.
 func (d *Dispatcher) SetSegmentLookup(fn func(firstNs, lastNs int64) []uint32) {
 	d.segmentLookup = fn
-}
-
-// SetProcAttributor sets the process attributor (eBPF or /proc fallback).
-// When set, outbound flows will have ProcessPID/ProcessName/ProcessExe populated.
-func (d *Dispatcher) SetProcAttributor(p procattr.Provider) {
-	d.procAttributor = p
 }
 
 // SetJA3Store sets the JA3 threat intel store. When set, TLS sessions
@@ -493,25 +481,6 @@ func (d *Dispatcher) SetFlowFilterIgnorePorts(ports []int) {
 		}
 	}
 	d.flowFilterIgnorePorts = m
-}
-
-// attributFlow populates ProcessPID/ProcessName/ProcessExe on the flow
-// by looking up the local source port in the /proc attributor.
-func (d *Dispatcher) attributFlow(flow *model.Flow) {
-	// For outbound flows, the local port is the source port.
-	// For inbound flows, the local port is the destination port.
-	// We try source port first (most common for outbound client flows).
-	if entry, ok := d.procAttributor.Lookup(flow.FiveTuple.SrcPort); ok {
-		flow.ProcessPID = entry.PID
-		flow.ProcessName = entry.Name
-		flow.ProcessExe = entry.Exe
-		return
-	}
-	if entry, ok := d.procAttributor.Lookup(flow.FiveTuple.DstPort); ok {
-		flow.ProcessPID = entry.PID
-		flow.ProcessName = entry.Name
-		flow.ProcessExe = entry.Exe
-	}
 }
 
 // fiveTupleHash computes a FNV-1a hash of the five-tuple for use as a
@@ -1108,10 +1077,6 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			firstNs := flow.Timestamp.UnixNano()
 			lastNs := firstNs + int64(flow.DurationMs)*1e6
 			flow.SegmentIDs = d.segmentLookup(firstNs, lastNs)
-		}
-		// Populate process attribution from /proc baseline.
-		if d.procAttributor != nil && flow.ProcessPID == 0 {
-			d.attributFlow(flow)
 		}
 		d.store.PushFlow(flow)
 	}

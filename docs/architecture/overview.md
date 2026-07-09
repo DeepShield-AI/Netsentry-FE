@@ -5,10 +5,10 @@
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
 > 当前真实进度见 `../STATUS.md`，要点：
-> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / 进程归因 / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
+> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
 > - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager 的 gRPC、Kafka 告警总线、Redis 规则缓存。这些组件下文图中标注为「(M2+ 目标)」。
 > - ✅ **深度优化已落地（Phase 1–5）**：Shared-Nothing Pipeline / Wire v5 安全字段 / eBPF Pre-Filter 占位代码 / WAL 分层存储 / 列式批量 IPC 占位。生产路径仍为 SHM SPSC ring，Ring 消费者已增加 capture 重启自动恢复机制。
-> - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP 已实现但默认回退到 AF_PACKET；eBPF 进程归属为 M2 目标，当前用 /proc baseline）。
+> - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP 已实现但默认回退到 AF_PACKET）。
 
 ---
 
@@ -65,7 +65,6 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - MAZU 异常 / 威胁情报    │◄─── /pcap/* ─────┘                │
 │  │   - 因果链分析 / ML 推理    │                                   │
 │  │   - Shared-Nothing per-pump pipeline                          │
-│  │   - 进程归因 (/proc)        │                                   │
 │  │   - NetSentry 哨兵 (16 工具)  │                                   │
 │  │   - WAL Tiered Store → ClickHouse                           │
 │  │   - 批量写 / 查询 ClickHouse│                                   │
@@ -94,7 +93,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 ### 1.2 目标态（M2+ 集中管控 · 18 个月 GA）
 
 下图为目标形态。标 **(M2+)** 的组件尚未实现；capture 的 AF_XDP/eBPF 为 M2 目标
-（当前是 AF_PACKET v3 + /proc 进程归属）。每个探针仍保留 §1.1 的本地 dashboard 与
+（当前是 AF_PACKET v3）。每个探针仍保留 §1.1 的本地 dashboard 与
 全流量 PCAP 取证，Manager/Console 在其之上做跨探针的纳管与聚合。
 
 ```
@@ -127,13 +126,12 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - 抓包：AF_PACKET v3（现）/ AF_XDP (M2+)             │  │
 │  │   - L2-L4 解析 + 流哈希 + nDPI 分类                    │  │
 │  │   - 全流量 PCAP 段文件 + .idx 偏移索引                 │  │
-│  │   - 进程归属：/proc（现）/ eBPF socket trace (M2+)     │  │
 │  └─────────────────────┬──────────────────────────────────┘  │
 │                        │ shared memory ring                  │
 │  ┌─────────────────────┴──────────────────────────────────┐  │
 │  │ netsentry-agent (Go)                                   │  │
 │  │   - L7 解析 (DNS/HTTP/TLS/HTTP2/QUIC) + 告警引擎      │  │
-│  │   - 因果链分析 + ML 推理 + 进程归因 (/proc)           │  │
+│  │   - 因果链分析 + ML 推理                              │  │
 │  │   - NetSentry 哨兵 (16 工具) → DeepShield 大模型          │  │
 │  │   - 批量写 ClickHouse / /pcap/* 取证 / 内置 dashboard  │  │
 │  │   - Uplink: WAL 断线重传 + 配置/定价心跳              │  │
@@ -153,8 +151,8 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 | 组件 | 语言 | 职责 | 部署形态 |
 |---|---|---|---|
-| **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、全流量 PCAP+`.idx` 落盘（AF_XDP 已实现，eBPF 进程归属为 M2 目标） | 探针节点单进程，绑核 |
-| **probe/agent** | Go | L7 解析、告警引擎、因果链分析、ML 推理、进程归因、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络智能哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
+| **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、全流量 PCAP+`.idx` 落盘（AF_XDP 已实现，默认 AF_PACKET） | 探针节点单进程，绑核 |
+| **probe/agent** | Go | L7 解析、告警引擎、因果链分析、ML 推理、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络智能哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
 | **probe/watchdog** | Go | 进程存活监控、自动重启、系统资源采集、告警通知、健康持久化 | 探针节点单进程 (:7090) |
 | **probe/ml** | Python | 应用分类、异常检测推理 | 探针节点旁置 gRPC 服务 |
 | **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |
@@ -237,7 +235,6 @@ NIC RX queue (RSS)
   → 告警引擎 (内存索引 + Hyperscan)
   → 因果链分析 (攻击链路关联)
   → ML 推理 (流特征异常检测)
-  → 进程归因 (/proc → PID/名称)
   → ClickHouse 批量 INSERT (每 100ms / 10k 行)
   → Uplink WAL (断线重传 → Server)
   → NetSentry 网络智能哨兵可查询以上所有数据 (通过 16 个工具函数)

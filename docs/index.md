@@ -49,7 +49,6 @@
 - **因果链分析**：攻击链路自动关联，横向移动检测
 - **NetSentry 网络智能哨兵**：16 工具 + LLM Function Calling，统一连接 DeepShield 大模型，SSE 流式输出，Token 审计计费
 - **ML 推理**：流特征异常检测，在线推理
-- **进程归因**：流量 → 进程 PID/名称自动映射（/proc baseline）
 - **Uplink**：探针 → DeepShield 大模型，WAL 断线重传，配置/定价心跳同步
 - **持久化**：ClickHouse 批量写入 + 历史查询 + janitor 清理
 - **可视化仪表盘**：Vue 3 单页应用，130+ 组件含 80 个 NetVisor 原生页面
