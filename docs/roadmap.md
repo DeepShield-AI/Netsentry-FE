@@ -77,14 +77,13 @@
 - [x] L2-L4 解析（零拷贝手写 ETH/VLAN/v4/v6/TCP/UDP/ICMP）✅ 提前到 M1
 - [x] 流表 per-core（hashbrown，惰性淘汰 + drain 快照）✅ 提前到 M1
 - [x] eBPF Pre-Filter 占位代码（XDP/TC + BPF map）✅ 提前到 M1/深度优化 Phase 3
-- [ ] eBPF socket trace 做进程归属 — `src/ebpf/` 待扩展 socket trace（当前用 /proc）
+- [x] eBPF socket trace 做进程归属 ✅ 实现于 agent 侧（cilium/ebpf + tracepoint/kprobe → sock_pid_map）
 - [x] shared memory ring IPC（mmap SHM SPSC ring）✅ 提前到 M1
 
 ### Probe Agent (Go)
 - [x] 切换到 Rust capture IPC 作为输入 ✅ 提前到 M1
 - [x] L7 解析增强（HTTP/2、QUIC 元数据、增加 TLS extensions）✅
-- [x] 进程归属：/proc baseline 已实现（procattr 模块）
-- [ ] 进程归属切 eBPF
+- [x] 进程归属：/proc baseline + eBPF socket trace（自动切换）✅
 - [x] 集成 ML 推理 client（gRPC）✅
 - [x] 移植 MAZU 异常检测（`internal/anomaly/`）✅ 提前到 M1
 - [x] 因果链分析（causal 模块：linker + pattern + query）

@@ -11,7 +11,7 @@
 - 告警引擎（内存索引 + 限流器）、时间窗异常检测（端口扫描 + 流量基线 spike）、威胁情报匹配
 - **因果链分析**：攻击链路自动关联，横向移动检测（`internal/causal/`）
 - **ML 推理**：流特征异常检测，gRPC client（`internal/ml/`）
-- **进程归因**：流量 → 进程 PID/名称映射，/proc baseline（`internal/procattr/`）
+- **进程归因**：流量 → 进程 PID/名称映射，eBPF socket trace 实时追踪 + /proc 回退（`internal/procattr/`）
 - **JA3/JA4 TLS 指纹**：TLS Client Hello 指纹提取（`internal/intel/ja3/`）
 - **Shared-Nothing Pipeline**：每个 SHM pump 拥有独立的 `IsolatedHandler`，本地缓冲 flow 快照后批量 flush，消除跨 pump 的锁竞争
 - **WAL Tiered Store**：mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse，ClickHouse 不可用时本地降级
@@ -24,7 +24,7 @@
 - 全流量 PCAP 取证检索（按会话/IP 提取下载）
 - HTTP API + 内置托管探针仪表盘于 `/ui/`（含 80 个 NetVisor 原生页面）
 
-🚧 **尚未实现（M2 目标）**：进程归属切 eBPF、与 Manager 的 gRPC 心跳/配置同步。
+🚧 **尚未实现（M2 目标）**：与 Manager 的 gRPC 心跳/配置同步。
 
 ## 编译 & 运行
 
@@ -86,7 +86,7 @@ internal/
   intel/          威胁情报匹配 + JA3/JA4 TLS 指纹
   causal/         因果链分析（linker + pattern + query + helpers）
   ml/             ML 推理 client + worker（gRPC）
-  procattr/       进程归因（/proc baseline → PID/名称映射）
+  procattr/       进程归因（eBPF socket trace + /proc fallback → PID/名称映射）
   manifest/       PCAP 段索引 manifest（SQLite store + scanner）
   store/          ClickHouse 写入 / 批量 / 查询 / 历史 / janitor（+ Noop 降级 + WAL Tiered Store）
   uplink/         探针 → DeepShield 大模型（WAL + tee store + config sync + heartbeat）

@@ -64,6 +64,7 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 | IPC 开销 | ~30 ns/pkt | mmap SHM SPSC ring（不成为 10G 瓶颈） |
 | 10G 小包线速 | 14.88 Mpps | 约 2–3 capture 核即可扛住 |
 | 端到端告警延迟 | < 1s（M1 目标） | 告警引擎内存索引 + 限流 |
+| 进程归属延迟 | ~100 ns（eBPF map lookup） | 替代 /proc 5s 轮询，短连接不遗漏 |
 
 > 注：以上为设计目标与理论预算，具体实测值依赖网卡、混合流量比例、parse_level 配置。
 
