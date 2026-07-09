@@ -509,6 +509,11 @@ fn flush_batch(
 // Flow snapshot + heartbeat push
 // ───────────────────────────────────────────────────────────────────────────
 
+/// Maximum flow snapshot frames to push per cycle. This prevents a large
+/// flow table from generating a burst that saturates the ring and stalls
+/// the hot loop. Remaining flows will be sent in subsequent cycles.
+const MAX_SNAPSHOT_PUSH_PER_CYCLE: usize = 4096;
+
 fn push_flow_snapshots(
     writer: &IpcWriter,
     flow: &mut FlowTable,
@@ -524,8 +529,15 @@ fn push_flow_snapshots(
     let entry_size = wire::FLOW_SNAPSHOT_ENTRY_SIZE;
     let frame_size = wire::FRAME_HEADER_SIZE + entry_size;
     let mut buf = vec![0u8; frame_size];
+    let limit = out.len().min(MAX_SNAPSHOT_PUSH_PER_CYCLE);
 
-    for s in out.iter() {
+    let mut push_failures: u32 = 0;
+    for s in out[..limit].iter() {
+        // Bail early if ring is congested — avoid blocking the hot loop.
+        if push_failures >= 8 {
+            break;
+        }
+
         let hdr = wire::FrameHeader {
             magic: wire::MAGIC,
             version: wire::VERSION,
@@ -593,6 +605,9 @@ fn push_flow_snapshots(
 
         if writer.try_push_priority(&buf).is_err() {
             metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
+            push_failures += 1;
+        } else {
+            push_failures = 0;
         }
     }
 }
