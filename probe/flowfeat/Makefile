@@ -18,7 +18,7 @@ BUILD_DIR := build
 MAIN_SRCS := main.cpp $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.cpp))
 MAIN_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(MAIN_SRCS))
 
-TARGET := siteguard-flowfeat
+TARGET := netsentry-flowfeat
 
 all: $(TARGET)
 

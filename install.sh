@@ -5,17 +5,19 @@
 #
 #   1.  检测 OS (Ubuntu/Debian | RHEL/CentOS/Fedora/Alibaba | Arch)
 #   2.  安装系统级构建依赖 (gcc, pkg-config, libpcap, cmake, fftw3 等)
-#   3.  安装/升级工具链：Go >= 1.24.1 | Rust (stable) | Node >= 18 LTS
-#   4.  从源码构建 nDPI (>= 4.10, 深度协议识别)
-#   5.  (可选) 安装 ClickHouse (持久化流特征/历史数据)
-#   6.  从源码构建 PcapPlusPlus (流特征抽取器依赖)
-#   7.  从源码构建 Zeek (深度协议分析引擎)
-#   8.  编译 NetSentry 全部组件:
-#         - capture (Rust, AF_PACKET + nDPI)
-#         - agent   (Go, IPC + API + ClickHouse)
-#         - flowfeat (C++, lzprobe 流特征抽取器)
+#   3.  安装/升级 Go >= 1.24.1
+#   4.  安装/升级 Rust (stable)
+#   5.  安装/升级 Node.js >= 18 LTS
+#   6.  (可选) 从源码构建 nDPI 4.12 (深度协议识别)
+#   7.  (可选) 安装 ClickHouse (持久化)
+#   8.  (可选) 构建 PcapPlusPlus (flow-feature extractor 依赖)
+#   9.  (可选) 构建 Zeek (离线 PCAP 协议分析引擎)
+#   10. 编译 NetSentry 全部组件 + 创建 systemd 服务:
+#         - capture   (Rust, AF_PACKET v3 + nDPI 4.12)
+#         - agent     (Go, L7 解析 + 告警 + ClickHouse)
+#         - watchdog  (Go, 进程存活监控 + 自动重启)
+#         - flowfeat  (C++, lzprobe 流特征抽取) [可选]
 #         - dashboard (Vue3 + Vite SPA)
-#   8.  创建 systemd 服务并自动启动
 #
 # Usage:
 #   sudo bash install.sh                  # 一键全量安装+部署
@@ -114,7 +116,7 @@ if [ "$EUID" -ne 0 ] && [ "$CHECK_ONLY" = "0" ]; then
 fi
 
 # ─── detect OS ────────────────────────────────────────────────────────────
-step "1/9  Detecting OS"
+step "1/10  Detecting OS"
 if [ ! -r /etc/os-release ]; then
     fail "/etc/os-release missing — unsupported OS"
     exit 1
@@ -159,7 +161,7 @@ gh_url() {
 }
 
 # ─── 2.  OS-level build deps ──────────────────────────────────────────────
-step "2/9  System build dependencies"
+step "2/10  System build dependencies"
 
 declare -a APT_PKGS=(
     build-essential pkg-config git curl ca-certificates
@@ -203,7 +205,7 @@ else
 fi
 
 # ─── 3.  Go toolchain ─────────────────────────────────────────────────────
-step "3/9  Go toolchain (>= $GO_MIN_VERSION)"
+step "3/10  Go toolchain (>= $GO_MIN_VERSION)"
 
 need_go=1
 if command -v go >/dev/null 2>&1; then
@@ -252,7 +254,7 @@ EOF
 fi
 
 # ─── 4.  Rust toolchain ───────────────────────────────────────────────────
-step "4/9  Rust toolchain (stable)"
+step "4/10  Rust toolchain (stable)"
 
 if command -v cargo >/dev/null 2>&1; then
     ok "Rust $(cargo --version | awk '{print $2}') already installed"
@@ -295,7 +297,7 @@ CARGOEOF
 fi
 
 # ─── 5.  Node.js + npm ────────────────────────────────────────────────────
-step "5/9  Node.js (>= $NODE_MIN_MAJOR LTS)"
+step "5/10  Node.js (>= $NODE_MIN_MAJOR LTS)"
 
 need_node=1
 if command -v node >/dev/null 2>&1; then
@@ -338,7 +340,7 @@ if [ "$USE_CN_MIRROR" = "1" ] && command -v go >/dev/null 2>&1; then
 fi
 
 # ─── 6.  nDPI (optional, but strongly recommended) ────────────────────────
-step "6/9  nDPI (>= $NDPI_MIN_VERSION)"
+step "6/10  nDPI (>= $NDPI_MIN_VERSION)"
 
 if [ "$SKIP_NDPI" = "1" ]; then
     warn "nDPI install skipped (--skip-ndpi). Capture will run with --no-default-features."
@@ -385,7 +387,7 @@ else
 fi
 
 # ─── 7.  ClickHouse (optional) ────────────────────────────────────────────
-step "7/9  ClickHouse server + client (optional)"
+step "7/10  ClickHouse server + client (optional)"
 
 if [ "$SKIP_CLICKHOUSE" = "1" ]; then
     warn "ClickHouse install skipped (--skip-clickhouse). Agent will run with Noop store."
@@ -553,17 +555,17 @@ else
     ok "capture → probe/capture/target/release/netsentry-capture"
 
     say "▶ Building agent (Go)"
-    mkdir -p bin
-    ( cd probe/agent && go build -o ../../bin/netsentry-agent ./cmd/agent ) \
+    mkdir -p .run
+    ( cd probe/agent && go build -o ../../.run/agent ./cmd/agent ) \
         >"$LOG_DIR/build-agent.log" 2>&1 || {
         fail "agent build failed — see $LOG_DIR/build-agent.log"; exit 1; }
-    ok "agent → bin/netsentry-agent"
+    ok "agent → .run/agent"
 
     say "▶ Building watchdog (Go)"
-    ( cd probe/watchdog && go build -o ../../bin/netsentry-watchdog ./cmd/watchdog ) \
+    ( cd probe/watchdog && go build -o ../../.run/watchdog ./cmd/watchdog ) \
         >"$LOG_DIR/build-watchdog.log" 2>&1 || {
         fail "watchdog build failed — see $LOG_DIR/build-watchdog.log"; exit 1; }
-    ok "watchdog → bin/netsentry-watchdog"
+    ok "watchdog → .run/watchdog"
 
     # Flow-feature extractor (vendored lzprobe, C++). OPTIONAL: requires
     # PcapPlusPlus + libpcap + libfftw3. If PcapPlusPlus isn't found we skip it
@@ -580,7 +582,7 @@ else
     if [ -n "$ff_prefix" ]; then
         if ( cd probe/flowfeat && make PCAPPP="$ff_prefix" ) \
                 >"$LOG_DIR/build-flowfeat.log" 2>&1; then
-            ok "flowfeat → probe/flowfeat/netsentry-flowfeat (PcapPlusPlus: $ff_prefix)"
+            ok "flowfeat → probe/flowfeat/netsentry-flowfeat"
         else
             info "flowfeat build failed (optional) — see $LOG_DIR/build-flowfeat.log; flow_features stays disabled"
         fi
