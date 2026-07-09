@@ -520,6 +520,7 @@ func main() {
 	mux.HandleFunc("/recent/l2events", recentFlowsHandler(caches.L2Events))
 	mux.HandleFunc("/recent/dns_transactions", recentDNSTxHandler(caches.DNSTx))
 	mux.HandleFunc("/recent/http_transactions", recentHTTPTxHandler(caches.HTTPTx))
+	mux.HandleFunc("/recent/http_stats", httpStatsHandler(caches.HTTPTx))
 	// Historical / aggregated endpoints — served only when ClickHouse is
 	// reachable. When chQuery is nil they return 503 with {"disabled":true}.
 	mux.HandleFunc("/history/dns_transactions", historyDNSTxHandler(chQuery))
