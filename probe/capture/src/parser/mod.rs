@@ -3,6 +3,7 @@
 //! 设计原则：
 //! - 全部 byte slice 操作，不复制 payload
 //! - 不分配堆内存，所有结果引用 mmap 字节
+
 //! - 不解析 L7（DNS/HTTP/TLS）——那是 Go agent 的工作
 //!
 //! 支持：
@@ -17,6 +18,9 @@
 //! - 零分配、零拷贝：所有结果引用 mmap 字节
 //! - 分支最小化：L2Info 总是填充，无 Option 路径
 //! - 无 hash map 查找在解析路径
+
+// PPPoE constants use industry-standard mixed-case naming (ETH_P_PPPoE_*).
+#![allow(non_upper_case_globals)]
 
 const ETH_HLEN: usize = 14;
 const ETH_P_IP: u16 = 0x0800;
