@@ -258,7 +258,7 @@ pub fn run(
                 let should_push = if backpressure_active {
                     is_new
                 } else {
-                    decide_sample(&cfg, is_new, flow_ipc_sent, flow_pkts)
+                    decide_sample(&cfg, is_new, flow_ipc_sent, flow_pkts, cls.is_final)
                 };
 
                 if should_push {
@@ -367,15 +367,24 @@ pub fn run(
 // Sampling decision
 // ───────────────────────────────────────────────────────────────────────────
 
-fn decide_sample(cfg: &Config, is_new: bool, flow_ipc_sent: u32, flow_packets: u64) -> bool {
+fn decide_sample(cfg: &Config, is_new: bool, flow_ipc_sent: u32, flow_packets: u64, ndpi_final: bool) -> bool {
     match cfg.sample.strategy.as_str() {
         "all" => true,
         "first_n_per_flow" => {
-            // Always push the first N packets of each flow (enough for nDPI to classify).
+            // Once nDPI has classified the flow, no need to keep pushing packets.
+            // Most protocols are identified in 1-3 packets.
+            if ndpi_final && flow_ipc_sent >= 1 {
+                // Still honour periodic sampling for long-lived flows.
+                if cfg.sample.periodic_every > 0 {
+                    return (flow_packets % cfg.sample.periodic_every as u64) == 0;
+                }
+                return false;
+            }
+            // Push first N packets for nDPI classification.
             if flow_ipc_sent < cfg.sample.first_n {
                 return true;
             }
-            // After first_n, periodically sample to track long-lived flow changes.
+            // After first_n, periodically sample.
             if cfg.sample.periodic_every > 0 {
                 return (flow_packets % cfg.sample.periodic_every as u64) == 0;
             }

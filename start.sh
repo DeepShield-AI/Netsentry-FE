@@ -281,7 +281,7 @@ ring_slot_size = ${RING_SLOT:-2048}
 
 [sample]
 strategy = "${SAMPLE_STRAT:-first_n_per_flow}"
-first_n = ${SAMPLE_FIRST:-16}
+first_n = ${SAMPLE_FIRST:-6}
 periodic_every = ${SAMPLE_PERIOD:-1000}
 
 [control]
