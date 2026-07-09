@@ -268,9 +268,10 @@ type Dispatcher struct {
 	// Flow.SegmentIDs at write time for O(K) PCAP extraction. May be nil.
 	segmentLookup func(firstNs, lastNs int64) []uint32
 
-	// procAttributor provides /proc-based process attribution for local
-	// flows. May be nil — process fields stay zero.
-	procAttributor *procattr.Attributor
+	// procAttributor provides process attribution for local flows.
+	// May be nil — process fields stay zero.
+	// Backed by eBPF socket trace (real-time) or /proc polling (fallback).
+	procAttributor procattr.Provider
 
 	// ja3Store provides JA3 fingerprint threat intel matching. May be nil.
 	ja3Store *ja3.Store
@@ -343,10 +344,10 @@ func (d *Dispatcher) SetSegmentLookup(fn func(firstNs, lastNs int64) []uint32) {
 	d.segmentLookup = fn
 }
 
-// SetProcAttributor sets the /proc-based process attributor. When set,
-// outbound flows will have ProcessPID/ProcessName/ProcessExe populated.
-func (d *Dispatcher) SetProcAttributor(a *procattr.Attributor) {
-	d.procAttributor = a
+// SetProcAttributor sets the process attributor (eBPF or /proc fallback).
+// When set, outbound flows will have ProcessPID/ProcessName/ProcessExe populated.
+func (d *Dispatcher) SetProcAttributor(p procattr.Provider) {
+	d.procAttributor = p
 }
 
 // SetJA3Store sets the JA3 threat intel store. When set, TLS sessions

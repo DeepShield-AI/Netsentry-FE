@@ -382,12 +382,11 @@ func main() {
 	dispatcher.SetConnLatencyTrackers(tcpConnTracker, tlsHSTracker)
 	slog.Info("TCP connection latency tracking enabled")
 
-	// Process attribution via /proc baseline (RT-P1b).
-	// Polls /proc/net/{tcp,udp,tcp6,udp6} every 5s to map local ports → PID.
-	procAttr := procattr.New(5 * time.Second)
-	go procAttr.Run()
-	dispatcher.SetProcAttributor(procAttr)
-	slog.Info("process attribution: /proc baseline enabled")
+	// Process attribution: eBPF socket trace (real-time) with /proc fallback.
+	procProvider, procCleanup := procattr.NewProvider(5 * time.Second)
+	defer procCleanup()
+	dispatcher.SetProcAttributor(procProvider)
+	slog.Info("process attribution enabled")
 
 	// JA3 threat intel (RT-P2): match TLS fingerprints against known-bad list.
 	ja3Store := ja3.NewStore()
