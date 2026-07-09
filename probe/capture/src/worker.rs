@@ -512,7 +512,7 @@ fn flush_batch(
 /// Maximum flow snapshot frames to push per cycle. This prevents a large
 /// flow table from generating a burst that saturates the ring and stalls
 /// the hot loop. Remaining flows will be sent in subsequent cycles.
-const MAX_SNAPSHOT_PUSH_PER_CYCLE: usize = 4096;
+const MAX_SNAPSHOT_PUSH_PER_CYCLE: usize = 512;
 
 fn push_flow_snapshots(
     writer: &IpcWriter,

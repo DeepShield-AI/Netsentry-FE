@@ -270,9 +270,9 @@ ipc_backpressure_threshold = ${BACKPRESSURE:-10000}
 max_worker_restarts = ${MAX_RESTARTS:-5}
 
 [flow_table]
-size_per_core = ${FLOW_SIZE:-65536}
+size_per_core = ${FLOW_SIZE:-32768}
 expire_seconds = ${FLOW_EXPIRE:-60}
-snapshot_interval_ms = ${FLOW_SNAP_INT:-500}
+snapshot_interval_ms = ${FLOW_SNAP_INT:-5000}
 
 [ipc]
 shm_dir = "$SHM_DIR"

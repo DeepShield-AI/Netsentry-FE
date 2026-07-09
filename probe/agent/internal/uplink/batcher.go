@@ -232,6 +232,14 @@ func (tb *tableBatcher) flush(b *Batcher) {
 // sendRows uploads a batch of rows. On failure, it writes to WAL (if enabled)
 // for later retry. retryCount is the number of previous failures for this batch.
 func (b *Batcher) sendRows(table string, rows []map[string]any, tb *tableBatcher, retryCount int) {
+	// Don't attempt send or create WAL entries without a valid agent_id.
+	if b.client.cfg.AgentID == 0 {
+		if tb != nil {
+			tb.rowsDropped.Add(uint64(len(rows)))
+		}
+		return
+	}
+
 	tables := map[string][]map[string]any{
 		table: rows,
 	}
@@ -294,6 +302,10 @@ func retryBackoff(retryCount int) time.Duration {
 // flushWAL retries all WAL entries that are ready (NextRetry <= now).
 func (b *Batcher) flushWAL() {
 	if b.wal == nil {
+		return
+	}
+	// Don't waste CPU/network on retries if we have no valid agent_id.
+	if b.client.cfg.AgentID == 0 {
 		return
 	}
 	entries, err := b.wal.ListReady()
