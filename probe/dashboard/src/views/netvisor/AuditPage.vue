@@ -112,6 +112,7 @@ export interface AuditTab {
   mapRow?: (item: any) => string[]
   mapOverview?: (data: any) => { kpis: Kpi[]; miniTables: (MiniTable & { rows?: string[][] })[] }
   extractItems?: (data: any) => any[]
+  historyApi?: string
 }
 
 const props = defineProps<{ title: string; tabs: AuditTab[] }>()

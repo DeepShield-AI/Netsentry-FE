@@ -200,6 +200,127 @@ func httpWhere(cfg Config, q TxQuery) (string, []any) {
 	return "WHERE " + strings.Join(clauses, " AND "), args
 }
 
+// ───── HTTP aggregated stats query ────────────────────────────────────────
+
+// HTTPStatsResult holds aggregated HTTP stats from ClickHouse.
+type HTTPStatsResult struct {
+	TotalRequests int          `json:"total_requests"`
+	SuccessRate   string       `json:"success_rate"`
+	AvgLatencyMs  float64      `json:"avg_latency_ms"`
+	ErrorRequests int          `json:"error_requests"`
+	TopSrcIPs     []KV         `json:"top_src_ips"`
+	TopDstIPs     []KV         `json:"top_dst_ips"`
+	TopDomains    []KV         `json:"top_domains"`
+	TopStatus     []KV         `json:"top_status"`
+	URLStats      []URLStatRow `json:"url_stats"`
+}
+
+type KV struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
+type URLStatRow struct {
+	URL        string  `json:"url"`
+	Domain     string  `json:"domain"`
+	Method     string  `json:"method"`
+	Requests   int     `json:"requests"`
+	Success    int     `json:"success"`
+	Failure    int     `json:"failure"`
+	TotalBytes int64   `json:"total_bytes"`
+	AvgLatency float64 `json:"avg_latency_ms"`
+	LastSeen   string  `json:"last_seen"`
+}
+
+// QueryHTTPStats aggregates HTTP transaction stats over a time range.
+func (c *ClickHouse) QueryHTTPStats(ctx context.Context, q TxQuery) (*HTTPStatsResult, error) {
+	q.applyDefaults()
+	where, args := httpWhere(c.cfg, q)
+
+	res := &HTTPStatsResult{}
+
+	// KPIs
+	kpiQ := "SELECT count() AS total, " +
+		"countIf(status_code >= 200 AND status_code < 400) AS success, " +
+		"countIf(status_code >= 400 OR timeout = 1) AS errors, " +
+		"avg(if(latency_ms > 0, latency_ms, NULL)) AS avg_lat " +
+		"FROM netsentry.http_transactions " + where
+	var total, success, errors uint64
+	var avgLat *float64
+	if err := c.conn.QueryRow(ctx, kpiQ, args...).Scan(&total, &success, &errors, &avgLat); err != nil {
+		return nil, fmt.Errorf("http_stats kpi: %w", err)
+	}
+	res.TotalRequests = int(total)
+	res.ErrorRequests = int(errors)
+	if avgLat != nil {
+		res.AvgLatencyMs = *avgLat
+	}
+	if total > 0 {
+		res.SuccessRate = fmt.Sprintf("%.1f%%", float64(success)/float64(total)*100)
+	} else {
+		res.SuccessRate = "0%"
+	}
+
+	// Top source IPs
+	res.TopSrcIPs = c.topNQuery(ctx, "client_ip", "netsentry.http_transactions", where, args, 10)
+	// Top dest IPs
+	res.TopDstIPs = c.topNQuery(ctx, "server_ip", "netsentry.http_transactions", where, args, 10)
+	// Top domains
+	res.TopDomains = c.topNQuery(ctx, "host", "netsentry.http_transactions", where+" AND host != ''", args, 10)
+	// Top status codes
+	res.TopStatus = c.topNQuery(ctx, "toString(status_code)", "netsentry.http_transactions", where+" AND status_code > 0", args, 10)
+
+	// URL stats
+	urlQ := "SELECT host, path, method, count() AS reqs, " +
+		"countIf(status_code >= 200 AND status_code < 400) AS ok, " +
+		"countIf(status_code >= 400 OR timeout = 1) AS err, " +
+		"sum(request_size + response_size) AS bytes, " +
+		"avg(if(latency_ms > 0, latency_ms, NULL)) AS lat, " +
+		"max(request_ts) AS last " +
+		"FROM netsentry.http_transactions " + where +
+		" GROUP BY host, path, method ORDER BY reqs DESC LIMIT 100"
+	rows, err := c.conn.Query(ctx, urlQ, args...)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var u URLStatRow
+			var lat *float64
+			var bytes uint64
+			var lastTs time.Time
+			if err := rows.Scan(&u.Domain, &u.URL, &u.Method, &u.Requests, &u.Success, &u.Failure, &bytes, &lat, &lastTs); err != nil {
+				break
+			}
+			u.TotalBytes = int64(bytes)
+			if lat != nil {
+				u.AvgLatency = *lat
+			}
+			u.LastSeen = lastTs.Format("2006-01-02 15:04:05")
+			res.URLStats = append(res.URLStats, u)
+		}
+	}
+
+	return res, nil
+}
+
+// topNQuery is a helper that runs a GROUP BY + ORDER BY count DESC.
+func (c *ClickHouse) topNQuery(ctx context.Context, field, table, where string, args []any, limit int) []KV {
+	q := fmt.Sprintf("SELECT %s AS k, count() AS c FROM %s %s GROUP BY k ORDER BY c DESC LIMIT %d", field, table, where, limit)
+	rows, err := c.conn.Query(ctx, q, args...)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []KV
+	for rows.Next() {
+		var kv KV
+		if err := rows.Scan(&kv.Key, &kv.Count); err != nil {
+			break
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // ───── L2 frames query ────────────────────────────────────────────────────
 
 // L2Query filters and paginates QueryL2Frames.

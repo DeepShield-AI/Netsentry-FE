@@ -140,6 +140,39 @@ func historyHTTPTxHandler(ch *store.ClickHouse) http.HandlerFunc {
 	}
 }
 
+// historyHTTPStatsHandler serves GET /history/http_stats — aggregated HTTP
+// overview + URL stats from ClickHouse over an arbitrary time range.
+// Query params: since, until (RFC3339), q (search filter).
+func historyHTTPStatsHandler(ch *store.ClickHouse) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ch == nil {
+			chDisabled(w)
+			return
+		}
+		q := parseTxQuery(r)
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		result, err := ch.QueryHTTPStats(ctx, q)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"overview": map[string]any{
+				"total_requests": result.TotalRequests,
+				"success_rate":   result.SuccessRate,
+				"avg_latency_ms": result.AvgLatencyMs,
+				"error_requests": result.ErrorRequests,
+			},
+			"top_src_ips": result.TopSrcIPs,
+			"top_dst_ips": result.TopDstIPs,
+			"top_domains": result.TopDomains,
+			"top_status":  result.TopStatus,
+			"url_stats":   result.URLStats,
+		})
+	}
+}
+
 // parseHistQuery extracts shared filter/pagination params for the
 // per-protocol session + alert history endpoints.
 //

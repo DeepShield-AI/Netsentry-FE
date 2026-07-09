@@ -525,6 +525,7 @@ func main() {
 	// reachable. When chQuery is nil they return 503 with {"disabled":true}.
 	mux.HandleFunc("/history/dns_transactions", historyDNSTxHandler(chQuery))
 	mux.HandleFunc("/history/http_transactions", historyHTTPTxHandler(chQuery))
+	mux.HandleFunc("/history/http_stats", historyHTTPStatsHandler(chQuery))
 	mux.HandleFunc("/history/l2frames", historyL2FramesHandler(chQuery))
 	mux.HandleFunc("/history/l2stats", historyL2StatsHandler(chQuery))
 	mux.HandleFunc("/history/l2timeseries", historyL2TimeseriesHandler(chQuery))
