@@ -36,7 +36,8 @@ thiserror = "1"
 # hot path / OS
 libc = "0.2"
 core_affinity = "0.8"
-hashbrown = "0.14"
+ahash = "0.8"
+hashbrown = { version = "0.14", features = ["raw"] }
 chrono = "0.4"
 zstd = "0.13"
 

@@ -195,6 +195,65 @@ impl IpcWriter {
         Ok(())
     }
 
+    /// Batch push: write multiple payloads with a single `write_idx` store.
+    /// Returns the number of frames successfully pushed (may be < payloads.len()
+    /// if the ring fills up mid-batch).
+    ///
+    /// This amortises the cost of the Release store and allows the CPU to
+    /// pipeline multiple memcpy operations without store-buffer stalls.
+    #[inline]
+    pub fn try_push_batch(&self, payloads: &[&[u8]]) -> usize {
+        if payloads.is_empty() {
+            return 0;
+        }
+
+        let max_payload = self.slot_size as usize - 4;
+        let mask = self.capacity - 1;
+
+        // SAFETY: header is valid; SPSC — sole writer.
+        let (w, r) = unsafe {
+            let w = (*self.header).write_idx.load(Ordering::Relaxed);
+            let r = (*self.header).read_idx.load(Ordering::Acquire);
+            (w, r)
+        };
+
+        let avail = self.normal_limit.saturating_sub(w.wrapping_sub(r)) as usize;
+        if avail == 0 {
+            unsafe { (*self.header).drop_count.fetch_add(payloads.len() as u64, Ordering::Relaxed); }
+            return 0;
+        }
+
+        let mut pushed = 0usize;
+        for payload in payloads.iter().take(avail) {
+            if payload.len() > max_payload {
+                unsafe { (*self.header).drop_count.fetch_add(1, Ordering::Relaxed); }
+                continue;
+            }
+            let slot_idx = ((w + pushed as u64) & mask) as usize;
+            // SAFETY: slot within mapped region.
+            unsafe {
+                let slot_ptr = self.slots_base.add(slot_idx * self.slot_size as usize);
+                std::ptr::write_unaligned(slot_ptr as *mut u32, payload.len() as u32);
+                std::ptr::copy_nonoverlapping(payload.as_ptr(), slot_ptr.add(4), payload.len());
+            }
+            pushed += 1;
+        }
+
+        if pushed > 0 {
+            // Single Release store publishes all slots to consumer.
+            unsafe {
+                (*self.header).write_idx.store(w + pushed as u64, Ordering::Release);
+            }
+        }
+
+        let dropped = payloads.len() - pushed;
+        if dropped > 0 {
+            unsafe { (*self.header).drop_count.fetch_add(dropped as u64, Ordering::Relaxed); }
+        }
+
+        pushed
+    }
+
     pub fn drop_count(&self) -> u64 {
         // SAFETY: header is valid.
         unsafe { (*self.header).drop_count.load(Ordering::Relaxed) }

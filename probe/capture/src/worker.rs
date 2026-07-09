@@ -100,8 +100,16 @@ pub fn run(
     );
 
     // 重用 buffers，避免 hot path 分配
-    let mut frame_buf = vec![0u8; cfg.ipc.ring_slot_size];
     let mut snap_buf: Vec<FlowSnapshot> = Vec::with_capacity(cfg.flow_table.size_per_core);
+
+    // ─── IPC batch buffer ────────────────────────────────────────────────────
+    // Accumulate encoded frames and flush with a single write_idx store.
+    const IPC_BATCH_SIZE: usize = 32;
+    let mut batch_bufs: Vec<Vec<u8>> = (0..IPC_BATCH_SIZE)
+        .map(|_| vec![0u8; cfg.ipc.ring_slot_size])
+        .collect();
+    let mut batch_lens: [usize; IPC_BATCH_SIZE] = [0; IPC_BATCH_SIZE];
+    let mut batch_count: usize = 0;
 
     let snap_interval = Duration::from_millis(cfg.flow_table.snapshot_interval_ms);
     let hb_interval = Duration::from_secs(1);
@@ -188,19 +196,19 @@ pub fn run(
                     }
                 }
 
-                // ── L2-only 帧（ARP/LLDP/STP等）：跳过流表和 nDPI，直接推 IPC ──
+                // ── L2-only 帧（ARP/LLDP/STP等）：跳过流表和 nDPI，攒入 batch ──
                 if !parsed.has_l3 {
                     let n = encode_packet_frame(
-                        &mut frame_buf, &parsed, snaplen,
+                        &mut batch_bufs[batch_count], &parsed, snaplen,
                         &Classification::default(), NDPI_FLAG_FIRST_PKT,
                     );
                     if n > 0 {
-                        if writer.try_push(&frame_buf[..n]).is_ok() {
-                            metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
-                            ipc_consecutive_drops = 0;
-                        } else {
-                            metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
-                            ipc_consecutive_drops += 1;
+                        batch_lens[batch_count] = n;
+                        batch_count += 1;
+                        if batch_count >= IPC_BATCH_SIZE {
+                            flush_batch(&writer, &batch_bufs, &batch_lens, batch_count,
+                                        &metrics, &mut ipc_consecutive_drops, &mut backpressure_active, worker_id);
+                            batch_count = 0;
                         }
                     }
                     continue;
@@ -253,18 +261,14 @@ pub fn run(
                 };
 
                 if should_push {
-                    let n = encode_packet_frame(&mut frame_buf, &parsed, snaplen, &cls, ndpi_flags);
+                    let n = encode_packet_frame(&mut batch_bufs[batch_count], &parsed, snaplen, &cls, ndpi_flags);
                     if n > 0 {
-                        if writer.try_push(&frame_buf[..n]).is_ok() {
-                            metrics.ipc_pushed.fetch_add(1, Ordering::Relaxed);
-                            ipc_consecutive_drops = 0;
-                            if backpressure_active {
-                                backpressure_active = false;
-                                tracing::info!(worker = worker_id, "IPC backpressure released");
-                            }
-                        } else {
-                            metrics.ipc_drops.fetch_add(1, Ordering::Relaxed);
-                            ipc_consecutive_drops += 1;
+                        batch_lens[batch_count] = n;
+                        batch_count += 1;
+                        if batch_count >= IPC_BATCH_SIZE {
+                            flush_batch(&writer, &batch_bufs, &batch_lens, batch_count,
+                                        &metrics, &mut ipc_consecutive_drops, &mut backpressure_active, worker_id);
+                            batch_count = 0;
                         }
                     }
                 }
@@ -278,6 +282,13 @@ pub fn run(
                         "IPC backpressure activated — switching to first-packet-only mode"
                     );
                 }
+            }
+
+            // Flush remaining batch (partial) at end of poll cycle to bound latency.
+            if batch_count > 0 {
+                flush_batch(&writer, &batch_bufs, &batch_lens, batch_count,
+                            &metrics, &mut ipc_consecutive_drops, &mut backpressure_active, worker_id);
+                batch_count = 0;
             }
         }
 
@@ -446,6 +457,45 @@ fn encode_packet_frame(
     let bytes_off = wire::FRAME_HEADER_SIZE + wire::PACKET_PAYLOAD_HEADER_SIZE;
     buf[bytes_off..bytes_off + cap_len].copy_from_slice(&parsed.bytes[..cap_len]);
     total
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Batch flush — amortises write_idx store across multiple frames
+// ───────────────────────────────────────────────────────────────────────────
+
+/// Flush accumulated IPC batch via `try_push_batch`. One atomic `write_idx`
+/// store for up to `count` frames instead of one per frame.
+#[inline]
+fn flush_batch(
+    writer: &IpcWriter,
+    bufs: &[Vec<u8>],
+    lens: &[usize],
+    count: usize,
+    metrics: &crate::metrics::Metrics,
+    consecutive_drops: &mut u64,
+    backpressure_active: &mut bool,
+    worker_id: u32,
+) {
+    // Build slice-of-slices referencing the pre-encoded buffers.
+    let refs: Vec<&[u8]> = (0..count)
+        .map(|i| &bufs[i][..lens[i]])
+        .collect();
+
+    let pushed = writer.try_push_batch(&refs);
+    let dropped = count - pushed;
+
+    if pushed > 0 {
+        metrics.ipc_pushed.fetch_add(pushed as u64, Ordering::Relaxed);
+        *consecutive_drops = 0;
+        if *backpressure_active {
+            *backpressure_active = false;
+            tracing::info!(worker = worker_id, "IPC backpressure released");
+        }
+    }
+    if dropped > 0 {
+        metrics.ipc_drops.fetch_add(dropped as u64, Ordering::Relaxed);
+        *consecutive_drops += dropped as u64;
+    }
 }
 
 // ───────────────────────────────────────────────────────────────────────────

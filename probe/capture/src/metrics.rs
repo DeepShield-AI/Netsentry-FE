@@ -1,48 +1,80 @@
 //! Capture 全局计数器。
 //!
 //! 仅原子加；snapshot 用于日志和 prometheus export。
+//!
+//! 每个计数器独占一条 cache line (64 bytes)，消除多 worker 并发
+//! fetch_add 时的 false sharing。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// 64-byte aligned atomic counter — one per cache line.
+/// Prevents false sharing when multiple workers update different counters.
+#[repr(C, align(64))]
+pub struct CacheLine(pub AtomicU64);
+
+impl Default for CacheLine {
+    #[inline]
+    fn default() -> Self {
+        Self(AtomicU64::new(0))
+    }
+}
+
+impl CacheLine {
+    #[inline(always)]
+    pub fn fetch_add(&self, val: u64, order: Ordering) -> u64 {
+        self.0.fetch_add(val, order)
+    }
+    #[inline(always)]
+    pub fn load(&self, order: Ordering) -> u64 {
+        self.0.load(order)
+    }
+    #[inline(always)]
+    pub fn store(&self, val: u64, order: Ordering) {
+        self.0.store(val, order)
+    }
+}
+
 #[derive(Default)]
 pub struct Metrics {
-    pub rx_packets: AtomicU64,
-    pub rx_bytes: AtomicU64,
-    pub parse_errors: AtomicU64,
-    pub ipc_pushed: AtomicU64,
-    pub ipc_drops: AtomicU64,
-    pub blocks_processed: AtomicU64,
-    pub flow_count: AtomicU64,
+    pub rx_packets: CacheLine,
+    pub rx_bytes: CacheLine,
+    pub parse_errors: CacheLine,
+    pub ipc_pushed: CacheLine,
+    pub ipc_drops: CacheLine,
+    pub blocks_processed: CacheLine,
+    pub flow_count: CacheLine,
     /// 全流量存储：已写入 PCAP 的包数 / 字节数 / 写失败数。
-    pub pcap_packets: AtomicU64,
-    pub pcap_bytes: AtomicU64,
-    pub pcap_errors: AtomicU64,
+    pub pcap_packets: CacheLine,
+    pub pcap_bytes: CacheLine,
+    pub pcap_errors: CacheLine,
     // ─── Robustness metrics ─────────────────────────────────────────────────
     /// Worker 崩溃后被重新启动的次数。
-    pub worker_restarts: AtomicU64,
+    pub worker_restarts: CacheLine,
     /// 网卡 link down 累计秒数。
-    pub iface_down_seconds: AtomicU64,
+    pub iface_down_seconds: CacheLine,
     /// 流表因容量满被驱逐的流数。
-    pub flow_evictions: AtomicU64,
+    pub flow_evictions: CacheLine,
     /// PCAP 存储暂停（磁盘满）期间跳过的包数。
-    pub pcap_skipped: AtomicU64,
+    pub pcap_skipped: CacheLine,
     /// Worker watchdog 检测到的卡死次数。
-    pub worker_stalls: AtomicU64,
+    pub worker_stalls: CacheLine,
     /// IPC 连续丢帧触发降级（切采样）的次数。
-    pub ipc_backpressure_events: AtomicU64,
+    pub ipc_backpressure_events: CacheLine,
 }
 
 /// Per-worker watchdog 时间戳（纳秒 epoch），由 worker 每次循环更新。
 /// 控制面周期检测，若差值超过阈值则判定卡死。
+///
+/// 每个 timestamp 独占一条 cache line，避免相邻 worker 互相 invalidate。
 pub struct WorkerWatchdog {
-    timestamps: Vec<AtomicU64>,
+    timestamps: Vec<CacheLine>,
 }
 
 impl WorkerWatchdog {
     pub fn new(worker_count: usize) -> Self {
         let mut timestamps = Vec::with_capacity(worker_count);
         for _ in 0..worker_count {
-            timestamps.push(AtomicU64::new(0));
+            timestamps.push(CacheLine::default());
         }
         Self { timestamps }
     }
