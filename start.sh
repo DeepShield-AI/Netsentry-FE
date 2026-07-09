@@ -144,11 +144,15 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # 入场前清掉残留，避免端口/SHM 占用
-pkill -f 'netsentry-capture' 2>/dev/null || true
-pkill -f 'netsentry-agent'   2>/dev/null || true   # 进程名形式
-pkill -f 'netsentry/agent'   2>/dev/null || true   # 路径形式（本脚本构建产物）
-pkill -f 'netsentry/watchdog' 2>/dev/null || true
-sleep 0.3
+pkill -f 'netsentry-capture'     2>/dev/null || true
+pkill -f 'NetSentry/.run/agent'  2>/dev/null || true
+pkill -f 'NetSentry/.run/watchdog' 2>/dev/null || true
+sleep 0.5
+# SIGKILL 残留（防止 graceful shutdown 超时）
+pkill -9 -f 'netsentry-capture'     2>/dev/null || true
+pkill -9 -f 'NetSentry/.run/agent'  2>/dev/null || true
+pkill -9 -f 'NetSentry/.run/watchdog' 2>/dev/null || true
+sleep 0.2
 
 # 强制释放监听端口（防止旧实例仍占用 → bind: address already in use）
 _PORT="${LISTEN##*:}"

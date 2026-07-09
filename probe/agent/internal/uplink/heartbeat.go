@@ -40,6 +40,9 @@ type Heartbeat struct {
 	configSync *ConfigSync
 	// OnPricing is called when the server pushes pricing config via heartbeat.
 	OnPricing func(PricingConfig)
+	// OnRegistered is called once after successful registration. Used to
+	// signal the Batcher that agent_id is now available for WAL replay.
+	OnRegistered func()
 }
 
 // NewHeartbeat creates a heartbeat manager linked to the given uplink Client.
@@ -144,6 +147,9 @@ func (h *Heartbeat) Register(ctx context.Context) error {
 	h.client.SetAgentID(regResp.AgentID)
 	slog.Info("uplink: registered with server",
 		"agent_id", regResp.AgentID, "name", regResp.Name, "ctrl_ip", ctrlIP)
+	if h.OnRegistered != nil {
+		h.OnRegistered()
+	}
 	return nil
 }
 

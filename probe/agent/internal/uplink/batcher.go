@@ -53,6 +53,10 @@ type Batcher struct {
 	// Global stats
 	rowsDropped atomic.Uint64
 
+	// Registration gate: WAL replay waits until the heartbeat registers
+	// and obtains an agent_id from the server.
+	registered chan struct{}
+
 	mu     sync.Mutex
 	tables map[string]*tableBatcher
 	done   chan struct{}
@@ -73,6 +77,7 @@ func NewBatcher(client *Client, maxRows int, interval time.Duration, walDir stri
 		interval:       interval,
 		maxPendingRows: 50000,
 		maxWALEntries:  1000,
+		registered:     make(chan struct{}),
 		tables:         make(map[string]*tableBatcher),
 		done:           make(chan struct{}),
 	}
@@ -143,10 +148,32 @@ func (b *Batcher) Push(tableName string, row map[string]any) {
 	}
 }
 
+// NotifyRegistered signals the batcher that the agent has successfully
+// registered and obtained an agent_id. WAL replay will begin after this.
+func (b *Batcher) NotifyRegistered() {
+	select {
+	case <-b.registered:
+		// already closed
+	default:
+		close(b.registered)
+	}
+}
+
 // Run starts a periodic flush loop. Call once; stops when ctx is cancelled.
 func (b *Batcher) Run(ctx context.Context) {
-	// Replay WAL entries from a previous session on startup.
-	b.replayWAL()
+	// Wait for registration before replaying WAL so that agent_id is set.
+	// Cap the wait at 60s so the flush loop starts regardless.
+	regTimer := time.NewTimer(60 * time.Second)
+	defer regTimer.Stop()
+	select {
+	case <-b.registered:
+		b.replayWAL()
+	case <-regTimer.C:
+		slog.Warn("uplink: batcher starting without registration (WAL replay skipped)")
+	case <-ctx.Done():
+		close(b.done)
+		return
+	}
 
 	ticker := time.NewTicker(b.interval)
 	defer ticker.Stop()

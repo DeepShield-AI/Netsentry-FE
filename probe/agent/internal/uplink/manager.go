@@ -238,6 +238,8 @@ func (m *Manager) Connect(req ConnectRequest) error {
 	if m.onPricing != nil {
 		heartbeat.OnPricing = m.onPricing
 	}
+	// Signal batcher after registration so WAL replay uses valid agent_id.
+	heartbeat.OnRegistered = batcher.NotifyRegistered
 
 	// Build upload policy
 	policy := DefaultPolicy()
