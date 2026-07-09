@@ -44,6 +44,8 @@ pub struct FlowStats {
     pub bytes: u64,
     pub first_seen_ns: u64,
     pub last_seen_ns: u64,
+    /// Number of packets pushed to IPC for this flow (used by first_n sampling).
+    pub ipc_sent: u32,
     pub ndpi: NdpiState,
     /// L2 info from the first packet of this flow (cached once on creation).
     pub l2: L2Info,
@@ -71,6 +73,7 @@ impl Default for FlowStats {
             bytes: 0,
             first_seen_ns: 0,
             last_seen_ns: 0,
+            ipc_sent: 0,
             ndpi: NdpiState::default(),
             l2: L2Info::default(),
             l3_proto: L3Proto::default(),
@@ -173,6 +176,20 @@ impl FlowTable {
     #[inline]
     pub fn ndpi_state_mut(&mut self, key: &FiveTuple) -> Option<&mut NdpiState> {
         self.map.get_mut(key).map(|s| &mut s.ndpi)
+    }
+
+    /// Returns (packets, ipc_sent) for the given flow. Used by sampling logic.
+    #[inline]
+    pub fn flow_counters(&self, key: &FiveTuple) -> (u64, u32) {
+        self.map.get(key).map(|s| (s.packets, s.ipc_sent)).unwrap_or((1, 0))
+    }
+
+    /// Increment the IPC sent counter for the given flow.
+    #[inline]
+    pub fn inc_ipc_sent(&mut self, key: &FiveTuple) {
+        if let Some(s) = self.map.get_mut(key) {
+            s.ipc_sent = s.ipc_sent.saturating_add(1);
+        }
     }
 
     /// 删一个过期项；若无过期项则强删 cursor 处的一项（避免 OOM）。

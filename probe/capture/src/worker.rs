@@ -254,10 +254,11 @@ pub fn run(
                 };
 
                 // ── IPC 背压降级：连续丢帧过多时切到采样模式 ──
+                let (flow_pkts, flow_ipc_sent) = flow.flow_counters(&parsed.five_tuple);
                 let should_push = if backpressure_active {
                     is_new
                 } else {
-                    decide_sample(&cfg, is_new, &parsed)
+                    decide_sample(&cfg, is_new, flow_ipc_sent, flow_pkts)
                 };
 
                 if should_push {
@@ -265,6 +266,7 @@ pub fn run(
                     if n > 0 {
                         batch_lens[batch_count] = n;
                         batch_count += 1;
+                        flow.inc_ipc_sent(&parsed.five_tuple);
                         if batch_count >= IPC_BATCH_SIZE {
                             flush_batch(&writer, &batch_bufs, &batch_lens, batch_count,
                                         &metrics, &mut ipc_consecutive_drops, &mut backpressure_active, worker_id);
@@ -365,16 +367,21 @@ pub fn run(
 // Sampling decision
 // ───────────────────────────────────────────────────────────────────────────
 
-fn decide_sample(cfg: &Config, is_new: bool, _parsed: &ParsedPacket) -> bool {
+fn decide_sample(cfg: &Config, is_new: bool, flow_ipc_sent: u32, flow_packets: u64) -> bool {
     match cfg.sample.strategy.as_str() {
         "all" => true,
         "first_n_per_flow" => {
-            // 简化版：新流必送，老流根据 flow stats 决定（暂时全送）。
-            // 真正的 first-N 计数器在 FlowStats 上加字段，M2 完善。
-            let _ = is_new;
-            true
+            // Always push the first N packets of each flow (enough for nDPI to classify).
+            if flow_ipc_sent < cfg.sample.first_n {
+                return true;
+            }
+            // After first_n, periodically sample to track long-lived flow changes.
+            if cfg.sample.periodic_every > 0 {
+                return (flow_packets % cfg.sample.periodic_every as u64) == 0;
+            }
+            false
         }
-        _ => true,
+        _ => is_new,
     }
 }
 

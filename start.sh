@@ -260,8 +260,8 @@ cat > "$CAP_CFG" <<EOF
 [capture]
 iface = "$IFACE"
 fanout_id = 0xC0DE
-block_size = ${BLOCK_SIZE:-1048576}
-block_count = ${BLOCK_COUNT:-64}
+block_size = ${BLOCK_SIZE:-2097152}
+block_count = ${BLOCK_COUNT:-128}
 frame_size = ${FRAME_SIZE:-2048}
 block_timeout_ms = ${BLOCK_TIMEOUT:-10}
 snaplen = ${CAP_SNAPLEN:-256}
@@ -280,9 +280,9 @@ ring_capacity = ${RING_CAP:-65536}
 ring_slot_size = ${RING_SLOT:-2048}
 
 [sample]
-strategy = "${SAMPLE_STRAT:-all}"
-first_n = ${SAMPLE_FIRST:-10}
-periodic_every = ${SAMPLE_PERIOD:-100}
+strategy = "${SAMPLE_STRAT:-first_n_per_flow}"
+first_n = ${SAMPLE_FIRST:-16}
+periodic_every = ${SAMPLE_PERIOD:-1000}
 
 [control]
 listen = "${CTL_SOCK:-/var/run/netsentry/capture-ctl.sock}"
