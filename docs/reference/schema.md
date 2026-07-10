@@ -50,6 +50,9 @@ clickhouse-client --multiquery < schema/clickhouse.sql
 | `http_sessions` | HTTP 请求基础会话 | 30 天 | Agent HTTP parser |
 | `tls_sessions` | TLS 握手 + JA3/JA4 指纹 | 无 | Agent TLS parser |
 | `icmp_sessions` | ICMP echo/redirect 等 | 30 天 | Agent ICMP parser |
+| `ssh_sessions` | SSH 连接审计（版本/认证/banner） | 30 天 | Agent SSH parser |
+| `syslog_sessions` | Syslog 事件审计（facility/severity/message） | 30 天 | Agent Syslog parser |
+| `netbios_sessions` | NetBIOS 名称/服务审计 | 30 天 | Agent NetBIOS parser |
 
 ### 安全告警
 
@@ -62,10 +65,27 @@ clickhouse-client --multiquery < schema/clickhouse.sql
 
 | 表名 | 用途 | TTL | 写入方 |
 |------|------|-----|--------|
-| `causal_chains` | 攻击链路关联结果 | 90 天 | Agent causal engine |
+| `causal_edges` | 因果推理边（R1-R8 规则引擎产出） | 90 天 | Agent causal linker |
 | `entity_profiles` | 实体画像（主机+域名） | 无 | Agent profile aggregator |
 | `baselines` | 统计基线分析 | 无 | Agent baseline engine |
 | `ioc_knowledge` | IOC 知识库 | 无 | Agent IOC matcher |
+
+### 事务（Transaction）
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `dns_transactions` | DNS 请求-响应事务配对 | 30 天 | Agent correlator |
+| `http_transactions` | HTTP 请求-响应事务配对 | 30 天 | Agent correlator |
+
+### Zeek 深度分析
+
+| 表名 | 用途 | TTL | 写入方 |
+|------|------|-----|--------|
+| `zeek_conn` | Zeek 连接日志 | 30 天 | Agent Zeek worker |
+| `zeek_dns` | Zeek DNS 日志 | 30 天 | Agent Zeek worker |
+| `zeek_http` | Zeek HTTP 日志 | 30 天 | Agent Zeek worker |
+| `zeek_ssl` | Zeek SSL/TLS 日志 | 30 天 | Agent Zeek worker |
+| `zeek_files` | Zeek 文件日志 | 30 天 | Agent Zeek worker |
 
 ### 系统运维
 
@@ -74,7 +94,8 @@ clickhouse-client --multiquery < schema/clickhouse.sql
 | `process_stats` | 进程级流量统计（SummingMergeTree） | 无 | Agent dispatcher |
 | `probe_metrics` | 探针性能时序（pps/bps/cpu/mem） | 30 天 | Agent metrics reporter |
 | `probe_health` | 探针健康快照（运维监控面板） | 90 天 | Agent HealthCollector |
-| `query_history` | 查询历史记录 | 30 天 | Agent query proxy |
+| `traffic_metrics_1m` | 1分钟粒度流量聚合指标 | 90 天 | Agent metrics aggregator |
+| `pcap_segments` | PCAP 段文件索引清单 | 无 | Agent manifest store |
 
 ---
 

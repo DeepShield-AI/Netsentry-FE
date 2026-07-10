@@ -208,6 +208,9 @@ log/
 | `GET /recent/http?n=20` | 最近 HTTP 请求 |
 | `GET /recent/tls?n=20` | 最近 TLS 握手 |
 | `GET /recent/icmp?n=20` | 最近 ICMP 报文 |
+| `GET /recent/ssh?n=20` | 最近 SSH 会话 |
+| `GET /recent/syslog?n=20` | 最近 Syslog 事件 |
+| `GET /recent/netbios?n=20` | 最近 NetBIOS 活动 |
 | `GET /recent/alerts?n=50` | 最近告警 |
 | `GET /recent/flows?n=50` | 最近流记录 |
 | `GET /recent/l2events?n=50` | 最近 L2 事件 |
@@ -224,6 +227,9 @@ log/
 | `GET /history/http` | HTTP 会话历史 |
 | `GET /history/tls` | TLS 会话历史 |
 | `GET /history/icmp` | ICMP 会话历史 |
+| `GET /history/ssh` | SSH 会话历史 |
+| `GET /history/syslog` | Syslog 事件历史 |
+| `GET /history/netbios` | NetBIOS 活动历史 |
 | `GET /history/alerts` | 告警历史 |
 | `GET /history/flow-features` | 流特征历史 |
 | `GET /history/dns_transactions` | DNS 事务历史 |
@@ -312,7 +318,7 @@ Dashboard 为 Vue 3 + Element Plus SPA，通过 agent 内置的 `/ui/` 路由托
 | **流量分析** | 会话列表 | 五元组会话表，行展开详情 |
 | | 全流量取证 | Arkime 风格多 Tab (统计/SPI视图/SPI图/连接图/Hunt) |
 | **协议分层** | 链路层/网络层/传输层/应用层 | 各层协议解析详情 |
-| **事务关联** | DNS/HTTP/TLS/ICMP/SSH | 事务配对、响应延迟、重传分析 |
+| **事务关联** | DNS/HTTP/TLS/ICMP/SSH/Syslog/NetBIOS | 事务配对、响应延迟、重传分析 |
 | | 邮件/数据库/金融/游戏/... | 14 类应用事务深度分析 |
 | **Zeek 分析** | 概览/连接/DNS/HTTP/SSL/文件 | Zeek 离线分析结果展示 |
 | **应用观测** | 按应用分类浏览 | Web/流媒体/社交/文件传输/... |
@@ -362,11 +368,12 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
 | **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
-| **因果链分析** | Go | 攻击链路自动关联（横向移动检测） |
+| **因果链分析** | Go | 攻击链路自动关联（横向移动检测，R1-R8 规则引擎） |
 | **异常检测** | Go | 端口扫描检测、流量基线突增检测（可解释规则，非黑盒 ML） |
 | **事务关联** | Go | DNS/HTTP 请求-响应配对、TCP 连接追踪、TLS 握手时延关联 |
 | **ML 推理** | Go + gRPC | 流特征异常检测，在线推理 |
 | **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
+| **Suricata IDS** | C (托管子进程) | 实时 IDS 签名检测（AF_PACKET cluster 99，eve.json 告警入库） |
 | **存储** | ClickHouse | 列式存储，行数保留策略，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + SPSC ring buffer | capture → agent 零拷贝传输，背压降级 + 热恢复 |
 | **NetSentry 网络智能哨兵** | Go + LLM Function Calling | 自然语言安全分析：16 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析），统一连接 DeepShield 大模型 |

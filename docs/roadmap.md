@@ -2,10 +2,11 @@
 
 **目标**：10 Gbps 国产化商业 NDR 产品，18 个月内 GA。
 
-> **进度标注（2026-07-08）**：勾选项 = 已实现可运行。注意实际落地顺序与原计划有偏差：
+> **进度标注（2026-07-10）**：勾选项 = 已实现可运行。注意实际落地顺序与原计划有偏差：
 > 单探针纵切（capture + agent + 本地仪表盘）已超额完成，其中**部分原定 M2 的 capture 能力
 > （L2-L4 解析、per-core 流表、SHM IPC）已提前在 M1 落地**。
 > **capture/agent 深度优化 Phase 1–5（Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch）已全部实现并提交**。
+> **新增完成（2026-07-10）**：Suricata IDS 集成、SSH/Syslog/NetBIOS 协议审计、因果推理引擎 R1-R8 全规则修复并运行。
 > M1/M2 的集中管控线（Manager / Console 多租户 / gRPC）尚未启动。详见 `../STATUS.md`。
 
 ---
@@ -35,9 +36,11 @@
 - [x] 告警引擎：内存索引 + 限流器
 - [x] ClickHouse 批量写入（含历史查询 / janitor）
 - [x] 进程归属：`/proc` baseline ✅ 已实现（procattr 模块）
-- [x] 因果链分析引擎（causal 模块，攻击链路关联）
+- [x] 因果链分析引擎（causal 模块，R1-R8 规则全部运行，攻击链路自动关联）
 - [x] HTTP/2 + QUIC 协议解析器
+- [x] SSH / Syslog / NetBIOS 协议审计解析器
 - [x] JA3/JA4 TLS 指纹提取
+- [x] Suricata IDS 托管（AF_PACKET cluster 99，eve.json 告警入库）
 - [x] Uplink 数据上传（WAL 断线重传 + 配置同步）
 - [x] 告警规则持久化（rule_store + SQLite）
 - [x] **Shared-Nothing per-pump pipeline（Phase 1）**

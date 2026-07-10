@@ -1,6 +1,6 @@
 # NetSentry Architecture
 
-**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成；已完成 capture/agent 深度优化 Phase 1–5；M2 集中管控为目标态设计
+**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成 + Suricata IDS + SSH/Syslog/NetBIOS 审计；已完成 capture/agent 深度优化 Phase 1–5；M2 集中管控为目标态设计
 **Last updated**: 2026-07-10
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
@@ -60,7 +60,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │          ▼                                    ▼                    │
 │  ┌────────────────────────────┐     ┌───────────────────────────┐ │
 │  │ netsentry-agent (Go) :7080 │     │ /var/lib/netsentry/pcap/  │ │
-│  │   - L7 解析 DNS/HTTP/TLS    │     │   cap-w*.pcap(.idx)       │ │
+│  │   - L7 解析 DNS/HTTP/TLS/SSH │     │   cap-w*.pcap(.idx)       │ │
 │  │   - 告警引擎 (Hyperscan)    │ 读  └────────────┬──────────────┘ │
 │  │   - MAZU 异常 / 威胁情报    │◄─── /pcap/* ─────┘                │
 │  │   - 因果链分析 / ML 推理    │                                   │
@@ -156,7 +156,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 | 组件 | 语言 | 职责 | 部署形态 |
 |---|---|---|---|
 | **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、全流量 PCAP+`.idx` 落盘（AF_XDP 已实现，默认 AF_PACKET） | 探针节点单进程，绑核 |
-| **probe/agent** | Go | L7 解析、告警引擎、因果链分析、ML 推理、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络智能哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
+| **probe/agent** | Go | L7 解析（DNS/HTTP/TLS/SSH/Syslog/NetBIOS）、告警引擎、因果链分析（R1-R8）、ML 推理、Suricata IDS 托管、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络智能哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
 | **probe/watchdog** | Go | 进程存活监控、自动重启、系统资源采集、告警通知、健康持久化 | 探针节点单进程 (:7090) |
 | **probe/ml** | Python | 应用分类、异常检测推理 | 探针节点旁置 gRPC 服务 |
 | **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |

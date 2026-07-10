@@ -1,6 +1,8 @@
 # Transaction + Causal Chain 索引设计
 
-> 状态：**设计中** — 与传统 Session 索引方案对比
+> 状态：**因果推理引擎 R1-R8 已实现并运行** (2026-07-10)。causal_edges 表已建并持续写入。
+> Transaction 表暂用 dns_transactions + http_transactions 等现有表替代。
+> — 与传统 Session 索引方案对比
 
 ## 1. 问题：Session 索引的局限性
 
@@ -382,13 +384,14 @@ WHERE e1.cause_tx_id = :start_tx_id;
 
 ## 7. 实现路径
 
-| 阶段 | 内容 | 依赖 |
+| 阶段 | 内容 | 状态 |
 |------|------|------|
-| **P0** | transactions 表 (ClickHouse) + Zeek log → transaction 写入 | Zeek 集成已有 |
-| **P1** | causal_edges 表 + R1(DNS→Connect) + R8(Same-Session) | P0 |
-| **P2** | 补充 R2-R7 规则 | P1 |
-| **P3** | Dashboard 因果链可视化（时间线 + DAG 图） | P1 |
-| **P4** | 因果链模式匹配（"找所有相似攻击链"） | P2 |
+| **P0** | transactions 表 (ClickHouse) + Zeek log → transaction 写入 | ✅ 用 dns_transactions + http_transactions 替代 |
+| **P1** | causal_edges 表 + R1(DNS→Connect) + R8(Same-Session) | ✅ 已实现并运行 |
+| **P2** | 补充 R2-R7 规则 | ✅ 已实现并运行 (2026-07-10) |
+| **P3** | Dashboard 因果链可视化（时间线 + DAG 图） | 🚧 待实现 |
+| **P4** | 因果链模式匹配（"找所有相似攻击链"） | 🚧 待实现 |
 
-**P0 改动量极小**：现有 Zeek 集成已经将 conn/http/dns/ssl/files log 写入 ClickHouse，
-只需将表结构统一为 transactions 表（或在现有表上加 tx_id + session_id）。
+**P0-P2 已完成**：因果推理引擎 (`internal/causal/linker.go`) 已实现 R1-R8 全部规则，
+每 30 秒从 dns_transactions、http_transactions、tls_sessions、session_flows 中读取数据，
+推断因果边并写入 `causal_edges` 表。生产环境已验证正常运行。

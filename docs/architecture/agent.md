@@ -7,9 +7,9 @@
 ## 职责（当前已实现）
 
 - 从 Rust `netsentry-capture` 经 SHM IPC 读结构化包/流快照（Wire v1–v5 兼容）
-- L7 协议解析（DNS / HTTP / TLS / HTTP2 / QUIC 元数据等）+ TCP 流重组 + 会话关联；Wire v5 使 `parse_level: 0` 仍可获得 JA3/JA3S/DNS answers/HTTP method/status/TLS cert 等安全字段
+- L7 协议解析（DNS / HTTP / TLS / HTTP2 / QUIC / SSH / Syslog / NetBIOS 元数据等）+ TCP 流重组 + 会话关联；Wire v5 使 `parse_level: 0` 仍可获得 JA3/JA3S/DNS answers/HTTP method/status/TLS cert 等安全字段
 - 告警引擎（内存索引 + 限流器）、时间窗异常检测（端口扫描 + 流量基线 spike）、威胁情报匹配
-- **因果链分析**：攻击链路自动关联，横向移动检测（`internal/causal/`）
+- **因果链分析**：攻击链路自动关联，R1-R8 规则引擎（DNS→连接/TLS→HTTP/重定向/CNAME链/下载→外联/序列分析）（`internal/causal/`）
 - **ML 推理**：流特征异常检测，gRPC client（`internal/ml/`）
 - **JA3/JA4 TLS 指纹**：TLS Client Hello 指纹提取（`internal/intel/ja3/`）
 - **Shared-Nothing Pipeline**：每个 SHM pump 拥有独立的 `IsolatedHandler`，本地缓冲 flow 快照后批量 flush，消除跨 pump 的锁竞争
@@ -50,8 +50,8 @@ curl http://localhost:7080/stats
 
 ```
 /health /version /stats
-/recent/{dns,http,icmp,tls,alerts,flows,l2events,dns_transactions,http_transactions}
-/history/{dns,http,tls,icmp,alerts,flows,hunt,dns_transactions,http_transactions,l2*}
+/recent/{dns,http,icmp,tls,ssh,syslog,netbios,alerts,flows,l2events,dns_transactions,http_transactions}
+/history/{dns,http,tls,icmp,ssh,syslog,netbios,alerts,flows,hunt,dns_transactions,http_transactions,l2*}
 /insights/transactions  /store/stats  /ndpi  /ndpi/named  /alert/limiter
 /pcap/{stats,files,extract,session,sessions}      # 全流量取证
 /pcap/session/:id                                  # 按 ID 提取 PCAP 会话
