@@ -67,11 +67,14 @@ type Caches struct {
 	HTTPTx *cache.Ring[model.HTTPTransaction]
 
 	// Audit protocol caches (SMTP/FTP/Telnet/Database/Auth).
-	SMTP   *cache.Ring[model.Session]
-	FTP    *cache.Ring[model.Session]
-	Telnet *cache.Ring[model.Session]
-	DB     *cache.Ring[model.Session]
-	Auth   *cache.Ring[model.Session]
+	SMTP    *cache.Ring[model.Session]
+	FTP     *cache.Ring[model.Session]
+	Telnet  *cache.Ring[model.Session]
+	DB      *cache.Ring[model.Session]
+	Auth    *cache.Ring[model.Session]
+	SSH     *cache.Ring[model.Session]
+	Syslog  *cache.Ring[model.Session]
+	NetBIOS *cache.Ring[model.Session]
 }
 
 // CacheCaps holds every in-memory ring capacity. All fields are entry
@@ -79,6 +82,7 @@ type Caches struct {
 type CacheCaps struct {
 	DNS, HTTP, ICMP, TLS, Alerts, Flows, L2Events, DNSTx, HTTPTx int
 	SMTP, FTP, Telnet, DB, Auth                                  int
+	SSH, Syslog, NetBIOS                                         int
 }
 
 // NewCachesFrom builds the ring set from an explicit capacity struct. This
@@ -106,6 +110,9 @@ func NewCachesFrom(c CacheCaps) *Caches {
 		Telnet:   cache.New[model.Session](d(c.Telnet, 256)),
 		DB:       cache.New[model.Session](d(c.DB, 512)),
 		Auth:     cache.New[model.Session](d(c.Auth, 256)),
+		SSH:      cache.New[model.Session](d(c.SSH, 256)),
+		Syslog:   cache.New[model.Session](d(c.Syslog, 512)),
+		NetBIOS:  cache.New[model.Session](d(c.NetBIOS, 256)),
 	}
 }
 
@@ -121,20 +128,22 @@ func NewCaches(dnsCap, httpCap, icmpCap, tlsCap, alertCap, flowCap int) *Caches 
 
 // Stats 是 dispatcher 暴露的累计计数器，atomic 安全。
 type Stats struct {
-	Packets      atomic.Uint64 // IPC OnPacket 调用次数
-	Bytes        atomic.Uint64 // 累计 OrigLen
-	Flows        atomic.Uint64 // FlowSnapshot 帧
-	Heartbeats   atomic.Uint64 // Heartbeat 帧
-	DNSParsed    atomic.Uint64 // 成功解析的 DNS 包数
-	HTTPParsed   atomic.Uint64
-	ICMPParsed   atomic.Uint64
-	TLSParsed    atomic.Uint64 // M1-S2: 经 reassembly 后解析的 TLS handshake 数
-	SMTPParsed   atomic.Uint64
-	FTPParsed    atomic.Uint64
-	TelnetParsed atomic.Uint64
-	DBParsed     atomic.Uint64
-	AuthParsed   atomic.Uint64
-	ParseErrors  atomic.Uint64 // parser 返回的非 ErrNot* 错误（真正的格式错误）
+	Packets       atomic.Uint64 // IPC OnPacket 调用次数
+	Bytes         atomic.Uint64 // 累计 OrigLen
+	Flows         atomic.Uint64 // FlowSnapshot 帧
+	Heartbeats    atomic.Uint64 // Heartbeat 帧
+	DNSParsed     atomic.Uint64 // 成功解析的 DNS 包数
+	HTTPParsed    atomic.Uint64
+	ICMPParsed    atomic.Uint64
+	TLSParsed     atomic.Uint64 // M1-S2: 经 reassembly 后解析的 TLS handshake 数
+	SMTPParsed    atomic.Uint64
+	FTPParsed     atomic.Uint64
+	TelnetParsed  atomic.Uint64
+	DBParsed      atomic.Uint64
+	AuthParsed    atomic.Uint64
+	SyslogParsed  atomic.Uint64
+	NetBIOSParsed atomic.Uint64
+	ParseErrors   atomic.Uint64 // parser 返回的非 ErrNot* 错误（真正的格式错误）
 
 	// nDPI (wire v2). All zero when capture is built without the `ndpi` feature.
 	DNSTxPaired      atomic.Uint64 // DNS query+response 成功配对
@@ -853,6 +862,9 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	hotTelnet := p.Protocol == 6 && (p.SrcPort == 23 || p.DstPort == 23)
 	hotDB := p.Protocol == 6 && isDBPort(p.SrcPort, p.DstPort)
 	hotAuth := p.Protocol == 6 && isAuthPort(p.SrcPort, p.DstPort)
+	hotSyslog := p.Protocol == 17 && (p.SrcPort == 514 || p.DstPort == 514)
+	hotNetBIOS := (p.Protocol == 17 && (p.SrcPort == 137 || p.DstPort == 137 || p.SrcPort == 138 || p.DstPort == 138)) ||
+		(p.Protocol == 6 && (p.SrcPort == 139 || p.DstPort == 139))
 
 	// parse_level gate: restrict which parsers fire.
 	//   0 = none, 1 = DNS+TLS only, 2 = full (default)
@@ -867,7 +879,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	}
 
 	hotAudit := hotSMTP || hotFTP || hotTelnet || hotDB || hotAuth
-	if !hotDNS && !hotQUIC && !hotHTTP && !hotTLS && !hotICMP && !needTCPFlags && !hotAudit {
+	if !hotDNS && !hotQUIC && !hotHTTP && !hotTLS && !hotICMP && !needTCPFlags && !hotAudit && !hotSyslog && !hotNetBIOS {
 		return
 	}
 
@@ -878,7 +890,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 
 	switch p.Protocol {
 	case 17: // UDP
-		if !hotDNS && !hotQUIC {
+		if !hotDNS && !hotQUIC && !hotSyslog && !hotNetBIOS {
 			return
 		}
 		payload := parser.L4Payload(p.Bytes, p.IsV6, 17, p.VlanDepth)
@@ -913,6 +925,28 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				d.caches.TLS.Push(sess)
 				d.store.PushTLS(sess)
 				d.stats.TLSParsed.Add(1)
+			}
+		}
+		// Syslog (UDP 514)
+		if hotSyslog {
+			if sess, err := parser.ParseSyslogPayload(payload, srcIP, dstIP, p.SrcPort, p.DstPort, now); err == nil {
+				sess.Direction = d.dirFor(srcIP, dstIP)
+				d.caches.Syslog.Push(sess)
+				d.store.PushSyslog(sess)
+				d.stats.SyslogParsed.Add(1)
+			} else if !isExpectedParseSkip(err) {
+				d.stats.ParseErrors.Add(1)
+			}
+		}
+		// NetBIOS Name Service (UDP 137/138)
+		if hotNetBIOS && (p.SrcPort == 137 || p.DstPort == 137 || p.SrcPort == 138 || p.DstPort == 138) {
+			if sess, err := parser.ParseNetBIOSPayload(payload, srcIP, dstIP, p.SrcPort, p.DstPort, now, "UDP"); err == nil {
+				sess.Direction = d.dirFor(srcIP, dstIP)
+				d.caches.NetBIOS.Push(sess)
+				d.store.PushNetBIOS(sess)
+				d.stats.NetBIOSParsed.Add(1)
+			} else if !isExpectedParseSkip(err) {
+				d.stats.ParseErrors.Add(1)
 			}
 		}
 
@@ -955,7 +989,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			}
 		}
 
-		if !hotHTTP && !hotTLS && !hotAudit {
+		if !hotHTTP && !hotTLS && !hotAudit && !hotNetBIOS {
 			return
 		}
 
@@ -1004,6 +1038,22 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
 			}
 			d.parseAuditTCP(payload, srcIPStr, dstIPStr, p.SrcPort, p.DstPort, now)
+		}
+
+		// NetBIOS Session Service (TCP 139)
+		if hotNetBIOS && (p.SrcPort == 139 || p.DstPort == 139) && len(payload) > 0 {
+			if srcIPStr == "" {
+				srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
+			}
+			if sess, err := parser.ParseNetBIOSPayload(payload, srcIPStr, dstIPStr, p.SrcPort, p.DstPort, now, "TCP"); err == nil {
+				sess.Direction = d.dirFor(srcIPStr, dstIPStr)
+				d.caches.NetBIOS.Push(sess)
+				d.store.PushNetBIOS(sess)
+				d.stats.NetBIOSParsed.Add(1)
+			} else if !isExpectedParseSkip(err) {
+				d.stats.ParseErrors.Add(1)
+			}
 		}
 
 	case 1, 58: // ICMP / ICMPv6
@@ -1604,6 +1654,8 @@ func (d *Dispatcher) parseAuditTCP(payload []byte, srcIP, dstIP string, srcPort,
 	case srcPort == 22 || dstPort == 22:
 		if sess, err := parser.ParseSSHBanner(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
 			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.SSH.Push(sess)
+			d.store.PushSSH(sess)
 			d.caches.Auth.Push(sess)
 			d.stats.AuthParsed.Add(1)
 		}

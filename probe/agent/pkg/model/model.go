@@ -139,6 +139,28 @@ type Session struct {
 	AuthResult string `json:"auth_result,omitempty"` // success / fail / unknown
 	AuthRealm  string `json:"auth_realm,omitempty"`  // domain / realm
 
+	// ── SSH audit fields ────────────────────────────────────────────
+	SSHClientBanner  string `json:"ssh_client_banner,omitempty"`  // SSH-2.0-OpenSSH_8.9p1
+	SSHServerBanner  string `json:"ssh_server_banner,omitempty"`  // SSH-2.0-OpenSSH_9.0
+	SSHAuthMethod    string `json:"ssh_auth_method,omitempty"`    // password/publickey/keyboard-interactive
+	SSHClientVersion string `json:"ssh_client_version,omitempty"` // parsed product version
+	SSHServerVersion string `json:"ssh_server_version,omitempty"` // parsed product version
+
+	// ── Syslog audit fields ─────────────────────────────────────────
+	SyslogFacility string `json:"syslog_facility,omitempty"` // kern/user/mail/auth/...
+	SyslogSeverity string `json:"syslog_severity,omitempty"` // emergency/alert/critical/error/warning/notice/info/debug
+	SyslogHostname string `json:"syslog_hostname,omitempty"` // origin hostname
+	SyslogTag      string `json:"syslog_tag,omitempty"`      // program/tag
+	SyslogMessage  string `json:"syslog_message,omitempty"`  // message body
+
+	// ── NetBIOS audit fields ────────────────────────────────────────
+	NBNSName      string `json:"nbns_name,omitempty"`      // NetBIOS name
+	NBNSType      string `json:"nbns_type,omitempty"`      // NB/NBSTAT/NAME_QUERY/...
+	NBNSService   string `json:"nbns_service,omitempty"`   // Workstation/File Server/...
+	NBNSOperation string `json:"nbns_operation,omitempty"` // query/registration/response/...
+	NBNSResource  string `json:"nbns_resource,omitempty"`  // resource name
+	NBNSStatus    string `json:"nbns_status,omitempty"`    // success/conflict/unknown
+
 	// 进程关联信息（从Packet继承）
 	ProcessPID  int32  `json:"process_pid,omitempty"`
 	ProcessName string `json:"process_name,omitempty"`

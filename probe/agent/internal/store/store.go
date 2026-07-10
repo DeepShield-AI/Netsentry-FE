@@ -72,6 +72,12 @@ type Store interface {
 	// PushSegment records a sealed PCAP segment (pcap_segments table).
 	// Source: manifest scanner when a new segment is discovered.
 	PushSegment(s *model.PcapSegment)
+	// PushSSH records an SSH audit session (ssh_sessions table).
+	PushSSH(s *model.Session)
+	// PushSyslog records a Syslog audit session (syslog_sessions table).
+	PushSyslog(s *model.Session)
+	// PushNetBIOS records a NetBIOS audit session (netbios_sessions table).
+	PushNetBIOS(s *model.Session)
 
 	// Stats returns a pointer to the live atomic counters.
 	Stats() *Stats
@@ -113,5 +119,8 @@ func (n *Noop) PushAlert(*model.Alert)            { n.stats.Pushed.Add(1) }
 func (n *Noop) PushDNSTx(*model.DNSTransaction)   { n.stats.Pushed.Add(1) }
 func (n *Noop) PushHTTPTx(*model.HTTPTransaction) { n.stats.Pushed.Add(1) }
 func (n *Noop) PushSegment(*model.PcapSegment)    { n.stats.Pushed.Add(1) }
+func (n *Noop) PushSSH(*model.Session)            { n.stats.Pushed.Add(1) }
+func (n *Noop) PushSyslog(*model.Session)         { n.stats.Pushed.Add(1) }
+func (n *Noop) PushNetBIOS(*model.Session)        { n.stats.Pushed.Add(1) }
 func (n *Noop) Stats() *Stats                     { return &n.stats }
 func (n *Noop) Close(_ context.Context) error     { return nil }

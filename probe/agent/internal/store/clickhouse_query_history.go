@@ -519,3 +519,176 @@ func (c *ClickHouse) QueryAlerts(ctx context.Context, q HistQuery) ([]*model.Ale
 	}
 	return out, total, rows.Err()
 }
+
+// ───── ssh_sessions ──────────────────────────────────────────────────────
+
+func (c *ClickHouse) QuerySSHSessions(ctx context.Context, q HistQuery) ([]*model.Session, uint64, error) {
+	q.applyDefaults()
+	clauses, args := baseWhere(c.cfg, q, "timestamp")
+	if s := strings.TrimSpace(q.Search); s != "" {
+		clauses = append(clauses,
+			"(positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(client_banner, ?) > 0 "+
+				"OR positionCaseInsensitive(server_banner, ?) > 0)")
+		args = append(args, s, s, s, s)
+	}
+	where := finishWhere(clauses)
+
+	var total uint64
+	if err := c.conn.QueryRow(ctx,
+		"SELECT count() FROM netsentry.ssh_sessions "+where, args...,
+	).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("ssh count: %w", err)
+	}
+
+	rowsQ := "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, " +
+		"client_banner, server_banner, auth_method, auth_result, " +
+		"client_version, server_version, process_pid, process_name, direction " +
+		"FROM netsentry.ssh_sessions " + where +
+		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
+	args = append(args, q.Limit, q.Offset)
+
+	rows, err := c.conn.Query(ctx, rowsQ, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("ssh query: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*model.Session, 0, q.Limit)
+	for rows.Next() {
+		var (
+			s            model.Session
+			srcIP, dstIP string
+		)
+		if err := rows.Scan(
+			&s.Timestamp, &srcIP, &dstIP, &s.FiveTuple.SrcPort, &s.FiveTuple.DstPort,
+			&s.SSHClientBanner, &s.SSHServerBanner, &s.SSHAuthMethod, &s.AuthResult,
+			&s.SSHClientVersion, &s.SSHServerVersion,
+			&s.ProcessPID, &s.ProcessName, &s.Direction,
+		); err != nil {
+			return nil, 0, fmt.Errorf("ssh scan: %w", err)
+		}
+		s.Type = "SSH"
+		s.AuthProto = "SSH"
+		s.FiveTuple.Protocol = "TCP"
+		s.FiveTuple.SrcIP = srcIP
+		s.FiveTuple.DstIP = dstIP
+		out = append(out, &s)
+	}
+	return out, total, rows.Err()
+}
+
+// ───── syslog_sessions ───────────────────────────────────────────────────
+
+func (c *ClickHouse) QuerySyslogSessions(ctx context.Context, q HistQuery) ([]*model.Session, uint64, error) {
+	q.applyDefaults()
+	clauses, args := baseWhere(c.cfg, q, "timestamp")
+	if s := strings.TrimSpace(q.Search); s != "" {
+		clauses = append(clauses,
+			"(positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(hostname, ?) > 0 "+
+				"OR positionCaseInsensitive(tag, ?) > 0 "+
+				"OR positionCaseInsensitive(message, ?) > 0)")
+		args = append(args, s, s, s, s)
+	}
+	where := finishWhere(clauses)
+
+	var total uint64
+	if err := c.conn.QueryRow(ctx,
+		"SELECT count() FROM netsentry.syslog_sessions "+where, args...,
+	).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("syslog count: %w", err)
+	}
+
+	rowsQ := "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, " +
+		"facility, severity, hostname, tag, message, " +
+		"process_pid, process_name, direction " +
+		"FROM netsentry.syslog_sessions " + where +
+		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
+	args = append(args, q.Limit, q.Offset)
+
+	rows, err := c.conn.Query(ctx, rowsQ, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("syslog query: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*model.Session, 0, q.Limit)
+	for rows.Next() {
+		var (
+			s            model.Session
+			srcIP, dstIP string
+		)
+		if err := rows.Scan(
+			&s.Timestamp, &srcIP, &dstIP, &s.FiveTuple.SrcPort, &s.FiveTuple.DstPort,
+			&s.SyslogFacility, &s.SyslogSeverity, &s.SyslogHostname, &s.SyslogTag, &s.SyslogMessage,
+			&s.ProcessPID, &s.ProcessName, &s.Direction,
+		); err != nil {
+			return nil, 0, fmt.Errorf("syslog scan: %w", err)
+		}
+		s.Type = "Syslog"
+		s.FiveTuple.Protocol = "UDP"
+		s.FiveTuple.SrcIP = srcIP
+		s.FiveTuple.DstIP = dstIP
+		out = append(out, &s)
+	}
+	return out, total, rows.Err()
+}
+
+// ───── netbios_sessions ──────────────────────────────────────────────────
+
+func (c *ClickHouse) QueryNetBIOSSessions(ctx context.Context, q HistQuery) ([]*model.Session, uint64, error) {
+	q.applyDefaults()
+	clauses, args := baseWhere(c.cfg, q, "timestamp")
+	if s := strings.TrimSpace(q.Search); s != "" {
+		clauses = append(clauses,
+			"(positionCaseInsensitive(src_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(dst_ip, ?) > 0 "+
+				"OR positionCaseInsensitive(nbns_name, ?) > 0)")
+		args = append(args, s, s, s)
+	}
+	where := finishWhere(clauses)
+
+	var total uint64
+	if err := c.conn.QueryRow(ctx,
+		"SELECT count() FROM netsentry.netbios_sessions "+where, args...,
+	).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("netbios count: %w", err)
+	}
+
+	rowsQ := "SELECT timestamp, src_ip, dst_ip, src_port, dst_port, " +
+		"protocol, nbns_name, nbns_type, service_type, operation, resource, status, " +
+		"process_pid, process_name, direction " +
+		"FROM netsentry.netbios_sessions " + where +
+		" ORDER BY timestamp DESC LIMIT ? OFFSET ?"
+	args = append(args, q.Limit, q.Offset)
+
+	rows, err := c.conn.Query(ctx, rowsQ, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("netbios query: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*model.Session, 0, q.Limit)
+	for rows.Next() {
+		var (
+			s            model.Session
+			srcIP, dstIP string
+			proto        string
+		)
+		if err := rows.Scan(
+			&s.Timestamp, &srcIP, &dstIP, &s.FiveTuple.SrcPort, &s.FiveTuple.DstPort,
+			&proto, &s.NBNSName, &s.NBNSType, &s.NBNSService, &s.NBNSOperation, &s.NBNSResource, &s.NBNSStatus,
+			&s.ProcessPID, &s.ProcessName, &s.Direction,
+		); err != nil {
+			return nil, 0, fmt.Errorf("netbios scan: %w", err)
+		}
+		s.Type = "NetBIOS"
+		s.FiveTuple.Protocol = proto
+		s.FiveTuple.SrcIP = srcIP
+		s.FiveTuple.DstIP = dstIP
+		out = append(out, &s)
+	}
+	return out, total, rows.Err()
+}

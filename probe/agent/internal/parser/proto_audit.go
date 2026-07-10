@@ -27,11 +27,13 @@ import (
 // ─── Error sentinels ──────────────────────────────────────────────────────
 
 var (
-	ErrNotSMTP   = errSentinel("not SMTP")
-	ErrNotFTP    = errSentinel("not FTP")
-	ErrNotTelnet = errSentinel("not Telnet")
-	ErrNotDB     = errSentinel("not DB")
-	ErrNotAuth   = errSentinel("not Auth")
+	ErrNotSMTP    = errSentinel("not SMTP")
+	ErrNotFTP     = errSentinel("not FTP")
+	ErrNotTelnet  = errSentinel("not Telnet")
+	ErrNotDB      = errSentinel("not DB")
+	ErrNotAuth    = errSentinel("not Auth")
+	ErrNotSyslog  = errSentinel("not Syslog")
+	ErrNotNetBIOS = errSentinel("not NetBIOS")
 )
 
 type errSentinel string
@@ -417,6 +419,7 @@ func ParseRedisPayload(payload []byte, srcIP, dstIP string, srcPort, dstPort uin
 // ─── Auth protocols ──────────────────────────────────────────────────────
 
 // ParseSSHBanner extracts SSH version banner from port 22 traffic.
+// Distinguishes client (srcPort != 22) vs server (srcPort == 22) banners.
 func ParseSSHBanner(payload []byte, srcIP, dstIP string, srcPort, dstPort uint16, ts time.Time) (*model.Session, error) {
 	if len(payload) < 4 {
 		return nil, ErrNotAuth
@@ -433,17 +436,41 @@ func ParseSSHBanner(payload []byte, srcIP, dstIP string, srcPort, dstPort uint16
 			SrcPort: srcPort, DstPort: dstPort,
 			Protocol: "TCP",
 		},
-		Type:        "Auth",
+		Type:        "SSH",
 		AuthProto:   "SSH",
 		PayloadSize: len(payload),
 		TTL:         ts.Add(7 * 24 * time.Hour),
 	}
 
 	banner := extractLine(payload, 128)
-	s.Host = banner
 	s.Method = "BANNER"
 
+	// dstPort==22 means client→server (client banner); srcPort==22 means server→client (server banner)
+	if dstPort == 22 {
+		s.SSHClientBanner = banner
+		s.SSHClientVersion = parseSSHVersion(banner)
+	} else {
+		s.SSHServerBanner = banner
+		s.SSHServerVersion = parseSSHVersion(banner)
+	}
+
 	return s, nil
+}
+
+// parseSSHVersion extracts product version from SSH banner.
+// "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.4" → "OpenSSH_8.9p1"
+func parseSSHVersion(banner string) string {
+	// Format: SSH-<proto>-<version-string>
+	parts := strings.SplitN(banner, "-", 3)
+	if len(parts) < 3 {
+		return ""
+	}
+	ver := parts[2]
+	// Trim trailing comments (space-separated)
+	if idx := strings.IndexByte(ver, ' '); idx > 0 {
+		ver = ver[:idx]
+	}
+	return ver
 }
 
 // ParseLDAPPayload does minimal LDAP (port 389/636) BER-TLV inspection.
@@ -506,6 +533,278 @@ func ParseLDAPPayload(payload []byte, srcIP, dstIP string, srcPort, dstPort uint
 	}
 
 	return s, nil
+}
+
+// ─── Syslog ───────────────────────────────────────────────────────────────
+
+// ParseSyslogPayload parses RFC 3164 (BSD syslog) and RFC 5424 messages.
+// UDP port 514. Extracts facility, severity, hostname, tag, and message.
+func ParseSyslogPayload(payload []byte, srcIP, dstIP string, srcPort, dstPort uint16, ts time.Time) (*model.Session, error) {
+	if len(payload) < 3 {
+		return nil, ErrNotSyslog
+	}
+
+	s := &model.Session{
+		Timestamp: ts,
+		FiveTuple: model.FiveTuple{
+			SrcIP: srcIP, DstIP: dstIP,
+			SrcPort: srcPort, DstPort: dstPort,
+			Protocol: "UDP",
+		},
+		Type:        "Syslog",
+		PayloadSize: len(payload),
+		TTL:         ts.Add(7 * 24 * time.Hour),
+	}
+
+	// RFC 5424: <PRI>VERSION TIMESTAMP HOSTNAME APP-NAME PROCID MSGID MSG
+	// RFC 3164: <PRI>MMM DD HH:MM:SS HOSTNAME TAG: MSG
+	// Both start with <PRI> where PRI = facility*8 + severity
+
+	if payload[0] != '<' {
+		return nil, ErrNotSyslog
+	}
+
+	// Find closing '>'
+	gtIdx := -1
+	for i := 1; i < len(payload) && i < 5; i++ {
+		if payload[i] == '>' {
+			gtIdx = i
+			break
+		}
+	}
+	if gtIdx < 0 {
+		return nil, ErrNotSyslog
+	}
+
+	priStr := string(payload[1:gtIdx])
+	pri := 0
+	for _, c := range []byte(priStr) {
+		if c < '0' || c > '9' {
+			return nil, ErrNotSyslog
+		}
+		pri = pri*10 + int(c-'0')
+	}
+
+	facility := pri / 8
+	severity := pri % 8
+
+	s.SyslogFacility = syslogFacilityName(facility)
+	s.SyslogSeverity = syslogSeverityName(severity)
+
+	rest := string(payload[gtIdx+1:])
+
+	// Check for RFC 5424: digit immediately after '>' means version
+	if len(rest) > 0 && rest[0] >= '1' && rest[0] <= '9' {
+		// RFC 5424: VERSION SP TIMESTAMP SP HOSTNAME SP APP-NAME SP PROCID SP MSGID SP MSG
+		fields := strings.SplitN(rest, " ", 7)
+		if len(fields) >= 2 {
+			// fields[0] = version, fields[1] = timestamp, fields[2] = hostname
+			if len(fields) >= 3 && fields[2] != "-" {
+				s.SyslogHostname = truncStr(fields[2], 128)
+			}
+			if len(fields) >= 5 && fields[3] != "-" {
+				s.SyslogTag = truncStr(fields[3], 64)
+			}
+			if len(fields) >= 7 {
+				s.SyslogMessage = truncStr(fields[6], 512)
+			}
+		}
+	} else {
+		// RFC 3164: "MMM DD HH:MM:SS HOSTNAME TAG: MSG"
+		// Skip timestamp (15 chars: "MMM DD HH:MM:SS")
+		if len(rest) > 16 {
+			afterTs := strings.TrimLeft(rest[15:], " ")
+			// Extract hostname (up to next space)
+			spIdx := strings.IndexByte(afterTs, ' ')
+			if spIdx > 0 {
+				s.SyslogHostname = truncStr(afterTs[:spIdx], 128)
+				afterHost := afterTs[spIdx+1:]
+				// Tag is up to first ':' or first space
+				colonIdx := strings.IndexByte(afterHost, ':')
+				if colonIdx > 0 && colonIdx < 32 {
+					s.SyslogTag = truncStr(afterHost[:colonIdx], 32)
+					s.SyslogMessage = truncStr(strings.TrimSpace(afterHost[colonIdx+1:]), 512)
+				} else {
+					s.SyslogMessage = truncStr(afterHost, 512)
+				}
+			} else {
+				s.SyslogMessage = truncStr(afterTs, 512)
+			}
+		} else {
+			s.SyslogMessage = truncStr(rest, 512)
+		}
+	}
+
+	return s, nil
+}
+
+var syslogFacilities = []string{
+	"kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news",
+	"uucp", "cron", "authpriv", "ftp", "ntp", "audit", "alert", "clock",
+	"local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7",
+}
+
+func syslogFacilityName(f int) string {
+	if f >= 0 && f < len(syslogFacilities) {
+		return syslogFacilities[f]
+	}
+	return "unknown"
+}
+
+var syslogSeverities = []string{
+	"emergency", "alert", "critical", "error", "warning", "notice", "info", "debug",
+}
+
+func syslogSeverityName(s int) string {
+	if s >= 0 && s < len(syslogSeverities) {
+		return syslogSeverities[s]
+	}
+	return "unknown"
+}
+
+// ─── NetBIOS ──────────────────────────────────────────────────────────────
+
+// ParseNetBIOSPayload parses NetBIOS Name Service (NBNS, UDP port 137) and
+// NetBIOS Session Service (NBSS, TCP port 139) traffic.
+// Extracts NetBIOS names, query types, and operations for audit logging.
+func ParseNetBIOSPayload(payload []byte, srcIP, dstIP string, srcPort, dstPort uint16, ts time.Time, proto string) (*model.Session, error) {
+	if len(payload) < 4 {
+		return nil, ErrNotNetBIOS
+	}
+
+	s := &model.Session{
+		Timestamp: ts,
+		FiveTuple: model.FiveTuple{
+			SrcIP: srcIP, DstIP: dstIP,
+			SrcPort: srcPort, DstPort: dstPort,
+			Protocol: proto,
+		},
+		Type:        "NetBIOS",
+		PayloadSize: len(payload),
+		TTL:         ts.Add(7 * 24 * time.Hour),
+	}
+
+	// NBNS (UDP 137): 2-byte TID + flags
+	if proto == "UDP" && (srcPort == 137 || dstPort == 137) {
+		if len(payload) < 12 {
+			return nil, ErrNotNetBIOS
+		}
+		// Flags byte at offset 2
+		flags := uint16(payload[2])<<8 | uint16(payload[3])
+		isResponse := flags&0x8000 != 0
+		opcode := (flags >> 11) & 0x7
+
+		switch opcode {
+		case 0:
+			s.NBNSType = "NB"
+			if isResponse {
+				s.NBNSOperation = "response"
+			} else {
+				s.NBNSOperation = "query"
+			}
+		case 1:
+			s.NBNSType = "NBSTAT"
+			s.NBNSOperation = "query"
+		case 5:
+			s.NBNSOperation = "registration"
+			if isResponse {
+				s.NBNSStatus = "success"
+			}
+		default:
+			s.NBNSType = "UNKNOWN"
+		}
+
+		// Extract queried name from Question section (offset 12)
+		// QDCOUNT at offset 4-5
+		qdCount := uint16(payload[4])<<8 | uint16(payload[5])
+		if qdCount > 0 && len(payload) > 13 {
+			name, nameLen := decodeNetBIOSName(payload[12:])
+			if name != "" {
+				s.NBNSName = name
+			}
+			// Question type at 12+nameLen
+			off := 12 + nameLen
+			if off+2 < len(payload) {
+				qType := uint16(payload[off])<<8 | uint16(payload[off+1])
+				switch qType {
+				case 0x20:
+					s.NBNSService = "NetBIOS Name"
+				case 0x21:
+					s.NBNSService = "NBSTAT"
+				}
+			}
+		}
+
+		if isResponse && flags&0x000f != 0 {
+			s.NBNSStatus = "negative"
+		} else if isResponse {
+			s.NBNSStatus = "success"
+		}
+
+		return s, nil
+	}
+
+	// NBSS (TCP 139): session service
+	if proto == "TCP" && (srcPort == 139 || dstPort == 139) {
+		if len(payload) < 4 {
+			return nil, ErrNotNetBIOS
+		}
+		msgType := payload[0]
+		switch msgType {
+		case 0x00:
+			s.NBNSOperation = "session_message"
+		case 0x81:
+			s.NBNSOperation = "session_request"
+			if len(payload) > 5 {
+				// Called name at offset 5
+				name, _ := decodeNetBIOSName(payload[5:])
+				s.NBNSName = name
+				s.NBNSResource = name
+			}
+		case 0x82:
+			s.NBNSOperation = "positive_response"
+			s.NBNSStatus = "success"
+		case 0x83:
+			s.NBNSOperation = "negative_response"
+			s.NBNSStatus = "negative"
+		case 0x84:
+			s.NBNSOperation = "retarget_response"
+		case 0x85:
+			s.NBNSOperation = "keep_alive"
+		}
+		s.NBNSType = "NBSS"
+		return s, nil
+	}
+
+	return nil, ErrNotNetBIOS
+}
+
+// decodeNetBIOSName decodes a NetBIOS encoded name (first-level encoding).
+// NetBIOS names are 16 characters encoded as 32 bytes: each char → two bytes
+// ((c>>4)+'A', (c&0xf)+'A'). Preceded by a length byte.
+// Returns decoded name and total bytes consumed (length byte + encoded bytes).
+func decodeNetBIOSName(data []byte) (string, int) {
+	if len(data) < 1 {
+		return "", 0
+	}
+	nameLen := int(data[0])
+	if nameLen == 0 || nameLen > 32 || len(data) < 1+nameLen {
+		return "", 0
+	}
+	encoded := data[1 : 1+nameLen]
+	if nameLen%2 != 0 {
+		return "", 0
+	}
+	var buf []byte
+	for i := 0; i+1 < len(encoded); i += 2 {
+		c := ((encoded[i] - 'A') << 4) | (encoded[i+1] - 'A')
+		if c < 0x20 {
+			c += 'A' // NetBIOS uses 0x20 padding as space
+		}
+		buf = append(buf, c)
+	}
+	// Trim trailing spaces (padding)
+	return strings.TrimRight(string(buf), " \x00"), 1 + nameLen
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────

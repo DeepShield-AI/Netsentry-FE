@@ -156,6 +156,9 @@ func (f *flowDirectStore) PushAlert(a *model.Alert)             {}
 func (f *flowDirectStore) PushDNSTx(tx *model.DNSTransaction)   {}
 func (f *flowDirectStore) PushHTTPTx(tx *model.HTTPTransaction) {}
 func (f *flowDirectStore) PushSegment(s *model.PcapSegment)     {}
+func (f *flowDirectStore) PushSSH(s *model.Session)             {}
+func (f *flowDirectStore) PushSyslog(s *model.Session)          {}
+func (f *flowDirectStore) PushNetBIOS(s *model.Session)         {}
 func (f *flowDirectStore) Stats() *store.Stats                  { return f.tee.local.Stats() }
 func (f *flowDirectStore) Close(ctx context.Context) error      { return nil }
 
@@ -185,6 +188,21 @@ func (t *TeeStore) PushHTTPTx(tx *model.HTTPTransaction) {
 func (t *TeeStore) PushSegment(s *model.PcapSegment) {
 	t.local.PushSegment(s)
 	// PCAP segments are local-only; not forwarded to the server.
+}
+
+func (t *TeeStore) PushSSH(s *model.Session) {
+	t.local.PushSSH(s)
+	t.push("ssh_sessions", MarshalRow(s))
+}
+
+func (t *TeeStore) PushSyslog(s *model.Session) {
+	t.local.PushSyslog(s)
+	t.push("syslog_sessions", MarshalRow(s))
+}
+
+func (t *TeeStore) PushNetBIOS(s *model.Session) {
+	t.local.PushNetBIOS(s)
+	t.push("netbios_sessions", MarshalRow(s))
 }
 
 func (t *TeeStore) Stats() *store.Stats {

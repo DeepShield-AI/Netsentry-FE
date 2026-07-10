@@ -695,6 +695,88 @@ SETTINGS index_granularity = 256;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
+-- SSH 审计会话（banner + 认证结果）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS netsentry.ssh_sessions
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip         String,
+    dst_ip         String,
+    src_port       UInt16,
+    dst_port       UInt16,
+    client_banner  String,                     -- SSH-2.0-OpenSSH_8.9p1 ...
+    server_banner  String,                     -- SSH-2.0-OpenSSH_9.0 ...
+    auth_method    LowCardinality(String),     -- password/publickey/keyboard-interactive/none
+    auth_result    LowCardinality(String),     -- success/fail/unknown
+    client_version String,                     -- parsed from banner
+    server_version String,                     -- parsed from banner
+    process_pid    Int32,
+    process_name   LowCardinality(String),
+    direction      LowCardinality(String)
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, src_ip)
+TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Syslog 审计会话（UDP 514）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS netsentry.syslog_sessions
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip         String,
+    dst_ip         String,
+    src_port       UInt16,
+    dst_port       UInt16,
+    facility       LowCardinality(String),     -- kern/user/mail/auth/...
+    severity       LowCardinality(String),     -- emergency/alert/critical/error/warning/notice/info/debug
+    hostname       String,                     -- origin hostname
+    tag            String,                     -- program/tag
+    message        String,                     -- syslog message body
+    process_pid    Int32,
+    process_name   LowCardinality(String),
+    direction      LowCardinality(String)
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, src_ip)
+TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- NetBIOS 审计会话（NBNS/NBSS, UDP/TCP 137-139）
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS netsentry.netbios_sessions
+(
+    tenant_id      LowCardinality(String),
+    probe_id       LowCardinality(String),
+    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
+    src_ip         String,
+    dst_ip         String,
+    src_port       UInt16,
+    dst_port       UInt16,
+    protocol       LowCardinality(String),     -- UDP/TCP
+    nbns_name      String,                     -- NetBIOS name queried/registered
+    nbns_type      LowCardinality(String),     -- NB/NBSTAT/NAME_QUERY/NAME_REG/...
+    service_type   LowCardinality(String),     -- Workstation/File Server/...
+    operation      LowCardinality(String),     -- query/registration/response/positive/negative
+    resource       String,                     -- resource name
+    status         LowCardinality(String),     -- success/conflict/unknown
+    process_pid    Int32,
+    process_name   LowCardinality(String),
+    direction      LowCardinality(String)
+)
+ENGINE = MergeTree
+PARTITION BY (tenant_id, toYYYYMM(timestamp))
+ORDER BY (tenant_id, probe_id, timestamp, src_ip)
+TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+
+
+-- ─────────────────────────────────────────────────────────────────────────────
 -- Causal Edges: 因果关系图边表。
 --   - 由 agent 的 Causal Linker 从 transaction 时序+内容推断
 --   - R1: DNS→Connect (dns_answer → tcp_syn within 5s)
@@ -768,6 +850,15 @@ ALTER TABLE netsentry.pcap_segments     ADD COLUMN IF NOT EXISTS org_id UInt16 D
 ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
 ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
 ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.ssh_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.ssh_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.ssh_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.syslog_sessions   ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.syslog_sessions   ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.syslog_sessions   ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
+ALTER TABLE netsentry.netbios_sessions  ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
+ALTER TABLE netsentry.netbios_sessions  ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
+ALTER TABLE netsentry.netbios_sessions  ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 流量分钟级聚合（供 NetVisor 系统信息 / 流量概况 的 日/周/月 曲线）

@@ -527,6 +527,9 @@ func main() {
 	mux.HandleFunc("/recent/telnet", recentHandler(caches.Telnet))
 	mux.HandleFunc("/recent/db", recentHandler(caches.DB))
 	mux.HandleFunc("/recent/auth", recentHandler(caches.Auth))
+	mux.HandleFunc("/recent/ssh", recentHandler(caches.SSH))
+	mux.HandleFunc("/recent/syslog", recentHandler(caches.Syslog))
+	mux.HandleFunc("/recent/netbios", recentHandler(caches.NetBIOS))
 	// Historical / aggregated endpoints — served only when ClickHouse is
 	// reachable. When chQuery is nil they return 503 with {"disabled":true}.
 	mux.HandleFunc("/history/dns_transactions", historyDNSTxHandler(chQuery))
@@ -546,6 +549,9 @@ func main() {
 	mux.HandleFunc("/history/http", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryHTTPSessions))
 	mux.HandleFunc("/history/tls", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryTLSSessions))
 	mux.HandleFunc("/history/icmp", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryICMPSessions))
+	mux.HandleFunc("/history/ssh", sessionHistoryHandler(chQuery, (*store.ClickHouse).QuerySSHSessions))
+	mux.HandleFunc("/history/syslog", sessionHistoryHandler(chQuery, (*store.ClickHouse).QuerySyslogSessions))
+	mux.HandleFunc("/history/netbios", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryNetBIOSSessions))
 	mux.HandleFunc("/history/alerts", historyAlertsHandler(chQuery))
 	mux.HandleFunc("/insights/transactions", insightsHandler(chQuery))
 	mux.HandleFunc("/insights/overview", overviewStatsHandler(chQuery))
@@ -1055,6 +1061,8 @@ type statsSnap struct {
 	TelnetParsed     uint64 `json:"telnet_parsed"`
 	DBParsed         uint64 `json:"db_parsed"`
 	AuthParsed       uint64 `json:"auth_parsed"`
+	SyslogParsed     uint64 `json:"syslog_parsed"`
+	NetBIOSParsed    uint64 `json:"netbios_parsed"`
 	ParseErrors      uint64 `json:"parse_errors"`
 	DNSTxPaired      uint64 `json:"dns_tx_paired"`
 	DNSTxTimeout     uint64 `json:"dns_tx_timeout"`
@@ -1109,6 +1117,8 @@ func snapshotStats(s *pipeline.Stats) statsSnap {
 		TelnetParsed:     s.TelnetParsed.Load(),
 		DBParsed:         s.DBParsed.Load(),
 		AuthParsed:       s.AuthParsed.Load(),
+		SyslogParsed:     s.SyslogParsed.Load(),
+		NetBIOSParsed:    s.NetBIOSParsed.Load(),
 		ParseErrors:      s.ParseErrors.Load(),
 		DNSTxPaired:      s.DNSTxPaired.Load(),
 		DNSTxTimeout:     s.DNSTxTimeout.Load(),
