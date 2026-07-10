@@ -223,8 +223,8 @@ type dnsTxRow struct {
 type sessionFlowRow struct {
 	FlowID  uint64
 	TsStart time.Time
-	SrcIP   net.IP
-	DstIP   net.IP
+	SrcIP   string
+	DstIP   string
 	SrcPort uint16
 	DstPort uint16
 	Proto   string
@@ -241,15 +241,15 @@ func (l *Linker) evalR1(ctx context.Context) ([]Edge, error) {
 			toString(probe_id) AS probe_id,
 			cityHash64(concat(toString(query_ts), domain, toString(client_ip))) AS tx_id,
 			toUInt64(0) AS session_id,
-			query_ts,
-			response_ts,
+			toString(query_ts) AS query_ts_str,
+			toString(response_ts) AS response_ts_str,
 			client_ip,
 			domain,
-			response_ips,
+			toString(response_ips) AS response_ips_str,
 			rcode
 		FROM netsentry.dns_transactions
 		WHERE tenant_id = ? AND probe_id = ?
-			AND toString(response_ts) >= toString(?)
+			AND response_ts >= ?
 			AND rcode = 0
 			AND length(response_ips) > 0
 		ORDER BY response_ts DESC
@@ -265,11 +265,11 @@ func (l *Linker) evalR1(ctx context.Context) ([]Edge, error) {
 		var r dnsTxRow
 		var tenantID, probeID string
 		var queryTsStr, responseTsStr, clientIPStr, responseIPsStr string
-		var rcodeF float64
+		var rcode uint8
 		if err := rows.Scan(
 			&tenantID, &probeID, &r.TxID, &r.SessionID,
 			&queryTsStr, &responseTsStr, &clientIPStr, &r.Domain,
-			&responseIPsStr, &rcodeF,
+			&responseIPsStr, &rcode,
 		); err != nil {
 			l.logger.Warn("R1: scan dns row", "err", err)
 			continue
@@ -289,10 +289,10 @@ func (l *Linker) evalR1(ctx context.Context) ([]Edge, error) {
 	// Fetch recent TCP session flows (SYN) in the lookback window.
 	flowRows, err := l.db.Query(ctx, `
 		SELECT
-			toString(tenant_id) AS tenant_id,
-			toString(probe_id) AS probe_id,
+			toString(tenant_id) AS tid,
+			toString(probe_id) AS pid,
 			flow_hash,
-			timestamp,
+			toString(timestamp) AS ts_str,
 			src_ip,
 			dst_ip,
 			src_port,
@@ -313,14 +313,15 @@ func (l *Linker) evalR1(ctx context.Context) ([]Edge, error) {
 	var flows []sessionFlowRow
 	for flowRows.Next() {
 		var f sessionFlowRow
-		var tenantID, probeID string
+		var tenantID, probeID, tsStr string
 		if err := flowRows.Scan(
-			&tenantID, &probeID, &f.FlowID, &f.TsStart,
+			&tenantID, &probeID, &f.FlowID, &tsStr,
 			&f.SrcIP, &f.DstIP, &f.SrcPort, &f.DstPort, &f.Proto,
 		); err != nil {
 			l.logger.Warn("R1: scan flow row", "err", err)
 			continue
 		}
+		f.TsStart, _ = parseTimestamp(tsStr)
 		f.ProbeID = probeID
 		flows = append(flows, f)
 	}
@@ -345,14 +346,16 @@ func (l *Linker) evalR1(ctx context.Context) ([]Edge, error) {
 			}
 
 			// Source IP must match DNS client.
-			if !flow.SrcIP.Equal(dns.ClientIP) {
+			flowSrcIP := net.ParseIP(flow.SrcIP)
+			flowDstIP := net.ParseIP(flow.DstIP)
+			if flowSrcIP == nil || !flowSrcIP.Equal(dns.ClientIP) {
 				continue
 			}
 
 			// Destination IP must be in the DNS response IPs.
 			matched := false
 			for _, rip := range dns.ResponseIPs {
-				if flow.DstIP.Equal(rip) {
+				if flowDstIP != nil && flowDstIP.Equal(rip) {
 					matched = true
 					break
 				}
@@ -398,13 +401,13 @@ func (l *Linker) evalR8(ctx context.Context) ([]Edge, error) {
 			toString(probe_id) AS probe_id,
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
-			request_ts,
+			toString(request_ts) AS request_ts_str,
 			host,
 			path,
 			method
 		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
-			AND toString(request_ts) >= toString(?)
+			AND request_ts >= ?
 		ORDER BY session_id, request_ts
 		LIMIT 1000
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
@@ -486,19 +489,18 @@ func (l *Linker) evalR2(ctx context.Context) ([]Edge, error) {
 	since := time.Now().Add(-l.cfg.LookbackWindow)
 
 	// Fetch recent TLS sessions.
-	// The tls_sessions table may have either (src_ip, dst_ip, src_port, dst_port)
-	// columns (new schema) or a five_tuple string (old schema). Use five_tuple
-	// for compatibility and parse it in Go.
+	// The tls_sessions table uses discrete columns (src_ip, dst_ip, src_port,
+	// dst_port). We synthesise a five_tuple string in the query for hashing.
 	rows, err := l.db.Query(ctx, `
 		SELECT
-			cityHash64(concat(toString(timestamp), five_tuple)) AS tx_id,
-			cityHash64(five_tuple) AS session_id,
-			timestamp,
-			five_tuple,
+			cityHash64(concat(toString(timestamp), src_ip, toString(src_port), dst_ip, toString(dst_port))) AS tx_id,
+			cityHash64(concat(src_ip, toString(src_port), dst_ip, toString(dst_port))) AS session_id,
+			toString(timestamp) AS ts_str,
+			src_ip, dst_ip, src_port, dst_port,
 			sni
 		FROM netsentry.tls_sessions
 		WHERE tenant_id = ? AND probe_id = ?
-			AND toString(timestamp) >= toString(?)
+			AND timestamp >= ?
 		ORDER BY timestamp DESC LIMIT 200
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
 	if err != nil {
@@ -510,7 +512,6 @@ func (l *Linker) evalR2(ctx context.Context) ([]Edge, error) {
 		TxID      uint64
 		SessionID uint64
 		Ts        time.Time
-		FiveTuple string
 		SrcIP     net.IP
 		DstIP     net.IP
 		SrcPort   uint16
@@ -520,14 +521,16 @@ func (l *Linker) evalR2(ctx context.Context) ([]Edge, error) {
 	var tlsRows []tlsRow
 	for rows.Next() {
 		var r tlsRow
-		var tsStr string
-		if err := rows.Scan(&r.TxID, &r.SessionID, &tsStr, &r.FiveTuple, &r.SNI); err != nil {
+		var tsStr, srcIP, dstIP string
+		var srcPort, dstPort uint16
+		if err := rows.Scan(&r.TxID, &r.SessionID, &tsStr, &srcIP, &dstIP, &srcPort, &dstPort, &r.SNI); err != nil {
 			continue
 		}
-		// Parse timestamp string (may be DateTime or epoch format).
 		r.Ts, _ = parseTimestamp(tsStr)
-		// Parse five_tuple: "proto://src_ip:src_port->dst_ip:dst_port"
-		r.SrcIP, r.DstIP, r.SrcPort, r.DstPort = parseFiveTuple(r.FiveTuple)
+		r.SrcIP = net.ParseIP(srcIP)
+		r.DstIP = net.ParseIP(dstIP)
+		r.SrcPort = srcPort
+		r.DstPort = dstPort
 		tlsRows = append(tlsRows, r)
 	}
 
@@ -540,10 +543,10 @@ func (l *Linker) evalR2(ctx context.Context) ([]Edge, error) {
 		SELECT
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
-			request_ts, client_ip, server_ip, server_port, host, path
+			toString(request_ts) AS request_ts_str, client_ip, server_ip, server_port, host, path
 		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
-			AND toString(request_ts) >= toString(?)
+			AND request_ts >= ?
 		ORDER BY request_ts DESC LIMIT 500
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
 	if err != nil {
@@ -565,14 +568,14 @@ func (l *Linker) evalR2(ctx context.Context) ([]Edge, error) {
 	for httpRows.Next() {
 		var r httpRow
 		var tsStr, clientIP, serverIP string
-		var serverPort float64
+		var serverPort uint16
 		if err := httpRows.Scan(&r.TxID, &r.SessionID, &tsStr, &clientIP, &serverIP, &serverPort, &r.Host, &r.Path); err != nil {
 			continue
 		}
 		r.Ts, _ = parseTimestamp(tsStr)
 		r.ClientIP = net.ParseIP(clientIP)
 		r.ServerIP = net.ParseIP(serverIP)
-		r.ServerPort = uint16(serverPort)
+		r.ServerPort = serverPort
 		httpRs = append(httpRs, r)
 	}
 
@@ -630,10 +633,10 @@ func (l *Linker) evalR3(ctx context.Context) ([]Edge, error) {
 		SELECT
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
-			request_ts, response_ts, client_ip, host, path, status_code
+			toString(request_ts) AS request_ts_str, toString(response_ts) AS response_ts_str, client_ip, host, path, status_code
 		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
-			AND toString(request_ts) >= toString(?) AND status_code = 302
+			AND request_ts >= ? AND status_code = 302
 		ORDER BY response_ts DESC LIMIT 100
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
 	if err != nil {
@@ -654,8 +657,8 @@ func (l *Linker) evalR3(ctx context.Context) ([]Edge, error) {
 	for rows.Next() {
 		var r redirectRow
 		var reqTsStr, respTsStr, clientIPStr string
-		var statusCodeF float64
-		if err := rows.Scan(&r.TxID, &r.SessionID, &reqTsStr, &respTsStr, &clientIPStr, &r.Host, &r.Path, &statusCodeF); err != nil {
+		var statusCode uint16
+		if err := rows.Scan(&r.TxID, &r.SessionID, &reqTsStr, &respTsStr, &clientIPStr, &r.Host, &r.Path, &statusCode); err != nil {
 			continue
 		}
 		r.RequestTs, _ = parseTimestamp(reqTsStr)
@@ -673,9 +676,9 @@ func (l *Linker) evalR3(ctx context.Context) ([]Edge, error) {
 		SELECT
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
-			request_ts, client_ip, host, path
+			toString(request_ts) AS request_ts_str, client_ip, host, path
 		FROM netsentry.http_transactions
-		WHERE tenant_id = ? AND probe_id = ? AND toString(request_ts) >= toString(?)
+		WHERE tenant_id = ? AND probe_id = ? AND request_ts >= ?
 		ORDER BY request_ts DESC LIMIT 500
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
 	if err != nil {
@@ -763,9 +766,9 @@ func (l *Linker) evalR4(ctx context.Context) ([]Edge, error) {
 		SELECT
 			cityHash64(concat(toString(query_ts), domain, toString(client_ip))) AS tx_id,
 			toUInt64(0) AS session_id,
-			query_ts, response_ts, client_ip, domain, query_type, rcode
+			toString(query_ts) AS query_ts_str, toString(response_ts) AS response_ts_str, client_ip, domain, query_type, rcode
 		FROM netsentry.dns_transactions
-		WHERE tenant_id = ? AND probe_id = ? AND toString(query_ts) >= toString(?)
+		WHERE tenant_id = ? AND probe_id = ? AND query_ts >= ?
 		ORDER BY client_ip, query_ts LIMIT 500
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
 	if err != nil {
@@ -787,14 +790,14 @@ func (l *Linker) evalR4(ctx context.Context) ([]Edge, error) {
 	for rows.Next() {
 		var r dnsRow
 		var queryTsStr, responseTsStr, clientIPStr string
-		var rcodeF float64
-		if err := rows.Scan(&r.TxID, &r.SessionID, &queryTsStr, &responseTsStr, &clientIPStr, &r.Domain, &r.QueryType, &rcodeF); err != nil {
+		var rcode uint8
+		if err := rows.Scan(&r.TxID, &r.SessionID, &queryTsStr, &responseTsStr, &clientIPStr, &r.Domain, &r.QueryType, &rcode); err != nil {
 			continue
 		}
 		r.QueryTs, _ = parseTimestamp(queryTsStr)
 		r.ResponseTs, _ = parseTimestamp(responseTsStr)
 		r.ClientIP = net.ParseIP(clientIPStr)
-		r.RCode = uint8(rcodeF)
+		r.RCode = rcode
 		dnsRows = append(dnsRows, r)
 	}
 
@@ -854,10 +857,10 @@ func (l *Linker) evalR5(ctx context.Context) ([]Edge, error) {
 		SELECT
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
-			response_ts, client_ip, server_ip, response_content_type, path
+			toString(response_ts) AS response_ts_str, client_ip, server_ip, response_content_type, path
 		FROM netsentry.http_transactions
 		WHERE tenant_id = ? AND probe_id = ?
-			AND toString(request_ts) >= toString(?)
+			AND request_ts >= ?
 			AND (response_content_type IN ('application/octet-stream', 'application/x-msdownload',
 				'application/x-executable', 'application/x-dosexec')
 				OR endsWith(path, '.exe') OR endsWith(path, '.dll') OR endsWith(path, '.sh')
@@ -897,7 +900,7 @@ func (l *Linker) evalR5(ctx context.Context) ([]Edge, error) {
 
 	// Fetch recent session flows (new outbound connections).
 	flowRows, err := l.db.Query(ctx, `
-		SELECT flow_hash, timestamp, src_ip, dst_ip, src_port, dst_port
+		SELECT flow_hash, toString(timestamp) AS ts_str, src_ip, dst_ip, src_port, dst_port
 		FROM netsentry.session_flows
 		WHERE tenant_id = ? AND probe_id = ? AND timestamp >= ?
 			AND protocol = 'TCP'
@@ -911,11 +914,11 @@ func (l *Linker) evalR5(ctx context.Context) ([]Edge, error) {
 	var flows []sessionFlowRow
 	for flowRows.Next() {
 		var f sessionFlowRow
-		var probeID string
-		if err := flowRows.Scan(&f.FlowID, &f.TsStart, &f.SrcIP, &f.DstIP, &f.SrcPort, &f.DstPort); err != nil {
+		var tsStr string
+		if err := flowRows.Scan(&f.FlowID, &tsStr, &f.SrcIP, &f.DstIP, &f.SrcPort, &f.DstPort); err != nil {
 			continue
 		}
-		_ = probeID
+		f.TsStart, _ = parseTimestamp(tsStr)
 		flows = append(flows, f)
 	}
 
@@ -923,8 +926,10 @@ func (l *Linker) evalR5(ctx context.Context) ([]Edge, error) {
 	now := time.Now()
 	for _, dl := range downloads {
 		for _, flow := range flows {
+			flowSrcIP := net.ParseIP(flow.SrcIP)
+			flowDstIP := net.ParseIP(flow.DstIP)
 			// Same source host.
-			if !dl.ClientIP.Equal(flow.SrcIP) {
+			if flowSrcIP == nil || !dl.ClientIP.Equal(flowSrcIP) {
 				continue
 			}
 			// Flow must start after download, within 60s.
@@ -935,7 +940,7 @@ func (l *Linker) evalR5(ctx context.Context) ([]Edge, error) {
 				continue
 			}
 			// Different destination than the download server.
-			if dl.ServerIP.Equal(flow.DstIP) {
+			if flowDstIP != nil && dl.ServerIP.Equal(flowDstIP) {
 				continue
 			}
 
@@ -977,9 +982,9 @@ func (l *Linker) evalR7(ctx context.Context) ([]Edge, error) {
 		SELECT
 			cityHash64(concat(toString(request_ts), host, path, toString(client_ip))) AS tx_id,
 			cityHash64(concat(toString(client_ip), toString(server_ip), toString(server_port))) AS session_id,
-			request_ts, client_ip, host, path
+			toString(request_ts) AS request_ts_str, client_ip, host, path
 		FROM netsentry.http_transactions
-		WHERE tenant_id = ? AND probe_id = ? AND toString(request_ts) >= toString(?)
+		WHERE tenant_id = ? AND probe_id = ? AND request_ts >= ?
 		ORDER BY client_ip, request_ts LIMIT 500
 	`, l.cfg.TenantID, l.cfg.ProbeID, since)
 	if err != nil {
