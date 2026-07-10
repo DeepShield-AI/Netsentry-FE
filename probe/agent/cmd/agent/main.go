@@ -544,6 +544,9 @@ func main() {
 	mux.HandleFunc("/insights/transactions", insightsHandler(chQuery))
 	mux.HandleFunc("/insights/overview", overviewStatsHandler(chQuery))
 	mux.HandleFunc("/store/stats", storeStatsHandler(st))
+	// ─── Debug / diagnostics endpoints ──────────────────────────────────────
+	mux.HandleFunc("/debug/packet-drops", packetDropDebugHandler(stats, st, "/root/NetSentry/log"))
+	mux.HandleFunc("/debug/softnet", debugSoftnetHandler())
 	// ─── Traffic statistics endpoints ───────────────────────────────────────
 	mux.HandleFunc("/traffic/top-domains", trafficTopDomainsHandler(tsAgg))
 	mux.HandleFunc("/traffic/top-apps", trafficTopAppsHandler(tsAgg))

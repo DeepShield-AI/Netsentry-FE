@@ -38,6 +38,7 @@
           </template>
           <el-menu-item index="/nv/traffic-overview">流量总览</el-menu-item>
           <el-menu-item index="/nv/system-info">系统信息</el-menu-item>
+          <el-menu-item index="/nv/packet-drop-debug">丢包诊断</el-menu-item>
           <el-menu-item index="/nv/online-users">在线用户</el-menu-item>
           <el-menu-item index="/nv/top-apps">Top应用</el-menu-item>
           <el-menu-item index="/nv/top-connections">Top连接</el-menu-item>
@@ -248,7 +249,7 @@ const openedMenus = computed(() => {
   if (p.startsWith('/tx')) opened.push('app')
   if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
   // NetVisor groups
-  if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
+  if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/packet-drop') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
   if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/vpn') || p.startsWith('/alerts') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
   if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
   if (p.startsWith('/nv/pq-') || p.startsWith('/protocol')) opened.push('nv-quality')

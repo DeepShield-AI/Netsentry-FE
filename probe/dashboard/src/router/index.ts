@@ -188,6 +188,7 @@ const router = createRouter({
     // 系统概况
     { path: '/nv/traffic-overview', name: 'nv-traffic-overview', component: () => import('@/views/netvisor/TrafficOverviewView.vue'), meta: { title: 'NetVisor — 流量概况' } },
     { path: '/nv/system-info', name: 'nv-system-info', component: () => import('@/views/netvisor/SystemInfoView.vue'), meta: { title: 'NetVisor — 系统信息' } },
+    { path: '/nv/packet-drop-debug', name: 'nv-packet-drop-debug', component: () => import('@/views/netvisor/PacketDropDebugView.vue'), meta: { title: 'NetVisor — 丢包诊断' } },
     { path: '/nv/online-users', name: 'nv-online-users', component: () => import('@/views/netvisor/OnlineUsersView.vue'), meta: { title: 'NetVisor — 在线用户' } },
     { path: '/nv/top-apps', name: 'nv-top-apps', component: () => import('@/views/netvisor/TopAppsView.vue'), meta: { title: 'NetVisor — Top应用' } },
     { path: '/nv/top-connections', name: 'nv-top-connections', component: () => import('@/views/netvisor/TopConnectionsView.vue'), meta: { title: 'NetVisor — Top连接' } },
