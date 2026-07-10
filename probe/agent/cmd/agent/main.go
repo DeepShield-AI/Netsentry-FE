@@ -773,6 +773,7 @@ func main() {
 	mux.HandleFunc("/ops/health/history", healthHistoryHandler(healthCollector, chQuery))
 	mux.HandleFunc("/ops/database", opsDbHealthHandler(chQuery))
 	mux.HandleFunc("/ops/storage", opsStorageHealthHandler(cfg.PCAP.Dir))
+	mux.HandleFunc("/storage/overview", storageOverviewHandler())
 
 	// ─── NetVisor Controller proxy ────────────────────────────────────────
 	// Forward /api/nv/* to the NetVisor controller backend.

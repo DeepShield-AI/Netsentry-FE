@@ -131,20 +131,13 @@ const rateChartEl = ref<HTMLElement | null>(null)
 let donutChart: echarts.ECharts | null = null
 let rateChart: echarts.ECharts | null = null
 
-const usedPct = ref('75.84')
-const freePct = ref('24.16')
-const pendingFiles = ref(197)
+const usedPct = ref('0')
+const freePct = ref('100')
+const totalStr = ref('—')
+const pendingFiles = ref(0)
 
-const pools = ref<any[]>([
-  { name: 'ntmlog', total: '160.07 T', used: '142.46 T', free: '17.61 T', pct: 89, indexMin: '2024.01.01/00:00:00', indexMax: '2026.06.18/00:00:00' },
-  { name: 'ntmpcap', total: '1.82 T', used: '1.38 T', free: '0.44 T', pct: 76, indexMin: '2025.06.01/00:00:00', indexMax: '2026.06.18/00:00:00' },
-])
-
-const disks = ref<any[]>([
-  { name: 'sda', model: 'KINGSTON / 50026B738...', firmware: 'SBFK62J7', capacity: '119.24 G', rpm: '', health: '正常', badSectors: 0, temp: '35 °C', readBps: 128642, writeBps: 86428, ioBusy: 85.3 },
-  { name: 'sdb', model: 'Samsung / S3Z1NX0K...', firmware: 'SN03', capacity: '1.82 T', rpm: '7200', health: '正常', badSectors: 0, temp: '43 °C', readBps: 428642, writeBps: 128642, ioBusy: 12.6 },
-  { name: 'sdc', model: 'AVAGO / 5000C500...', firmware: '—', capacity: '160.07 T', rpm: '', health: '未知', badSectors: 0, temp: '0 °C', readBps: 0, writeBps: 0, ioBusy: 0 },
-])
+const pools = ref<any[]>([])
+const disks = ref<any[]>([])
 
 // Rolling buffers for rate chart
 const rateBuf: { t: string; read: number; write: number }[] = []
@@ -174,7 +167,7 @@ function renderDonut() {
       label: {
         show: true,
         position: 'center',
-        formatter: () => '总容量\n161.89 T',
+        formatter: () => `总容量\n${totalStr.value}`,
         fontSize: 14,
         fontWeight: 'bold',
         lineHeight: 22,
@@ -218,26 +211,52 @@ function updateRateChart() {
 
 async function refresh() {
   try {
-    const s: any = await api.stats().catch(() => ({}))
-    // Update disk IO from system stats if available
-    const readBps = Number(s.disk_read_bps || 0)
-    const writeBps = Number(s.disk_write_bps || 0)
+    const d: any = await api.storageOverview()
+    if (!d) return
+
+    // Summary donut
+    const s = d.summary || {}
+    if (s.total_bytes > 0) {
+      const pct = s.used_pct || 0
+      usedPct.value = pct.toFixed(2)
+      freePct.value = (100 - pct).toFixed(2)
+      totalStr.value = s.total_str || '—'
+      renderDonut()
+    }
+
+    // Storage pools
+    pools.value = (d.pools || []).map((p: any) => ({
+      name: p.name,
+      total: p.total_str,
+      used: p.used_str,
+      free: p.free_str,
+      pct: Math.round(p.used_pct || 0),
+      indexMin: p.mount_point || '—',
+      indexMax: p.fs_type || '—',
+    }))
+
+    // Disks
+    disks.value = (d.disks || []).map((disk: any) => ({
+      name: disk.name,
+      model: `${disk.model} / ${disk.serial}`,
+      firmware: disk.firmware,
+      capacity: disk.capacity,
+      rpm: disk.rpm || (disk.is_ssd ? 'SSD' : ''),
+      health: disk.health,
+      badSectors: disk.bad_sectors,
+      temp: disk.temp,
+      readBps: disk.read_bps,
+      writeBps: disk.write_bps,
+      ioBusy: (disk.io_busy_pct || 0).toFixed(1),
+    }))
+
+    // Rate chart
+    const readBps = Number(d.read_bps || 0)
+    const writeBps = Number(d.write_bps || 0)
     const t = tsLabel()
     rateBuf.push({ t, read: readBps / 1e3, write: writeBps / 1e3 })
     if (rateBuf.length > 60) rateBuf.shift()
     updateRateChart()
-
-    // Update disk usage from stats if available
-    if (s.disk_total && s.disk_used) {
-      const total = Number(s.disk_total)
-      const used = Number(s.disk_used)
-      if (total > 0) {
-        const pct = (used / total * 100).toFixed(2)
-        usedPct.value = pct
-        freePct.value = (100 - parseFloat(pct)).toFixed(2)
-        renderDonut()
-      }
-    }
   } catch { /* silent */ }
 }
 

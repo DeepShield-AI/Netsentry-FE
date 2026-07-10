@@ -328,6 +328,7 @@ export const api = {
   },
   opsDatabase: () => getJSON<any>('/ops/database'),
   opsStorage: () => getJSON<any>('/ops/storage'),
+  storageOverview: () => getJSON<any>('/storage/overview'),
 
   // Cheap way to read the in-memory ring's `total` counter for each
   // session type (n=1 still returns the envelope's `total` field).
