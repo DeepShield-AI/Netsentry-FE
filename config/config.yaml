@@ -106,6 +106,15 @@ flowfeat:
   udp_timeout_s: 30
   conn_timeout_s: 3600
   fft_top_n: 10
+suricata:
+  enabled: false
+  bin_path: /opt/suricata/bin/suricata
+  config_dir: /var/lib/netsentry/suricata
+  iface: eth0
+  cluster_id: 99
+  rule_update_hours: 24
+  max_restarts: 5
+  rule_id_offset: 10000000
 zeek:
   enabled: false
   bin_path: /opt/zeek/bin/zeek

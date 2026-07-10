@@ -1,7 +1,7 @@
 # NetSentry Architecture
 
 **Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成；已完成 capture/agent 深度优化 Phase 1–5；M2 集中管控为目标态设计
-**Last updated**: 2026-07-08
+**Last updated**: 2026-07-10
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
 > 当前真实进度见 `../STATUS.md`，要点：
@@ -71,6 +71,8 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - Uplink (WAL → Server)   │                                   │
 │  │   - SHM ring 消费者自动恢复（capture 重启后自愈）            │
 │  │   - HTTP API + 内置 /ui 托管 dashboard (130+ 组件)          │ │
+│  │   - Suricata IDS (托管子进程, AF_PACKET cluster 99)         │ │
+│  │     → eve.json 告警 → alert_logs 表 → /suricata/status API  │ │
 │  └───────┬─────────────────────────────┬────────────────────────┘ │
 │                                                                    │
 │  ┌────────────────────────────────────────────────────────────┐  │
@@ -136,6 +138,8 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - 批量写 ClickHouse / /pcap/* 取证 / 内置 dashboard  │  │
 │  │   - Uplink: WAL 断线重传 + 配置/定价心跳              │  │
 │  │   - 特征聚合 → ml (M2+)；与 Manager 心跳/配置 (M2+)    │  │
+│  │   - Suricata IDS (托管子进程, AF_PACKET cluster 99)    │  │
+│  │     → eve.json 告警 → alert_logs 表 → /suricata/status │  │
 │  └─────────────────────┬──────────────────────────────────┘  │
 │                        │ gRPC (M2+)                           │
 │  ┌─────────────────────┴──────────────────────────────────┐  │

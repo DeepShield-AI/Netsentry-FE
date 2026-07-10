@@ -12,6 +12,7 @@
 | shared | Go | `shared/` | — | 公共库：统一配置加载 + 日志轮转 |
 | dashboard | Vue 3 | `dashboard/` | 由 agent 在 `/ui/` 托管 | ✅ 可运行 |
 | flowfeat | C++ | `flowfeat/` | CLI 工具 | ✅ 可运行 |
+| suricata | C/Rust | `tool/suricata/` | 子进程 (AF_PACKET cluster 99) | ✅ 可运行 (托管 IDS 签名检测) |
 
 ## 配置
 
@@ -29,6 +30,11 @@ NIC → capture (AF_PACKET v3 + nDPI 4.12, L2-L4 + Wire v5 安全字段) → SHM
 
 封存 PCAP 段 → flowfeat（数值特征向量）→ ClickHouse flow_features 表
             → Zeek 7.0.3（结构化协议日志）→ ClickHouse zeek_* 表 → Dashboard /traffic/zeek/
+
+eth0 → Suricata 7.0.8（独立 AF_PACKET cluster 99，实时 IDS 签名检测）
+        → eve.json 告警 → Go Agent eve ingestor → ClickHouse alert_logs 表
+        → 规则自动更新 (suricata-update, 每 24h) + SIGUSR2 热重载
+        → API: /suricata/status
 
 watchdog（独立进程）→ 监控 capture/agent 存活
         → 自动重启 + 告警
@@ -75,4 +81,5 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 
 - 一键起整套：`sudo bash ../start.sh`（详见 `../INSTALL.md`）
 - ML 推理服务：`../ml/`
+- Suricata IDS 集成：`../tool/suricata/`（源码 + 构建脚本）
 - 架构设计：`../docs/ARCHITECTURE.md`

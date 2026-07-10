@@ -12,7 +12,8 @@
 #   7.  (可选) 安装 ClickHouse (持久化)
 #   8.  (可选) 构建 PcapPlusPlus (flow-feature extractor 依赖)
 #   9.  (可选) 构建 Zeek (离线 PCAP 协议分析引擎)
-#   10. 编译 NetSentry 全部组件 + 创建 systemd 服务:
+#   10. (可选) 构建 Suricata (实时 IDS 签名检测引擎)
+#   11. 编译 NetSentry 全部组件 + 创建 systemd 服务:
 #         - capture   (Rust, AF_PACKET v3 + nDPI 4.12)
 #         - agent     (Go, L7 解析 + 告警 + ClickHouse)
 #         - watchdog  (Go, 进程存活监控 + 自动重启)
@@ -52,6 +53,7 @@ NDPI_MIN_VERSION="4.10"
 SKIP_CLICKHOUSE=0
 SKIP_NDPI=0
 SKIP_ZEEK=0
+SKIP_SURICATA=0
 ASSUME_YES=0
 CHECK_ONLY=0
 USE_CN_MIRROR=0
@@ -61,6 +63,7 @@ for arg in "$@"; do
         --skip-clickhouse) SKIP_CLICKHOUSE=1 ;;
         --skip-ndpi)       SKIP_NDPI=1 ;;
         --skip-zeek)       SKIP_ZEEK=1 ;;
+        --skip-suricata)   SKIP_SURICATA=1 ;;
         --check)           CHECK_ONLY=1 ;;
         --yes|-y)          ASSUME_YES=1 ;;
         --cn)              USE_CN_MIRROR=1 ;;
@@ -529,8 +532,52 @@ else
     fi
 fi
 
-# ─── 10. BUILD + DEPLOY ──────────────────────────────────────────────────
-step "10/10  Build & Deploy NetSentry"
+# ─── 10. Suricata (from source) ───────────────────────────────────────────
+step "10/11  Suricata IDS (signature-based detection engine)"
+
+if [ "$SKIP_SURICATA" = "1" ]; then
+    warn "Suricata install skipped (--skip-suricata). IDS signature detection will be disabled."
+elif [ -x /opt/suricata/bin/suricata ]; then
+    ok "Suricata already installed ($(/opt/suricata/bin/suricata --build-info 2>/dev/null | head -1))"
+elif [ "$CHECK_ONLY" = "1" ]; then
+    info "(check-only) would build Suricata from source"
+else
+    # Install Suricata build dependencies.
+    case "$PKG" in
+        apt)
+            apt-get install -y build-essential autoconf automake libtool pkg-config \
+                libpcap-dev libpcre2-dev libyaml-dev libjansson-dev libcap-ng-dev \
+                libmagic-dev liblz4-dev rustc cargo cbindgen python3-yaml >/dev/null 2>&1 || true
+            ;;
+        dnf)
+            dnf install -y gcc gcc-c++ make autoconf automake libtool pkg-config \
+                libpcap-devel pcre2-devel libyaml-devel jansson-devel libcap-ng-devel \
+                file-devel lz4-devel rust cargo cbindgen python3-yaml >/dev/null 2>&1 || true
+            ;;
+    esac
+
+    info "Building Suricata from bundled source (this takes 10-30 min)..."
+    SURICATA_LOCAL="$SCRIPT_DIR/tool/suricata"
+
+    if [ -f "$SURICATA_LOCAL/src/configure.ac" ]; then
+        info "Using offline source from tool/suricata/src/"
+        ( cd "$SURICATA_LOCAL" && bash build.sh --skip-download ) >"$LOG_DIR/10-suricata-build.log" 2>&1 || true
+    elif [ -f "$SURICATA_LOCAL/build.sh" ]; then
+        info "Offline source missing, downloading full tarball..."
+        ( cd "$SURICATA_LOCAL" && bash build.sh ) >"$LOG_DIR/10-suricata-build.log" 2>&1 || true
+    else
+        warn "tool/suricata/build.sh not found — skip Suricata build"
+    fi
+
+    if [ -x /opt/suricata/bin/suricata ]; then
+        ok "Suricata installed at /opt/suricata/bin/suricata"
+    else
+        warn "Suricata build failed (non-fatal) — see $LOG_DIR/10-suricata-build.log"
+    fi
+fi
+
+# ─── 11. BUILD + DEPLOY ──────────────────────────────────────────────────
+step "11/11  Build & Deploy NetSentry"
 
 if [ "$CHECK_ONLY" = "1" ]; then
     info "(check-only) skipping build"
@@ -683,6 +730,7 @@ ${BOLD}API:${RESET}
     http://127.0.0.1:7080/stats
     http://127.0.0.1:7080/recent/dns?n=20
     http://127.0.0.1:7080/recent/alerts?n=50
+    http://127.0.0.1:7080/suricata/status
     http://127.0.0.1:7080/history/flow-features?limit=50
 
 ${BOLD}Watchdog:${RESET}

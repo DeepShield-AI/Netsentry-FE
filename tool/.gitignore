@@ -8,3 +8,5 @@ nDPI/.deps/
 nDPI/.libs/
 nDPI/autom4te.cache/
 PcapPlusPlus/build/
+suricata/src/
+suricata/*.log

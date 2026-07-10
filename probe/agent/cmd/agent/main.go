@@ -34,6 +34,7 @@ import (
 	"netsentry/probe/agent/internal/pipeline"
 	"netsentry/probe/agent/internal/reassembly"
 	"netsentry/probe/agent/internal/store"
+	"netsentry/probe/agent/internal/suricata"
 	"netsentry/probe/agent/internal/trafficstats"
 	"netsentry/probe/agent/internal/uplink"
 	"netsentry/probe/agent/internal/vpndetect"
@@ -864,6 +865,31 @@ func main() {
 		slog.Warn("flowfeat: enabled but inactive (needs ClickHouse + flowfeat.bin_path)")
 	}
 
+	// ─── Suricata IDS (managed subprocess) ─────────────────────────────
+	// Runs Suricata as a child process with independent AF_PACKET socket,
+	// ingests eve.json alerts into the unified alert pipeline.
+	var suricataMgr *suricata.Manager
+	if cfg.Suricata.Enabled {
+		suricataCfg := suricata.Config{
+			Enabled:         true,
+			BinPath:         cfg.Suricata.BinPath,
+			ConfigDir:       cfg.Suricata.ConfigDir,
+			Iface:           cfg.Suricata.Iface,
+			ClusterID:       cfg.Suricata.ClusterID,
+			RuleUpdateHours: cfg.Suricata.RuleUpdateHours,
+			HomeNet:         cfg.Suricata.HomeNet,
+			MaxRestarts:     cfg.Suricata.MaxRestarts,
+			RuleIDOffset:    cfg.Suricata.RuleIDOffset,
+		}
+		suricataMgr = suricata.NewManager(suricataCfg, st, caches.Alerts, logger.With("component", "suricata"))
+		if err := suricataMgr.Start(ctx); err != nil {
+			slog.Warn("suricata: failed to start", "err", err)
+		}
+	} else {
+		slog.Info("suricata: disabled")
+	}
+	mux.HandleFunc("/suricata/status", suricataStatusHandler(suricataMgr))
+
 	// ── ML inference client (M2) ──────────────────────────────────────
 	// Connects to the netsentry-ml service for flow classification.
 	// Nil-safe: when disabled, all calls are no-ops.
@@ -999,6 +1025,10 @@ func main() {
 	}
 	if err := <-reasmDone; err != nil && err != context.Canceled {
 		slog.Error("reassembly sweeper error", "err", err)
+	}
+	// Stop Suricata subprocess gracefully.
+	if suricataMgr != nil {
+		suricataMgr.Stop()
 	}
 	// Flush pending store batches (5s deadline so we don't hang on shutdown).
 	flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)

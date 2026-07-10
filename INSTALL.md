@@ -20,7 +20,7 @@ sudo bash install.sh --yes --cn     # 自动使用国内镜像 (Go/Rust/npm)
 ## 安装选项
 
 ```bash
-sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--skip-clickhouse]
+sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--skip-suricata] [--skip-clickhouse]
 ```
 
 | 参数 | 说明 |
@@ -30,6 +30,7 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 | `--check` | 仅检测已安装工具链，不执行安装 |
 | `--skip-ndpi` | 不编译 nDPI，capture 退化为端口号识别 |
 | `--skip-zeek` | 不编译 Zeek，离线协议分析功能禁用 |
+| `--skip-suricata` | 不编译 Suricata，IDS 签名检测功能禁用 |
 | `--skip-clickhouse` | 不安装 ClickHouse，agent 使用内存存储 (重启后数据丢失) |
 
 脚本幂等，可重复运行。日志输出到 `.install-logs/` 目录。
@@ -47,6 +48,7 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 | nDPI | 4.12 (本地源码) | `/usr/local` | 协议识别，从 `tool/nDPI` 编译 |
 | PcapPlusPlus | latest (本地源码) | `/usr/local` | 流特征提取，从 `tool/PcapPlusPlus` 编译 |
 | Zeek | 7.0.3 (本地完整源码) | `/opt/zeek` | 深度协议分析，从 `tool/zeek/src` 离线编译（约10-30分钟） |
+| Suricata | 7.0.8 (本地完整源码) | `/opt/suricata` | 实时 IDS 签名检测，从 `tool/suricata/src` 离线编译（约10-30分钟） |
 | ClickHouse | stable (可选) | systemd 服务 | 持久化存储 |
 
 ### 支持的发行版
@@ -71,7 +73,8 @@ sudo bash install.sh [--yes] [--cn] [--check] [--skip-ndpi] [--skip-zeek] [--ski
 7. **安装 ClickHouse** — 可选，官方仓库安装 + 自动建表
 8. **编译 PcapPlusPlus** — 从 `tool/PcapPlusPlus` 本地源码编译
 9. **编译 Zeek 7.0.3** — 从 `tool/zeek/src` 完整源码离线编译到 `/opt/zeek`（约10-30分钟）
-10. **编译部署** — capture + agent + watchdog + flowfeat + dashboard → systemd 服务
+10. **编译 Suricata 7.0.8** — 从 `tool/suricata/src` 完整源码离线编译到 `/opt/suricata`（约10-30分钟）
+11. **编译部署** — capture + agent + watchdog + flowfeat + dashboard → systemd 服务
 
 ## 服务管理
 
@@ -111,6 +114,7 @@ systemctl is-active netsentry
 curl -s http://127.0.0.1:7080/stats | jq .
 curl -s http://127.0.0.1:7080/recent/dns?n=5 | jq .
 curl -s http://127.0.0.1:7080/ops/health | jq .
+curl -s http://127.0.0.1:7080/suricata/status | jq .
 
 # Watchdog 状态
 curl -s http://127.0.0.1:7090/status | jq .
@@ -196,6 +200,6 @@ go version      # 应为 go1.24.1+
 ```bash
 ls .install-logs/
 # 02-apt-install.log  05-node-install.log  07-ch-update.log
-# 06-ndpi-build.log   08-pcappp-build.log  09-zeek-build.log
+# 06-ndpi-build.log   08-pcappp-build.log  09-zeek-build.log  10-suricata-build.log
 # build-dashboard.log ...
 ```

@@ -146,6 +146,22 @@ type AgentConfig struct {
 		ScriptsDir string `yaml:"scripts_dir"`
 	} `yaml:"zeek"`
 
+	// Suricata drives real-time IDS signature detection via a managed
+	// Suricata subprocess. Suricata runs with its own AF_PACKET socket
+	// (independent cluster-id) and outputs eve.json alerts that the agent
+	// ingests into the unified alert pipeline.
+	Suricata struct {
+		Enabled         bool   `yaml:"enabled"`
+		BinPath         string `yaml:"bin_path"`
+		ConfigDir       string `yaml:"config_dir"`
+		Iface           string `yaml:"iface"`
+		ClusterID       int    `yaml:"cluster_id"`
+		RuleUpdateHours int    `yaml:"rule_update_hours"`
+		HomeNet         string `yaml:"home_net"`
+		MaxRestarts     int    `yaml:"max_restarts"`
+		RuleIDOffset    uint64 `yaml:"rule_id_offset"`
+	} `yaml:"suricata"`
+
 	// LLM configures the large language model for AI chat analysis.
 	// Direct mode: agent calls OpenAI-compatible API using endpoint/model/api_key.
 	// Uplink mode (uplink_mode: true): agent routes through server proxy.
@@ -234,6 +250,14 @@ func DefaultAgentConfig() AgentConfig {
 	c.Flowfeat.UDPTimeoutS = 30
 	c.Flowfeat.ConnTimeoutS = 3600
 	c.Flowfeat.FFTTopN = 10
+
+	c.Suricata.Enabled = false
+	c.Suricata.BinPath = "/opt/suricata/bin/suricata"
+	c.Suricata.ConfigDir = "/var/lib/netsentry/suricata"
+	c.Suricata.ClusterID = 99
+	c.Suricata.RuleUpdateHours = 24
+	c.Suricata.MaxRestarts = 5
+	c.Suricata.RuleIDOffset = 10_000_000
 
 	c.ML.Enabled = false
 	c.ML.Endpoint = ""
@@ -356,6 +380,9 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 		Flowfeat struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"flowfeat"`
+		Suricata struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"suricata"`
 		DeepShield struct {
 			Enabled *bool `yaml:"enabled"`
 			Gzip    *bool `yaml:"gzip"`
@@ -370,6 +397,9 @@ func loadAgentConfig(path string) (AgentConfig, error) {
 		}
 		if b.Flowfeat.Enabled != nil {
 			cfg.Flowfeat.Enabled = *b.Flowfeat.Enabled
+		}
+		if b.Suricata.Enabled != nil {
+			cfg.Suricata.Enabled = *b.Suricata.Enabled
 		}
 		if b.DeepShield.Enabled != nil {
 			cfg.DeepShield.Enabled = *b.DeepShield.Enabled
@@ -418,6 +448,18 @@ func mergeAgentConfig(c, f *AgentConfig) {
 	pos(&c.Flowfeat.UDPTimeoutS, f.Flowfeat.UDPTimeoutS)
 	pos(&c.Flowfeat.ConnTimeoutS, f.Flowfeat.ConnTimeoutS)
 	pos(&c.Flowfeat.FFTTopN, f.Flowfeat.FFTTopN)
+
+	// Suricata.Enabled (bool) handled via pointer overlay in loadAgentConfig.
+	str(&c.Suricata.BinPath, f.Suricata.BinPath)
+	str(&c.Suricata.ConfigDir, f.Suricata.ConfigDir)
+	str(&c.Suricata.Iface, f.Suricata.Iface)
+	pos(&c.Suricata.ClusterID, f.Suricata.ClusterID)
+	pos(&c.Suricata.RuleUpdateHours, f.Suricata.RuleUpdateHours)
+	str(&c.Suricata.HomeNet, f.Suricata.HomeNet)
+	pos(&c.Suricata.MaxRestarts, f.Suricata.MaxRestarts)
+	if f.Suricata.RuleIDOffset > 0 {
+		c.Suricata.RuleIDOffset = f.Suricata.RuleIDOffset
+	}
 
 	pos(&c.Cache.DNS, f.Cache.DNS)
 	pos(&c.Cache.HTTP, f.Cache.HTTP)
@@ -615,6 +657,17 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			ConnTimeoutS    int    `yaml:"conn_timeout_s"`
 			FFTTopN         int    `yaml:"fft_top_n"`
 		} `yaml:"flowfeat"`
+		Suricata struct {
+			Enabled         bool   `yaml:"enabled"`
+			BinPath         string `yaml:"bin_path"`
+			ConfigDir       string `yaml:"config_dir"`
+			Iface           string `yaml:"iface"`
+			ClusterID       int    `yaml:"cluster_id"`
+			RuleUpdateHours int    `yaml:"rule_update_hours"`
+			HomeNet         string `yaml:"home_net"`
+			MaxRestarts     int    `yaml:"max_restarts"`
+			RuleIDOffset    uint64 `yaml:"rule_id_offset"`
+		} `yaml:"suricata"`
 		Dashboard struct {
 			DistDir string `yaml:"dist_dir"`
 		} `yaml:"dashboard"`
@@ -789,6 +842,36 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.FlowFeat.FFTTopN > 0 {
 		cfg.Flowfeat.FFTTopN = u.FlowFeat.FFTTopN
+	}
+	// Suricata
+	cfg.Suricata.Enabled = u.Suricata.Enabled
+	if u.Suricata.BinPath != "" {
+		cfg.Suricata.BinPath = u.Suricata.BinPath
+	}
+	if u.Suricata.ConfigDir != "" {
+		cfg.Suricata.ConfigDir = u.Suricata.ConfigDir
+	}
+	if u.Suricata.Iface != "" {
+		cfg.Suricata.Iface = u.Suricata.Iface
+	}
+	if u.Suricata.ClusterID > 0 {
+		cfg.Suricata.ClusterID = u.Suricata.ClusterID
+	}
+	if u.Suricata.RuleUpdateHours > 0 {
+		cfg.Suricata.RuleUpdateHours = u.Suricata.RuleUpdateHours
+	}
+	if u.Suricata.HomeNet != "" {
+		cfg.Suricata.HomeNet = u.Suricata.HomeNet
+	}
+	if u.Suricata.MaxRestarts > 0 {
+		cfg.Suricata.MaxRestarts = u.Suricata.MaxRestarts
+	}
+	if u.Suricata.RuleIDOffset > 0 {
+		cfg.Suricata.RuleIDOffset = u.Suricata.RuleIDOffset
+	}
+	// If suricata.iface not set, inherit from network.iface
+	if cfg.Suricata.Iface == "" {
+		cfg.Suricata.Iface = cfg.Agent.Iface
 	}
 	// DeepShield uplink
 	cfg.DeepShield.Enabled = u.DeepShield.Enabled
