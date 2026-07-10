@@ -65,12 +65,20 @@ type Caches struct {
 	// within a TCP flow.
 	DNSTx  *cache.Ring[model.DNSTransaction]
 	HTTPTx *cache.Ring[model.HTTPTransaction]
+
+	// Audit protocol caches (SMTP/FTP/Telnet/Database/Auth).
+	SMTP   *cache.Ring[model.Session]
+	FTP    *cache.Ring[model.Session]
+	Telnet *cache.Ring[model.Session]
+	DB     *cache.Ring[model.Session]
+	Auth   *cache.Ring[model.Session]
 }
 
 // CacheCaps holds every in-memory ring capacity. All fields are entry
 // counts; zero values are clamped to a small default by NewCachesFrom.
 type CacheCaps struct {
 	DNS, HTTP, ICMP, TLS, Alerts, Flows, L2Events, DNSTx, HTTPTx int
+	SMTP, FTP, Telnet, DB, Auth                                  int
 }
 
 // NewCachesFrom builds the ring set from an explicit capacity struct. This
@@ -93,6 +101,11 @@ func NewCachesFrom(c CacheCaps) *Caches {
 		L2Events: cache.New[model.Flow](d(c.L2Events, 512)),
 		DNSTx:    cache.New[model.DNSTransaction](d(c.DNSTx, 1024)),
 		HTTPTx:   cache.New[model.HTTPTransaction](d(c.HTTPTx, 1024)),
+		SMTP:     cache.New[model.Session](d(c.SMTP, 512)),
+		FTP:      cache.New[model.Session](d(c.FTP, 512)),
+		Telnet:   cache.New[model.Session](d(c.Telnet, 256)),
+		DB:       cache.New[model.Session](d(c.DB, 512)),
+		Auth:     cache.New[model.Session](d(c.Auth, 256)),
 	}
 }
 
@@ -108,15 +121,20 @@ func NewCaches(dnsCap, httpCap, icmpCap, tlsCap, alertCap, flowCap int) *Caches 
 
 // Stats 是 dispatcher 暴露的累计计数器，atomic 安全。
 type Stats struct {
-	Packets     atomic.Uint64 // IPC OnPacket 调用次数
-	Bytes       atomic.Uint64 // 累计 OrigLen
-	Flows       atomic.Uint64 // FlowSnapshot 帧
-	Heartbeats  atomic.Uint64 // Heartbeat 帧
-	DNSParsed   atomic.Uint64 // 成功解析的 DNS 包数
-	HTTPParsed  atomic.Uint64
-	ICMPParsed  atomic.Uint64
-	TLSParsed   atomic.Uint64 // M1-S2: 经 reassembly 后解析的 TLS handshake 数
-	ParseErrors atomic.Uint64 // parser 返回的非 ErrNot* 错误（真正的格式错误）
+	Packets      atomic.Uint64 // IPC OnPacket 调用次数
+	Bytes        atomic.Uint64 // 累计 OrigLen
+	Flows        atomic.Uint64 // FlowSnapshot 帧
+	Heartbeats   atomic.Uint64 // Heartbeat 帧
+	DNSParsed    atomic.Uint64 // 成功解析的 DNS 包数
+	HTTPParsed   atomic.Uint64
+	ICMPParsed   atomic.Uint64
+	TLSParsed    atomic.Uint64 // M1-S2: 经 reassembly 后解析的 TLS handshake 数
+	SMTPParsed   atomic.Uint64
+	FTPParsed    atomic.Uint64
+	TelnetParsed atomic.Uint64
+	DBParsed     atomic.Uint64
+	AuthParsed   atomic.Uint64
+	ParseErrors  atomic.Uint64 // parser 返回的非 ErrNot* 错误（真正的格式错误）
 
 	// nDPI (wire v2). All zero when capture is built without the `ndpi` feature.
 	DNSTxPaired      atomic.Uint64 // DNS query+response 成功配对
@@ -830,6 +848,11 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	hotTLS := p.Protocol == 6 && (isTLSPort(p.SrcPort) || isTLSPort(p.DstPort))
 	hotICMP := p.Protocol == 1 || p.Protocol == 58
 	needTCPFlags := d.tcpConn != nil && p.Protocol == 6
+	hotSMTP := p.Protocol == 6 && isSMTPPort(p.SrcPort, p.DstPort)
+	hotFTP := p.Protocol == 6 && (p.SrcPort == 21 || p.DstPort == 21)
+	hotTelnet := p.Protocol == 6 && (p.SrcPort == 23 || p.DstPort == 23)
+	hotDB := p.Protocol == 6 && isDBPort(p.SrcPort, p.DstPort)
+	hotAuth := p.Protocol == 6 && isAuthPort(p.SrcPort, p.DstPort)
 
 	// parse_level gate: restrict which parsers fire.
 	//   0 = none, 1 = DNS+TLS only, 2 = full (default)
@@ -843,7 +866,8 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		}
 	}
 
-	if !hotDNS && !hotQUIC && !hotHTTP && !hotTLS && !hotICMP && !needTCPFlags {
+	hotAudit := hotSMTP || hotFTP || hotTelnet || hotDB || hotAuth
+	if !hotDNS && !hotQUIC && !hotHTTP && !hotTLS && !hotICMP && !needTCPFlags && !hotAudit {
 		return
 	}
 
@@ -931,7 +955,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			}
 		}
 
-		if !hotHTTP && !hotTLS {
+		if !hotHTTP && !hotTLS && !hotAudit {
 			return
 		}
 
@@ -939,7 +963,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		// IsHTTPData BEFORE computing ipFromBytes. On a typical network ~60%
 		// of TCP data on port 80 passes this check; the remaining 40% (ACKs,
 		// retransmits, non-HTTP) avoids 2 string allocations entirely.
-		if hotHTTP && !hotTLS && (len(payload) == 0 || !parser.IsHTTPData(payload)) {
+		if hotHTTP && !hotTLS && !hotAudit && (len(payload) == 0 || !parser.IsHTTPData(payload)) {
 			return
 		}
 		if srcIPStr == "" {
@@ -971,6 +995,15 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			// each flow) so we accept the allocation here.
 			pkt := parser.FromIPC(&p)
 			d.processTLSStream(&p, pkt)
+		}
+
+		// ── Audit protocol parsers (low-frequency) ─────────────────────
+		if hotAudit && len(payload) > 0 {
+			if srcIPStr == "" {
+				srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
+			}
+			d.parseAuditTCP(payload, srcIPStr, dstIPStr, p.SrcPort, p.DstPort, now)
 		}
 
 	case 1, 58: // ICMP / ICMPv6
@@ -1507,6 +1540,80 @@ func isHTTPPort(p uint16) bool {
 
 func isTLSPort(p uint16) bool {
 	return p == 443 || p == 8443
+}
+
+func isSMTPPort(src, dst uint16) bool {
+	return src == 25 || dst == 25 || src == 465 || dst == 465 || src == 587 || dst == 587
+}
+
+func isDBPort(src, dst uint16) bool {
+	return src == 3306 || dst == 3306 || // MySQL
+		src == 5432 || dst == 5432 || // PostgreSQL
+		src == 6379 || dst == 6379 || // Redis
+		src == 27017 || dst == 27017 || // MongoDB
+		src == 1433 || dst == 1433 // MSSQL
+}
+
+func isAuthPort(src, dst uint16) bool {
+	return src == 22 || dst == 22 || // SSH
+		src == 389 || dst == 389 || // LDAP
+		src == 636 || dst == 636 // LDAPS
+}
+
+// parseAuditTCP dispatches TCP payloads to the appropriate audit protocol
+// parser based on port numbers. Low-frequency path — these protocols are
+// much rarer than HTTP/DNS/TLS.
+func (d *Dispatcher) parseAuditTCP(payload []byte, srcIP, dstIP string, srcPort, dstPort uint16, now time.Time) {
+	switch {
+	case isSMTPPort(srcPort, dstPort):
+		if sess, err := parser.ParseSMTPPayload(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.SMTP.Push(sess)
+			d.stats.SMTPParsed.Add(1)
+		}
+	case srcPort == 21 || dstPort == 21:
+		if sess, err := parser.ParseFTPPayload(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.FTP.Push(sess)
+			d.stats.FTPParsed.Add(1)
+		}
+	case srcPort == 23 || dstPort == 23:
+		if sess, err := parser.ParseTelnetPayload(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.Telnet.Push(sess)
+			d.stats.TelnetParsed.Add(1)
+		}
+	case srcPort == 3306 || dstPort == 3306:
+		if sess, err := parser.ParseMySQLPayload(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.DB.Push(sess)
+			d.stats.DBParsed.Add(1)
+		}
+	case srcPort == 5432 || dstPort == 5432:
+		if sess, err := parser.ParsePostgresPayload(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.DB.Push(sess)
+			d.stats.DBParsed.Add(1)
+		}
+	case srcPort == 6379 || dstPort == 6379:
+		if sess, err := parser.ParseRedisPayload(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.DB.Push(sess)
+			d.stats.DBParsed.Add(1)
+		}
+	case srcPort == 22 || dstPort == 22:
+		if sess, err := parser.ParseSSHBanner(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.Auth.Push(sess)
+			d.stats.AuthParsed.Add(1)
+		}
+	case srcPort == 389 || dstPort == 389 || srcPort == 636 || dstPort == 636:
+		if sess, err := parser.ParseLDAPPayload(payload, srcIP, dstIP, srcPort, dstPort, now); err == nil {
+			sess.Direction = d.dirFor(srcIP, dstIP)
+			d.caches.Auth.Push(sess)
+			d.stats.AuthParsed.Add(1)
+		}
+	}
 }
 
 // processTLSStream 把 TCP segment 喂给 reassembly，然后尝试从累积字节中解析

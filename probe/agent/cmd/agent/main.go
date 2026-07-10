@@ -521,6 +521,11 @@ func main() {
 	mux.HandleFunc("/recent/dns_transactions", recentDNSTxHandler(caches.DNSTx))
 	mux.HandleFunc("/recent/http_transactions", recentHTTPTxHandler(caches.HTTPTx))
 	mux.HandleFunc("/recent/http_stats", httpStatsHandler(caches.HTTPTx))
+	mux.HandleFunc("/recent/smtp", recentHandler(caches.SMTP))
+	mux.HandleFunc("/recent/ftp", recentHandler(caches.FTP))
+	mux.HandleFunc("/recent/telnet", recentHandler(caches.Telnet))
+	mux.HandleFunc("/recent/db", recentHandler(caches.DB))
+	mux.HandleFunc("/recent/auth", recentHandler(caches.Auth))
 	// Historical / aggregated endpoints — served only when ClickHouse is
 	// reachable. When chQuery is nil they return 503 with {"disabled":true}.
 	mux.HandleFunc("/history/dns_transactions", historyDNSTxHandler(chQuery))
@@ -1011,6 +1016,11 @@ type statsSnap struct {
 	HTTPParsed       uint64 `json:"http_parsed"`
 	ICMPParsed       uint64 `json:"icmp_parsed"`
 	TLSParsed        uint64 `json:"tls_parsed"`
+	SMTPParsed       uint64 `json:"smtp_parsed"`
+	FTPParsed        uint64 `json:"ftp_parsed"`
+	TelnetParsed     uint64 `json:"telnet_parsed"`
+	DBParsed         uint64 `json:"db_parsed"`
+	AuthParsed       uint64 `json:"auth_parsed"`
 	ParseErrors      uint64 `json:"parse_errors"`
 	DNSTxPaired      uint64 `json:"dns_tx_paired"`
 	DNSTxTimeout     uint64 `json:"dns_tx_timeout"`
@@ -1060,6 +1070,11 @@ func snapshotStats(s *pipeline.Stats) statsSnap {
 		HTTPParsed:       s.HTTPParsed.Load(),
 		ICMPParsed:       s.ICMPParsed.Load(),
 		TLSParsed:        s.TLSParsed.Load(),
+		SMTPParsed:       s.SMTPParsed.Load(),
+		FTPParsed:        s.FTPParsed.Load(),
+		TelnetParsed:     s.TelnetParsed.Load(),
+		DBParsed:         s.DBParsed.Load(),
+		AuthParsed:       s.AuthParsed.Load(),
 		ParseErrors:      s.ParseErrors.Load(),
 		DNSTxPaired:      s.DNSTxPaired.Load(),
 		DNSTxTimeout:     s.DNSTxTimeout.Load(),

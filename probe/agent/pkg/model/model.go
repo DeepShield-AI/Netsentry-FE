@@ -104,6 +104,41 @@ type Session struct {
 	// "unknown" (neither, i.e. forwarded / mirrored traffic).
 	Direction string `json:"direction,omitempty"`
 
+	// ── SMTP / Mail fields ──────────────────────────────────────────
+	SMTPCommand    string `json:"smtp_command,omitempty"`     // EHLO, MAIL FROM, RCPT TO, DATA…
+	SMTPArgs       string `json:"smtp_args,omitempty"`        // command arguments
+	SMTPStatusCode int    `json:"smtp_status_code,omitempty"` // 220, 250, 354, 550…
+	SMTPStatusText string `json:"smtp_status_text,omitempty"` // response text
+	MailFrom       string `json:"mail_from,omitempty"`        // envelope sender
+	MailTo         string `json:"mail_to,omitempty"`          // envelope recipient(s)
+	MailSubject    string `json:"mail_subject,omitempty"`     // Subject header (DATA)
+
+	// ── FTP fields ──────────────────────────────────────────────────
+	FTPCommand   string `json:"ftp_command,omitempty"`    // USER, PASS, RETR, STOR, LIST…
+	FTPArgs      string `json:"ftp_args,omitempty"`       // command arguments (filename etc)
+	FTPReplyCode int    `json:"ftp_reply_code,omitempty"` // 220, 230, 331, 550…
+	FTPReplyText string `json:"ftp_reply_text,omitempty"` // reply text
+	FTPUser      string `json:"ftp_user,omitempty"`       // login username
+	FTPTransType string `json:"ftp_trans_type,omitempty"` // ASCII / BINARY
+
+	// ── Telnet fields ───────────────────────────────────────────────
+	TelnetCommand string `json:"telnet_command,omitempty"` // typed command line
+	TelnetUser    string `json:"telnet_user,omitempty"`    // login username (from negotiation)
+	TelnetOutput  string `json:"telnet_output,omitempty"`  // server output preview
+
+	// ── Database audit fields ───────────────────────────────────────
+	DBType  string `json:"db_type,omitempty"`  // MySQL, PostgreSQL, Redis, MongoDB, MSSQL
+	DBUser  string `json:"db_user,omitempty"`  // login username
+	DBName  string `json:"db_name,omitempty"`  // database name
+	DBQuery string `json:"db_query,omitempty"` // query preview
+	DBReply string `json:"db_reply,omitempty"` // response preview
+
+	// ── Auth / login fields ─────────────────────────────────────────
+	AuthProto  string `json:"auth_proto,omitempty"`  // LDAP, Kerberos, RADIUS, SSH
+	AuthUser   string `json:"auth_user,omitempty"`   // username
+	AuthResult string `json:"auth_result,omitempty"` // success / fail / unknown
+	AuthRealm  string `json:"auth_realm,omitempty"`  // domain / realm
+
 	// 进程关联信息（从Packet继承）
 	ProcessPID  int32  `json:"process_pid,omitempty"`
 	ProcessName string `json:"process_name,omitempty"`
