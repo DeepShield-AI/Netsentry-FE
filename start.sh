@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# NetSentry — 系统唯一启动脚本
+# NetSentry 网络智能哨兵 — 系统唯一启动脚本
 #
 # 读取统一配置文件 config/config.yaml（Single Source of Truth），
-# 编译并启动整套探针（capture + agent + watchdog + dashboard）。
+# 编译并启动整套探针：
+#   capture (Rust) + agent (Go) + watchdog (Go) + dashboard (Vue 3)
+#
+# 集成引擎：nDPI 协议识别 / Zeek 深度分析 / Suricata IDS / FlowFeat 流特征
+# 协议审计：DNS / HTTP / TLS / ICMP / SSH / Syslog / NetBIOS
+# 智能分析：因果链推理 R1-R8 / 异常检测 / 威胁情报 / ML 推理
 #
 # 用法：
 #   sudo bash start.sh                       # 读取 config/config.yaml
@@ -99,8 +104,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-echo "▶ 生效参数: IFACE=$IFACE LISTEN=$LISTEN USE_CH=$USE_CH SHM_DIR=$SHM_DIR"
-[ "$USE_CH" = "1" ] && echo "    CH_DSN=$CH_DSN"
+echo "▶ 生效参数: IFACE=$IFACE  LISTEN=$LISTEN  USE_CH=$USE_CH  SHM=$SHM_DIR"
+[ "$USE_CH" = "1" ] && echo "  CH_DSN=$CH_DSN"
 
 if [ "$EUID" -ne 0 ]; then
     echo "ERR: 需要 root（或 CAP_NET_RAW + CAP_NET_ADMIN）" >&2
@@ -351,31 +356,42 @@ PORT="${LISTEN##*:}"
 LAN_IP="$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
 echo
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  ✓ NetSentry RUNNING on $IFACE"
+echo "  ✓ NetSentry 网络智能哨兵 RUNNING"
 echo "═══════════════════════════════════════════════════════════════════"
+echo
+echo "  探针:       $IFACE"
+[ -n "$LAN_IP" ] && echo "  LAN IP:     $LAN_IP"
 echo
 echo "  Dashboard:  http://127.0.0.1:$PORT/ui/"
 [ -n "$LAN_IP" ] && echo "              http://$LAN_IP:$PORT/ui/"
 echo
-echo "  API:        http://127.0.0.1:$PORT/stats"
-echo "              http://127.0.0.1:$PORT/recent/dns?n=20"
-echo "              http://127.0.0.1:$PORT/recent/alerts?n=50"
-echo "              http://127.0.0.1:$PORT/ndpi/named"
-echo "              http://127.0.0.1:$PORT/alert/limiter"
+echo "  API (节选):  /stats          实时流量统计"
+echo "              /recent/dns     DNS 解析"
+echo "              /recent/http    HTTP 请求"
+echo "              /recent/tls     TLS 握手"
+echo "              /recent/ssh     SSH 会话"
+echo "              /recent/syslog  Syslog 事件"
+echo "              /recent/netbios NetBIOS 活动"
+echo "              /recent/alerts  告警"
+echo "              /ndpi/named     nDPI 协议分布"
+echo "              /ops/health     探针健康"
+echo "              /api/causal/chains  因果链分析"
 echo
-echo "  Watchdog:   http://127.0.0.1:7090/status"
+echo "  Watchdog:   http://127.0.0.1:${WATCHDOG_LISTEN##*:}/status"
+echo
+echo "  引擎状态:"
+echo "    Zeek:       $([ -x /opt/zeek/bin/zeek ] && echo '✓ 已安装 (离线深度分析)' || echo '✗ 未安装')"
+echo "    Suricata:   $([ -x /opt/suricata/bin/suricata ] && echo '✓ 已安装 (IDS 签名检测)' || echo '✗ 未安装')"
+echo "    FlowFeat:   $([ -x "$SCRIPT_DIR/probe/flowfeat/netsentry-flowfeat" ] && echo '✓ 已编译 (流特征提取)' || echo '✗ 未编译')"
+echo "    nDPI:       $(v=$(pkg-config --modversion libndpi 2>/dev/null) && echo "✓ $v" || echo '✗ 未安装')"
+echo "    ClickHouse: $([ "$CH_AVAILABLE" = "1" ] && echo '✓ 已连接' || echo '✗ 未连接 (Noop store)')"
 echo
 echo "  Docs:       file://$REPO_ROOT/site/index.html"
-echo "              (or: cd $REPO_ROOT && mkdocs serve)"
 echo
-echo "  Zeek:       $([ -x /opt/zeek/bin/zeek ] && echo 'enabled (batch mode)' || echo 'not installed')"
-echo "  FlowFeat:   $([ -x "$SCRIPT_DIR/probe/flowfeat/netsentry-flowfeat" ] && echo 'enabled' || echo 'not available')"
-echo
-echo "  Logs:       ls $LOG_TODAY/"
-echo
+echo "  Logs:       $LOG_TODAY/"
 echo "  PIDs:       capture=$CAPTURE_PID  agent=$AGENT_PID  watchdog=${WATCHDOG_PID:-N/A}"
 echo
-echo "  Press Ctrl-C to stop."
+echo "  Ctrl-C 停止全部进程。"
 echo "═══════════════════════════════════════════════════════════════════"
 
 # ─── 监督主循环 ─────────────────────────────────────────────────────────
