@@ -12,10 +12,54 @@
       <div v-show="tab === 'basic'" class="sc-body">
         <div class="sc-intro">
           <span>集中检查系统硬件和软件信息</span>
-          <button class="sc-btn-primary" disabled>开始检测</button>
+          <button class="sc-btn-primary" @click="runCheck" :disabled="checking">{{ checking ? '检测中...' : '开始检测' }}</button>
         </div>
-        <div class="sc-result" v-if="checkResult">
-          <p>{{ checkResult }}</p>
+        <div v-if="data" class="sc-check-result">
+          <div class="sc-summary-bar">
+            <span class="sc-summary-item">总计 <strong>{{ data.summary.total }}</strong></span>
+            <span class="sc-summary-item sc-pass">通过 <strong>{{ data.summary.passed }}</strong></span>
+            <span class="sc-summary-item sc-warn">警告 <strong>{{ data.summary.warning }}</strong></span>
+            <span class="sc-summary-item sc-fail">失败 <strong>{{ data.summary.failed }}</strong></span>
+          </div>
+
+          <h3 class="sc-section-title">硬件检测</h3>
+          <table class="sc-table">
+            <thead><tr><th>检测项</th><th>值</th><th>状态</th><th>详情</th></tr></thead>
+            <tbody>
+              <tr v-for="item in data.hardware" :key="item.name">
+                <td><strong>{{ item.name }}</strong></td>
+                <td>{{ item.value }}</td>
+                <td><span :class="['sc-tag', 'sc-tag-' + item.status]">{{ statusLabel(item.status) }}</span></td>
+                <td class="sc-detail">{{ item.detail || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h3 class="sc-section-title">软件检测</h3>
+          <table class="sc-table">
+            <thead><tr><th>检测项</th><th>值</th><th>状态</th><th>详情</th></tr></thead>
+            <tbody>
+              <tr v-for="item in data.software" :key="item.name">
+                <td><strong>{{ item.name }}</strong></td>
+                <td>{{ item.value }}</td>
+                <td><span :class="['sc-tag', 'sc-tag-' + item.status]">{{ statusLabel(item.status) }}</span></td>
+                <td class="sc-detail">{{ item.detail || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h3 class="sc-section-title">网络检测</h3>
+          <table class="sc-table">
+            <thead><tr><th>检测项</th><th>值</th><th>状态</th><th>详情</th></tr></thead>
+            <tbody>
+              <tr v-for="item in data.network" :key="item.name">
+                <td><strong>{{ item.name }}</strong></td>
+                <td>{{ item.value }}</td>
+                <td><span :class="['sc-tag', 'sc-tag-' + item.status]">{{ statusLabel(item.status) }}</span></td>
+                <td class="sc-detail">{{ item.detail || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -29,10 +73,6 @@
           <div class="sc-toolbar-right">
             <button class="sc-link-btn" disabled>⚙ 设置</button>
             <button class="sc-link-btn" disabled>+ 添加</button>
-            <button class="sc-link-btn" disabled>☁ 导入</button>
-            <button class="sc-link-btn" disabled>🗑 删除</button>
-            <button class="sc-link-btn" disabled>🧹 清空</button>
-            <button class="sc-link-btn" disabled>📄 告警日志</button>
           </div>
         </div>
         <table class="sc-table">
@@ -46,14 +86,9 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="14" class="sc-empty">数据加载中</td></tr>
+            <tr><td colspan="14" class="sc-empty">暂无Ping监测任务</td></tr>
           </tbody>
         </table>
-        <div class="sc-pagination">
-          <span class="sc-page-total">共 0 条</span>
-          <button class="sc-page-btn" disabled>&lt;</button>
-          <button class="sc-page-btn" disabled>&gt;</button>
-        </div>
       </div>
     </div>
   </div>
@@ -61,8 +96,24 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { api } from '@/api/client'
+
 const tab = ref<'basic' | 'ping'>('basic')
-const checkResult = ref('')
+const data = ref<any>(null)
+const checking = ref(false)
+
+function statusLabel(s: string): string {
+  const m: Record<string, string> = { pass: '正常', warning: '警告', fail: '异常' }
+  return m[s] || s
+}
+
+async function runCheck() {
+  checking.value = true
+  try {
+    data.value = await api.systemCheck()
+  } catch { /* silent */ }
+  checking.value = false
+}
 </script>
 
 <style scoped>
@@ -85,9 +136,26 @@ const checkResult = ref('')
 .sc-intro { display: flex; align-items: center; gap: 16px; font-size: 14px; color: #606266; }
 .sc-btn-primary {
   padding: 7px 20px; background: #1890ff; color: #fff;
-  border: none; border-radius: 4px; font-size: 13px; cursor: not-allowed; opacity: 0.6;
+  border: none; border-radius: 4px; font-size: 13px; cursor: pointer;
 }
-.sc-result { margin-top: 16px; padding: 12px; background: #f6ffed; border: 1px solid #b7eb8f; border-radius: 4px; font-size: 13px; color: #52c41a; }
+.sc-btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.sc-check-result { margin-top: 16px; }
+.sc-summary-bar { display: flex; gap: 24px; padding: 12px 16px; background: #f5f7fa; border-radius: 4px; margin-bottom: 16px; font-size: 14px; }
+.sc-summary-item { color: #606266; }
+.sc-summary-item strong { font-size: 16px; margin-left: 4px; }
+.sc-pass strong { color: #52c41a; }
+.sc-warn strong { color: #e6a23c; }
+.sc-fail strong { color: #f5222d; }
+
+.sc-section-title { font-size: 14px; font-weight: 600; color: #303133; margin: 16px 0 8px; }
+
+.sc-tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+.sc-tag-pass { background: #f6ffed; color: #52c41a; border: 1px solid #b7eb8f; }
+.sc-tag-warning { background: #fffbe6; color: #e6a23c; border: 1px solid #ffe58f; }
+.sc-tag-fail { background: #fff2f0; color: #f5222d; border: 1px solid #ffccc7; }
+
+.sc-detail { font-size: 12px; color: #909399; }
 
 .sc-toolbar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;

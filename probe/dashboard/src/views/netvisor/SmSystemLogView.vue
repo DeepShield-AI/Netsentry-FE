@@ -56,11 +56,19 @@
             <tr><th style="width:60px">序号</th><th>用户</th><th>登录地址</th><th>操作时间</th><th>操作</th><th>结果</th></tr>
           </thead>
           <tbody>
-            <tr><td colspan="6" class="sl-empty">无数据</td></tr>
+            <tr v-for="(log, idx) in alarmLogs" :key="idx">
+              <td>{{ idx + 1 }}</td>
+              <td>{{ log.user }}</td>
+              <td>{{ log.ip }}</td>
+              <td>{{ log.time }}</td>
+              <td>{{ log.action }}</td>
+              <td>{{ log.result }}</td>
+            </tr>
+            <tr v-if="!alarmLogs.length"><td colspan="6" class="sl-empty">无告警日志</td></tr>
           </tbody>
         </table>
         <div class="sl-footer">
-          <span class="sl-page-total">共 0 条</span>
+          <span class="sl-page-total">共 {{ alarmLogs.length }} 条</span>
         </div>
       </div>
     </div>
@@ -68,12 +76,45 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { api } from '@/api/client'
+
 const tab = ref<'operation' | 'alarm'>('operation')
-const opLogs = [
-  { user: 'test', ip: '192.168.2.205', time: '2026.06.18/00:41:36', action: '用户登录系统', params: '' },
-  { user: '_system_', ip: '127.0.0.1', time: '2026.06.18/00:35:25', action: 'NTP同步', params: 'server=166.111.4.19' },
-]
+const opLogs = ref<any[]>([])
+const alarmLogs = ref<any[]>([])
+
+function fmtTime(s: string): string {
+  if (!s) return '—'
+  return s.replace('T', ' ').slice(0, 19)
+}
+
+async function refresh() {
+  try {
+    const d: any = await api.systemLogs()
+    if (!d) return
+    opLogs.value = (d.op_logs || []).map((l: any) => ({
+      user: l.source || 'system',
+      ip: '—',
+      time: fmtTime(l.time),
+      action: l.message || '—',
+      params: l.level || '',
+    }))
+    alarmLogs.value = (d.alarm_logs || []).map((l: any) => ({
+      user: l.source || 'system',
+      ip: '—',
+      time: fmtTime(l.time),
+      action: l.message || '—',
+      result: l.level || '—',
+    }))
+  } catch { /* silent */ }
+}
+
+let timer: any = null
+onMounted(() => {
+  refresh()
+  timer = setInterval(refresh, 5000)
+})
+onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>

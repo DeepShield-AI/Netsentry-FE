@@ -115,42 +115,58 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { api } from '@/api/client'
 
 const tab = ref<'iface' | 'switch' | 'nic-sched'>('iface')
 
-const interfaces = ref([
-  { name: 'igb1', up: true, mode: '', accessMode: '监控模式', direction: '接内', peer: '', bond: '', swgrp: '', rxBps: 681217, txBps: 1004984, rxPps: 428642, txPps: 86428, driver: '增强型', model: 'I210_COPPER', mac: '3c:ec:ef:a3:9a:a5', remark: '' },
-  { name: 'xe2', up: true, mode: '', accessMode: '监控模式', direction: '接内', peer: '', bond: '', swgrp: '', rxBps: 375093, txBps: 391315, rxPps: 128642, txPps: 42864, driver: '增强型', model: 'XL710_SFP', mac: '3c:ec:ef:a3:9a:b2', remark: '' },
-])
+const interfaces = ref<any[]>([])
+const switchGroups = ref<any[]>([])
+const cores = ref<any[]>([])
+const nicQueues = ref<any[]>([])
 
-const switchGroups = ref([
-  { name: 'swgrp1', up: false, mode: '', accessMode: '监控模式', direction: '接内', rxBps: 0, txBps: 0, rxPps: 0, txPps: 0, model: 'swgrp', mac: '8e-83-cc-f9-77-01' },
-  { name: 'swgrp2', up: false, mode: '', accessMode: '监控模式', direction: '接内', rxBps: 0, txBps: 0, rxPps: 0, txPps: 0, model: 'swgrp', mac: '8e-83-cc-f9-77-02' },
-])
-
-const cores = ref([
-  { id: 3, waiting: 0, burst: 0, pps: 681217, queues: ['igb1-1 1', 'xe3-1 285130'] },
-  { id: 2, waiting: 0, burst: 0, pps: 1004984, queues: ['xe4-2 540422'] },
-])
-const coresPpsTotal = computed(() => cores.value.reduce((s, c) => s + c.pps, 0))
-
-const nicQueues = ref([
-  { name: 'igb1-1', cpu1: '核心3', cpu2: '未配置', pps: 5 },
-  { name: 'xe2-1', cpu1: '核心1', cpu2: '未配置', pps: 375093 },
-  { name: 'xe3-1', cpu1: '核心2', cpu2: '未配置', pps: 285130 },
-])
-
-const sumRx = computed(() => interfaces.value.reduce((s, i) => s + i.rxBps, 0))
-const sumTx = computed(() => interfaces.value.reduce((s, i) => s + i.txBps, 0))
-const sumRxPps = computed(() => interfaces.value.reduce((s, i) => s + i.rxPps, 0))
-const sumTxPps = computed(() => interfaces.value.reduce((s, i) => s + i.txPps, 0))
+const sumRx = computed(() => interfaces.value.reduce((s, i) => s + (i.rxBps || 0), 0))
+const sumTx = computed(() => interfaces.value.reduce((s, i) => s + (i.txBps || 0), 0))
+const sumRxPps = computed(() => interfaces.value.reduce((s, i) => s + (i.rxPps || 0), 0))
+const sumTxPps = computed(() => interfaces.value.reduce((s, i) => s + (i.txPps || 0), 0))
+const coresPpsTotal = computed(() => cores.value.reduce((s, c) => s + (c.pps || 0), 0))
 
 function fmtNum(n: number): string {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'
   return String(n)
 }
+
+async function refresh() {
+  try {
+    const d: any = await api.networkInterfaces()
+    if (!d) return
+    interfaces.value = (d.interfaces || []).map((i: any) => ({
+      name: i.name,
+      up: i.up,
+      mode: i.duplex || '—',
+      accessMode: i.access_mode || '监控模式',
+      direction: i.direction || '接内',
+      peer: '—',
+      bond: '—',
+      swgrp: '—',
+      rxBps: i.rx_bps || 0,
+      txBps: i.tx_bps || 0,
+      rxPps: i.rx_pps || 0,
+      txPps: i.tx_pps || 0,
+      driver: i.driver || '—',
+      model: i.model || '—',
+      mac: i.mac || '—',
+    }))
+  } catch { /* silent */ }
+}
+
+let timer: any = null
+onMounted(() => {
+  refresh()
+  timer = setInterval(refresh, 3000)
+})
+onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>
