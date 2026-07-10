@@ -9,10 +9,10 @@
 #   4.  安装/升级 Rust (stable)
 #   5.  安装/升级 Node.js >= 18 LTS
 #   6.  (可选) 从源码构建 nDPI 4.12 (深度协议识别)
-#   7.  (可选) 安装 ClickHouse (持久化)
+#   7.  (可选) 安装 ClickHouse + 建库建表 (持久化)
 #   8.  (可选) 构建 PcapPlusPlus (flow-feature extractor 依赖)
 #   9.  (可选) 构建 Zeek (离线 PCAP 协议分析引擎)
-#   10. (可选) 构建 Suricata (实时 IDS 签名检测引擎)
+#   10. (可选) 构建 Suricata (实时 IDS 签名检测引擎, 含 cbindgen)
 #   11. 编译 NetSentry 全部组件 + 创建 systemd 服务:
 #         - capture   (Rust, AF_PACKET v3 + nDPI 4.12)
 #         - agent     (Go, L7 解析 + 告警 + ClickHouse)
@@ -119,7 +119,7 @@ if [ "$EUID" -ne 0 ] && [ "$CHECK_ONLY" = "0" ]; then
 fi
 
 # ─── detect OS ────────────────────────────────────────────────────────────
-step "1/10  Detecting OS"
+step "1/11  Detecting OS"
 if [ ! -r /etc/os-release ]; then
     fail "/etc/os-release missing — unsupported OS"
     exit 1
@@ -164,7 +164,7 @@ gh_url() {
 }
 
 # ─── 2.  OS-level build deps ──────────────────────────────────────────────
-step "2/10  System build dependencies"
+step "2/11  System build dependencies"
 
 declare -a APT_PKGS=(
     build-essential pkg-config git curl ca-certificates
@@ -208,7 +208,7 @@ else
 fi
 
 # ─── 3.  Go toolchain ─────────────────────────────────────────────────────
-step "3/10  Go toolchain (>= $GO_MIN_VERSION)"
+step "3/11  Go toolchain (>= $GO_MIN_VERSION)"
 
 need_go=1
 if command -v go >/dev/null 2>&1; then
@@ -257,7 +257,7 @@ EOF
 fi
 
 # ─── 4.  Rust toolchain ───────────────────────────────────────────────────
-step "4/10  Rust toolchain (stable)"
+step "4/11  Rust toolchain (stable)"
 
 if command -v cargo >/dev/null 2>&1; then
     ok "Rust $(cargo --version | awk '{print $2}') already installed"
@@ -300,7 +300,7 @@ CARGOEOF
 fi
 
 # ─── 5.  Node.js + npm ────────────────────────────────────────────────────
-step "5/10  Node.js (>= $NODE_MIN_MAJOR LTS)"
+step "5/11  Node.js (>= $NODE_MIN_MAJOR LTS)"
 
 need_node=1
 if command -v node >/dev/null 2>&1; then
@@ -343,7 +343,7 @@ if [ "$USE_CN_MIRROR" = "1" ] && command -v go >/dev/null 2>&1; then
 fi
 
 # ─── 6.  nDPI (optional, but strongly recommended) ────────────────────────
-step "6/10  nDPI (>= $NDPI_MIN_VERSION)"
+step "6/11  nDPI (>= $NDPI_MIN_VERSION)"
 
 if [ "$SKIP_NDPI" = "1" ]; then
     warn "nDPI install skipped (--skip-ndpi). Capture will run with --no-default-features."
@@ -390,12 +390,33 @@ else
 fi
 
 # ─── 7.  ClickHouse (optional) ────────────────────────────────────────────
-step "7/10  ClickHouse server + client (optional)"
+step "7/11  ClickHouse server + client + schema (optional)"
 
 if [ "$SKIP_CLICKHOUSE" = "1" ]; then
     warn "ClickHouse install skipped (--skip-clickhouse). Agent will run with Noop store."
 elif command -v clickhouse-client >/dev/null 2>&1; then
     ok "ClickHouse client already installed"
+    # Ensure the service is running.
+    if ! systemctl is-active --quiet clickhouse-server 2>/dev/null; then
+        systemctl start clickhouse-server 2>/dev/null || true
+        sleep 2
+    fi
+    # Apply / update schema (idempotent: CREATE ... IF NOT EXISTS).
+    if [ "$CHECK_ONLY" = "0" ] && [ -f "$SCRIPT_DIR/schema/clickhouse.sql" ]; then
+        for _ in $(seq 1 15); do
+            clickhouse-client --query "SELECT 1" >/dev/null 2>&1 && break
+            sleep 1
+        done
+        if clickhouse-client --query "SELECT 1" >/dev/null 2>&1; then
+            clickhouse-client --multiquery < "$SCRIPT_DIR/schema/clickhouse.sql" \
+                >"$LOG_DIR/07-ch-schema.log" 2>&1 || \
+                warn "Schema apply produced warnings — see $LOG_DIR/07-ch-schema.log"
+            ok "Schema applied (netsentry.* tables ready)"
+        else
+            warn "ClickHouse not responding — schema not applied; run manually:"
+            info "  clickhouse-client --multiquery < $SCRIPT_DIR/schema/clickhouse.sql"
+        fi
+    fi
 elif [ "$CHECK_ONLY" = "1" ]; then
     info "(check-only) would install clickhouse-server + clickhouse-client"
 else
@@ -448,7 +469,7 @@ fi
 
 # ─── 8.  PcapPlusPlus (for flow-feature extractor) ───────────────────────
 PCAPPP_SRC="/usr/local/src/PcapPlusPlus"
-step "8/10  PcapPlusPlus (for flow-feature extractor)"
+step "8/11  PcapPlusPlus (for flow-feature extractor)"
 
 need_pcappp=1
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists PcapPlusPlus 2>/dev/null; then
@@ -489,7 +510,7 @@ elif [ "$need_pcappp" = "1" ]; then
 fi
 
 # ─── 9.  Zeek (from source) ──────────────────────────────────────────────
-step "9/10  Zeek (deep protocol analysis engine)"
+step "9/11  Zeek (deep protocol analysis engine)"
 
 if [ "$SKIP_ZEEK" = "1" ]; then
     warn "Zeek install skipped (--skip-zeek). Zeek analysis will be disabled."
@@ -547,16 +568,26 @@ else
         apt)
             apt-get install -y build-essential autoconf automake libtool pkg-config \
                 libpcap-dev libpcre2-dev libyaml-dev libjansson-dev libcap-ng-dev \
-                libmagic-dev liblz4-dev rustc cargo cbindgen python3-yaml >/dev/null 2>&1 || true
+                libmagic-dev liblz4-dev rustc cargo python3-yaml \
+                python3-distutils 2>/dev/null || \
+            apt-get install -y build-essential autoconf automake libtool pkg-config \
+                libpcap-dev libpcre2-dev libyaml-dev libjansson-dev libcap-ng-dev \
+                libmagic-dev liblz4-dev rustc cargo python3-yaml >/dev/null 2>&1 || true
             ;;
         dnf)
             dnf install -y gcc gcc-c++ make autoconf automake libtool pkg-config \
                 libpcap-devel pcre2-devel libyaml-devel jansson-devel libcap-ng-devel \
-                file-devel lz4-devel rust cargo cbindgen python3-yaml >/dev/null 2>&1 || true
+                file-devel lz4-devel rust cargo python3-pyyaml >/dev/null 2>&1 || true
             ;;
     esac
+    # cbindgen may not exist as an OS package; install via cargo if missing.
+    if ! command -v cbindgen >/dev/null 2>&1; then
+        info "Installing cbindgen via cargo..."
+        cargo install --force cbindgen >"$LOG_DIR/10-cbindgen.log" 2>&1 || {
+            warn "cbindgen install failed — Suricata build may fail"; }
+    fi
 
-    info "Building Suricata from bundled source (this takes 10-30 min)..."
+    info "Building Suricata from source (this takes 10-30 min)..."
     SURICATA_LOCAL="$SCRIPT_DIR/tool/suricata"
 
     if [ -f "$SURICATA_LOCAL/src/configure.ac" ]; then
