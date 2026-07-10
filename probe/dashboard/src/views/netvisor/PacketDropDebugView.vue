@@ -62,10 +62,11 @@
         <div class="pd-kpi-big" :class="storeData.drop_pct > 0 ? 'pd-red' : 'pd-green'">{{ storeData.drop_pct.toFixed(4) }}%</div>
         <div class="pd-kpi-sub">{{ fmtN(storeData.dropped) }} / {{ fmtN(storeData.pushed) }}</div>
       </div>
-      <div class="pd-card pd-kpi-card" :class="{ 'pd-kpi-alert': tcp.syn_loss_pct > 1 }">
-        <div class="pd-kpi-title">TCP SYN 丢失率</div>
-        <div class="pd-kpi-big" :class="tcp.syn_loss_pct > 1 ? 'pd-red' : 'pd-green'">{{ tcp.syn_loss_pct.toFixed(2) }}%</div>
-        <div class="pd-kpi-sub">SYN {{ fmtN(tcp.syn_count) }} / SYN-ACK {{ fmtN(tcp.synack_count) }}</div>
+      <div class="pd-card pd-kpi-card">
+        <div class="pd-kpi-title">SYN-ACK 应答率</div>
+        <div class="pd-kpi-big" :class="synAckRate < 50 ? 'pd-yellow' : 'pd-green'">{{ synAckRate.toFixed(1) }}%</div>
+        <div class="pd-kpi-sub">SYN {{ fmtN(tcp.syn_count) }} → ACK {{ fmtN(tcp.synack_count) }}</div>
+        <div class="pd-kpi-hint">含扫描/探测/不可达，非真实丢包</div>
       </div>
       <div class="pd-card pd-kpi-card">
         <div class="pd-kpi-title">TCP 平均延迟</div>
@@ -187,6 +188,12 @@ const logs = ref<any[]>([])
 const trendBuf: { t: string; ipc: number; store: number }[] = []
 const dropChartEl = ref<HTMLElement | null>(null)
 let dropChart: echarts.ECharts | null = null
+
+const synAckRate = computed(() => {
+  const s = tcp.value.syn_count || 0
+  if (s === 0) return 100
+  return (tcp.value.synack_count || 0) / s * 100
+})
 
 const pipelineDesc: Record<string, string> = {
   packets_received: '从 IPC 接收的数据包总数',
@@ -361,7 +368,9 @@ onBeforeUnmount(() => {
 .pd-kpi-big { font-size: 28px; font-weight: 700; margin: 6px 0 4px; }
 .pd-kpi-sub { font-size: 11px; color: #909399; }
 .pd-green { color: #67c23a; }
+.pd-yellow { color: #e6a23c; }
 .pd-red { color: #f56c6c; }
+.pd-kpi-hint { font-size: 10px; color: #b0b0b0; margin-top: 4px; }
 
 /* Tables */
 .pd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
