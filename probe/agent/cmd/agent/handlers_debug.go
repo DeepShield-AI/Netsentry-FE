@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -252,6 +253,12 @@ func readDropRelatedLogs(logDir string, maxLines int) []map[string]string {
 	return result
 }
 
+// ansiRe matches ANSI escape sequences (colors, cursor moves, etc.).
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+
+// stripANSI removes all ANSI terminal escape codes from s.
+func stripANSI(s string) string { return ansiRe.ReplaceAllString(s, "") }
+
 // tailFileFiltered reads the last N lines of a file that contain any keyword.
 func tailFileFiltered(path string, keywords []string, max int) []string {
 	f, err := os.Open(path)
@@ -274,7 +281,7 @@ func tailFileFiltered(path string, keywords []string, max int) []string {
 		lower := strings.ToLower(allLines[i])
 		for _, kw := range keywords {
 			if strings.Contains(lower, kw) {
-				result = append(result, allLines[i])
+				result = append(result, stripANSI(allLines[i]))
 				break
 			}
 		}
