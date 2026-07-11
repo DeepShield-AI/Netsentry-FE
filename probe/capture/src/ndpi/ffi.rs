@@ -102,6 +102,12 @@ extern "C" {
     ) -> u8;
     pub fn ndpi_get_proto_name(ndpi: *mut NdpiDetectionModule, proto_id: u16) -> *const c_char;
     pub fn ndpi_revision() -> *const c_char;
+
+    /// Free all internally-allocated memory within an `ndpi_flow_struct`
+    /// (HTTP URL/UA/content-type, TLS SNI/ALPN/cert DN, DNS strings, etc.)
+    /// without freeing the flow struct itself. The caller still owns the
+    /// outer buffer.
+    pub fn ndpi_free_flow_data(flow: *mut NdpiFlow);
 }
 
 // Our shim helpers (see shim.c).

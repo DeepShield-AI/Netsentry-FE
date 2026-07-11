@@ -9,7 +9,8 @@
 //!     ↓ when Classification::is_final == true, stop calling for this flow
 //!
 //! Drop of Detector calls ndpi_exit_detection_module.
-//! Drop of FlowCtx frees the underlying byte buffer.
+//! Drop of FlowCtx calls ndpi_free_flow_data (releasing internal per-protocol
+//! allocations) and then frees the underlying byte buffer.
 
 use std::ffi::CStr;
 use std::os::raw::c_char;
@@ -52,6 +53,17 @@ impl FlowCtx {
     #[inline]
     fn as_const(&self) -> *const NdpiFlow {
         self.buf.as_ptr() as *const NdpiFlow
+    }
+}
+
+impl Drop for FlowCtx {
+    fn drop(&mut self) {
+        // SAFETY: self.buf was zero-initialised and only ever mutated by
+        // ndpi_detection_process_packet. ndpi_free_flow_data walks the
+        // protocol-specific fields and frees any ndpi_malloc'd strings
+        // (HTTP URL/UA/content-type, TLS SNI/ALPN/cert DN, DNS, etc.).
+        // After this call, the outer Box<[u8]> is freed normally by Rust.
+        unsafe { ffi::ndpi_free_flow_data(self.buf.as_mut_ptr() as *mut NdpiFlow) };
     }
 }
 
