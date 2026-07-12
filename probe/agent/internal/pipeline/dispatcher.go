@@ -345,6 +345,11 @@ type Dispatcher struct {
 	// (< 1s on most networks) every ipFromBytes returns a pointer load
 	// instead of a new string allocation.
 	ipPool ipIntern
+
+	// synthMu + synthSeenMap deduplicates audit-cache entries synthesised
+	// from flow-snapshot L7 fields. Key = (FlowHash, kindHash).
+	synthMu      sync.Mutex
+	synthSeenMap map[[2]uint64]struct{}
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -1128,6 +1133,18 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	if d.caches != nil && d.caches.Flows != nil {
 		d.caches.Flows.Push(flow)
 	}
+
+	// ── Synthesize audit-cache entries from flow-snapshot L7 fields ──
+	// The capture sidecar in AF_XDP mode sends flow snapshots (with nDPI
+	// L7 metadata in v5+/v6 fields) but NOT raw packet frames. Without
+	// raw packets the agent's deep parsers produce nothing — leaving the
+	// audit dashboards (HTTP审计, DNS审计, HTTPS审计, etc.) empty.
+	// We bridge the gap by synthesizing lightweight transaction / session
+	// records from the flow metadata that IS available.
+	if d.caches != nil {
+		d.synthAuditFromFlow(flow, f, ft, now)
+	}
+
 	// Feed real-time traffic statistics aggregator.
 	// IMPORTANT: use the raw IPC values (f.Bytes, f.Packets) — NOT
 	// flow.BytesCount which has been mutated by FlowAggregator.Push above
@@ -1277,6 +1294,275 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			})
 			return true
 		})
+	}
+}
+
+// ───── Audit cache synthesis from flow-snapshot L7 fields ──────────────────
+
+// synthAuditFromFlow creates audit-cache entries (HTTPTransaction,
+// DNSTransaction, TLS/SSH/Telnet/DB sessions) from the L7 metadata embedded
+// in v5+/v6 flow snapshots. This is the sole data source for the audit
+// dashboards when the capture sidecar sends flow snapshots but NOT raw
+// packet frames (the typical AF_XDP configuration).
+//
+// Deduplication: we use a synthSeen map keyed on (FlowHash, sessionType)
+// to emit at most one audit record per flow per protocol. Flow snapshots
+// arrive repeatedly (every snapshot interval) for long-lived flows; without
+// dedup the caches would fill with duplicates.
+func (d *Dispatcher) synthAuditFromFlow(flow *model.Flow, f ipc.FlowSnapshotFrame, ft model.FiveTuple, now time.Time) {
+	type synthKey struct {
+		hash uint64
+		kind string
+	}
+
+	// Determine the client (src) and server (dst) based on well-known port.
+	clientIP, serverIP := ft.SrcIP, ft.DstIP
+	clientPort, serverPort := ft.SrcPort, ft.DstPort
+	if isWellKnownPort(ft.SrcPort) && !isWellKnownPort(ft.DstPort) {
+		clientIP, serverIP = ft.DstIP, ft.SrcIP
+		clientPort, serverPort = ft.DstPort, ft.SrcPort
+	}
+
+	dir := flow.Direction
+
+	// ── HTTP transaction ────────────────────────────────────────────
+	// Trigger on AppProto (from nDPI/portHeuristic) OR v6 L7 fields.
+	if flow.AppProto == "HTTP" || flow.HTTPMethod != "" || flow.HTTPUrl != "" || flow.HTTPStatus != 0 {
+		sk := synthKey{f.FlowHash, "http"}
+		if !d.synthSeen(sk) {
+			method := flow.HTTPMethod
+			if method == "" {
+				method = "GET" // assume GET when nDPI classified as HTTP but no method detail
+			}
+			tx := model.HTTPTransaction{
+				RequestTimestamp:    now,
+				ClientIP:            clientIP,
+				ClientPort:          clientPort,
+				ServerIP:            serverIP,
+				ServerPort:          serverPort,
+				Method:              method,
+				Host:                flow.Host,
+				Path:                flow.HTTPUrl,
+				UserAgent:           flow.HTTPUserAgent,
+				StatusCode:          int(flow.HTTPStatus),
+				ResponseContentType: flow.HTTPContentType,
+				Direction:           dir,
+			}
+			if flow.HTTPStatus != 0 {
+				tx.ResponseTimestamp = now
+			}
+			tx.LatencyMs = float64(flow.DurationMs)
+			d.caches.HTTPTx.Push(&tx)
+			d.stats.HTTPTxPaired.Add(1)
+		}
+	}
+
+	// ── DNS transaction ─────────────────────────────────────────────
+	if flow.AppProto == "DNS" || flow.DNSAnswerCount > 0 {
+		sk := synthKey{f.FlowHash, "dns"}
+		if !d.synthSeen(sk) {
+			domain := flow.Host
+			if domain == "" {
+				domain = flow.DNSAnswers
+			}
+			var respIPs []string
+			if flow.DNSAnswers != "" {
+				respIPs = strings.Split(flow.DNSAnswers, ",")
+			}
+			tx := model.DNSTransaction{
+				QueryTimestamp:    now,
+				ResponseTimestamp: now,
+				ClientIP:          clientIP,
+				ClientPort:        clientPort,
+				ServerIP:          serverIP,
+				ServerPort:        serverPort,
+				Domain:            domain,
+				QueryType:         "A",
+				RcodeText:         "NOERROR",
+				ResponseIPs:       respIPs,
+				Direction:         dir,
+			}
+			d.caches.DNSTx.Push(&tx)
+			d.stats.DNSTxPaired.Add(1)
+
+			// Also feed caches.DNS for the /recent/dns endpoint
+			dnsSess := model.Session{
+				Timestamp:   now,
+				FiveTuple:   ft,
+				Type:        "DNS",
+				Domain:      domain,
+				QueryType:   "A",
+				ResponseIPs: respIPs,
+				Direction:   dir,
+			}
+			d.caches.DNS.Push(&dnsSess)
+		}
+	}
+
+	// ── TLS / HTTPS session ─────────────────────────────────────────
+	if flow.AppProto == "TLS" || flow.AppProto == "HTTPS" || flow.AppProto == "QUIC" ||
+		flow.TLSVersion != 0 || flow.JA3Hash != "" || flow.JA4Client != "" {
+		sk := synthKey{f.FlowHash, "tls"}
+		if !d.synthSeen(sk) {
+			sess := model.Session{
+				Timestamp:   now,
+				FiveTuple:   ft,
+				Type:        "TLS",
+				SNI:         flow.Host,
+				JA3:         flow.JA3Hash,
+				CertSHA1:    flow.TLSCertSHA1,
+				TLSVersion:  tlsVersionName(flow.TLSVersion),
+				ALPN:        flow.TLSAlpn,
+				CertSubject: flow.TLSSubjectDN,
+				CertIssuer:  flow.TLSIssuerDN,
+				Direction:   dir,
+			}
+			d.caches.TLS.Push(&sess)
+		}
+	}
+
+	// ── SSH session ─────────────────────────────────────────────────
+	if flow.SSHHasshClient != "" || flow.SSHHasshServer != "" || flow.AppProto == "SSH" {
+		sk := synthKey{f.FlowHash, "ssh"}
+		if !d.synthSeen(sk) {
+			sshSess := model.Session{
+				Timestamp:     now,
+				FiveTuple:     ft,
+				Type:          "SSH",
+				Direction:     dir,
+				SSHAuthMethod: "unknown",
+			}
+			d.caches.SSH.Push(&sshSess)
+		}
+	}
+
+	// ── Telnet session ──────────────────────────────────────────────
+	if flow.AppProto == "Telnet" {
+		sk := synthKey{f.FlowHash, "telnet"}
+		if !d.synthSeen(sk) {
+			telSess := model.Session{
+				Timestamp: now,
+				FiveTuple: ft,
+				Type:      "Telnet",
+				Direction: dir,
+			}
+			d.caches.Telnet.Push(&telSess)
+		}
+	}
+
+	// ── Database session ────────────────────────────────────────────
+	switch flow.AppProto {
+	case "MySQL", "PostgreSQL", "Redis", "MongoDB", "MSSQL", "CLICKHOUSE":
+		sk := synthKey{f.FlowHash, "db"}
+		if !d.synthSeen(sk) {
+			dbSess := model.Session{
+				Timestamp: now,
+				FiveTuple: ft,
+				Type:      "Database",
+				DBType:    flow.AppProto,
+				Direction: dir,
+			}
+			d.caches.DB.Push(&dbSess)
+		}
+	}
+
+	// ── FTP session ─────────────────────────────────────────────────
+	if flow.AppProto == "FTP" {
+		sk := synthKey{f.FlowHash, "ftp"}
+		if !d.synthSeen(sk) {
+			ftpSess := model.Session{
+				Timestamp: now,
+				FiveTuple: ft,
+				Type:      "FTP",
+				Direction: dir,
+			}
+			d.caches.FTP.Push(&ftpSess)
+		}
+	}
+
+	// ── SMTP session ────────────────────────────────────────────────
+	if flow.AppProto == "SMTP" || flow.AppProto == "POP3" || flow.AppProto == "IMAP" {
+		sk := synthKey{f.FlowHash, "smtp"}
+		if !d.synthSeen(sk) {
+			smtpSess := model.Session{
+				Timestamp: now,
+				FiveTuple: ft,
+				Type:      flow.AppProto,
+				Direction: dir,
+			}
+			d.caches.SMTP.Push(&smtpSess)
+		}
+	}
+
+	// ── HTTP session (for /recent/http) ─────────────────────────────
+	if flow.AppProto == "HTTP" || flow.AppProto == "TLS" || flow.AppProto == "HTTPS" || flow.AppProto == "QUIC" {
+		sk := synthKey{f.FlowHash, "http_sess"}
+		if !d.synthSeen(sk) {
+			httpSess := model.Session{
+				Timestamp:   now,
+				FiveTuple:   ft,
+				Type:        flow.AppProto,
+				Host:        flow.Host,
+				Method:      flow.HTTPMethod,
+				Path:        flow.HTTPUrl,
+				StatusCode:  int(flow.HTTPStatus),
+				UserAgent:   flow.HTTPUserAgent,
+				ContentType: flow.HTTPContentType,
+				Direction:   dir,
+			}
+			d.caches.HTTP.Push(&httpSess)
+		}
+	}
+}
+
+// synthSeen returns true if this key was already emitted. Thread-safe via
+// the dispatcher's synthSeenMap + mutex. Entries are lazily pruned when the
+// map exceeds 100k entries to bound memory.
+func (d *Dispatcher) synthSeen(key struct {
+	hash uint64
+	kind string
+}) bool {
+	d.synthMu.Lock()
+	defer d.synthMu.Unlock()
+	if d.synthSeenMap == nil {
+		d.synthSeenMap = make(map[[2]uint64]struct{}, 4096)
+	}
+	// Hash the kind string into a uint64 for a compact map key.
+	var kindHash uint64
+	for _, c := range key.kind {
+		kindHash = kindHash*31 + uint64(c)
+	}
+	mk := [2]uint64{key.hash, kindHash}
+	if _, ok := d.synthSeenMap[mk]; ok {
+		return true
+	}
+	d.synthSeenMap[mk] = struct{}{}
+	// Lazy prune: discard all entries when map grows too large. The worst
+	// case is re-emitting a few duplicates after pruning, which is harmless.
+	if len(d.synthSeenMap) > 100000 {
+		d.synthSeenMap = make(map[[2]uint64]struct{}, 4096)
+	}
+	return false
+}
+
+// tlsVersionName converts an nDPI TLS version uint16 to a human-readable
+// string. nDPI encodes major in high byte, minor in low byte.
+func tlsVersionName(v uint16) string {
+	switch v {
+	case 0:
+		return ""
+	case 0x0300:
+		return "SSL 3.0"
+	case 0x0301:
+		return "TLS 1.0"
+	case 0x0302:
+		return "TLS 1.1"
+	case 0x0303:
+		return "TLS 1.2"
+	case 0x0304:
+		return "TLS 1.3"
+	default:
+		return fmt.Sprintf("TLS 0x%04X", v)
 	}
 }
 
