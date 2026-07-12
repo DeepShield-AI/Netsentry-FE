@@ -47,6 +47,10 @@ pub struct CaptureCfg {
     /// AF_XDP: 每个 worker 绑定的 RX 队列 ID（None = worker_id % num_queues）
     #[serde(default)]
     pub xdp_queue_ids: Option<Vec<u32>>,
+    /// AF_XDP: 白名单端口 — 这些端口的流量走 XDP_PASS (保持内核协议栈可达)，
+    /// 其余流量重定向到 AF_XDP socket。防止管理流量 (SSH 等) 被劫持导致断网。
+    #[serde(default = "default_xdp_pass_ports")]
+    pub xdp_pass_ports: Vec<u16>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -130,6 +134,7 @@ fn default_segment_seconds() -> u64 { 300 }
 fn default_storage_snaplen() -> u32 { 65535 }
 fn default_capture_mode() -> String { "af_packet".to_string() }
 fn default_xdp_zero_copy() -> bool { true }
+fn default_xdp_pass_ports() -> Vec<u16> { vec![22, 53, 67, 68, 80, 123, 443, 7080] }
 
 impl Default for StorageCfg {
     fn default() -> Self {

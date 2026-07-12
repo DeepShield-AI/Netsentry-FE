@@ -5,7 +5,9 @@
 **§8 full-traffic PCAP store & forensic hunt = implemented & shipped**.
 **Last updated**: 2026-07-08
 
-> NetSentry 网络智能哨兵通过 `query_clickhouse`、`list_tables`、`analyze_pcap_tshark`、`analyze_pcap_flowfeat`、`analyze_pcap_zeek` 等工具直接查询本文档描述的存储层数据，详见 `docs/AI.md`。
+> NetSentry 网络智能哨兵通过 `query_clickhouse`、`list_tables`、`analyze_pcap_tshark`、`analyze_pcap_flowfeat`、`analyze_pcap_zeek` 等工具直接查询本文档描述的存储层数据，详见 [AI 能力与计费](../AI.md)。
+>
+> 实际已落地的完整表结构（session_flows / tls_sessions / dns_transactions / http_transactions / alert_logs / zeek_* 等）以 [ClickHouse Schema](../reference/schema.md) 为准；本文 §1–5 的部分字段为早期设计提案。
 
 This document is a focused review of how NetSentry currently persists nDPI
 output and a concrete plan for the next iteration. The goal is to make the
@@ -124,6 +126,8 @@ The `risk_bits Array(UInt8)` representation is the key win: instead of
 (uses bloom filter, **100×–1000× faster** at scale).
 
 ### 2.2 New table `tls_handshakes`
+
+> **实现状态**：该建议已落地为 `netsentry.tls_sessions` 表（含 JA3/JA3S、SNI、TLS 版本、证书字段）；capture 侧 **Wire v5** FlowSnapshot 已直接前置 JA3/JA3S/TLS version/cert SHA1 转发给 agent。实际列名以 [ClickHouse Schema](../reference/schema.md) 为准，与下方提案略有出入。
 
 JA3/JA4 fingerprinting is a separate use case (threat-intel correlation,
 malware family identification) and shouldn't share a row layout with HTTP
@@ -261,7 +265,9 @@ To populate the new columns, the capture process needs to surface a few
 more fields per flow snapshot. nDPI already computes them; we just don't
 forward them on the IPC wire.
 
-### Wire v3 additions to `FlowSnapshot`
+> **实现状态**：下表提案已在 **Wire v5** 中落地——FlowSnapshot 现已携带 JA3/JA3S、DNS answers、HTTP method/status、TLS cert SHA1/version 等安全字段（见 [拓包引擎](capture.md) “IPC Wire 格式 v5”）。
+
+### Wire v3 additions to `FlowSnapshot`（已升级为 Wire v5）
 
 | Field | Type | Bytes | Source |
 |---|---|---|---|
@@ -325,11 +331,11 @@ The metadata store above answers *"which flows are interesting?"*. The
 full-traffic store answers *"give me the actual packets of that flow"*.
 They are two layers of one pipeline, linked by `flow_hash`. This is the
 self-built, zero-extra-dependency alternative to Arkime+OpenSearch — see
-`docs/M2-DESIGN.md` (path A, dropped) and `ARCHITECTURE.md` ADR-005.
+[M2 全流量实现方案](../design/m2-design.md) (path A, dropped) 与 [整体架构](overview.md) ADR-005.
 
-### 7.1 Write path (capture, `probe/capture/src/pcap.rs`)
+### 7.1 Write path (capture, `probe/capture/src/pcap.rs` + `src/index.rs`)
 
-When `capture.toml [storage].enabled`, each capture worker writes a **second
+When `pcap.enabled`（`config.yaml`，start.sh 生成到 capture.toml `[storage]`）, each capture worker writes a **second
 copy** of the raw packets on the hot path (decoupled from the IPC ring, so it
 never blocks analysis):
 
@@ -388,5 +394,5 @@ carry it, so a metadata hit maps precisely back to its packets on disk.
 
 - **Searching** metadata does **not** require the pcap store — with the
   store off you can still hunt sessions and read their nDPI metadata.
-- **Downloading packets** requires `[storage].enabled` — without segments
+- **Downloading packets** requires `pcap.enabled` — without segments
   and `.idx`, `/pcap/*` has nothing to extract.

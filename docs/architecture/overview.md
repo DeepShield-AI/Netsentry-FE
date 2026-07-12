@@ -3,12 +3,12 @@
 **Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成 + Suricata IDS + SSH/Syslog/NetBIOS 审计；已完成 capture/agent 深度优化 Phase 1–5；M2 集中管控为目标态设计
 **Last updated**: 2026-07-10
 
-> **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态。
-> 当前真实进度见 `../STATUS.md`，要点：
-> - ✅ **已实现可运行**：`probe/capture`(Rust, AF_PACKET v3 + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
+> **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态；当前真实进度要点：
+> - ✅ **已实现可运行**：`probe/capture`(Rust, **AF_XDP 默认 / AF_PACKET v3 降级** + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / Suricata IDS / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
 > - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager 的 gRPC、Kafka 告警总线、Redis 规则缓存。这些组件下文图中标注为「(M2+ 目标)」。
-> - ✅ **深度优化已落地（Phase 1–5）**：Shared-Nothing Pipeline / Wire v5 安全字段 / eBPF Pre-Filter 占位代码 / WAL 分层存储 / 列式批量 IPC 占位。生产路径仍为 SHM SPSC ring，Ring 消费者已增加 capture 重启自动恢复机制。
-> - ⚠️ 偏差：图中 capture 标注 AF_XDP + eBPF，实际生产路径是 AF_PACKET v3（AF_XDP 已实现但默认回退到 AF_PACKET）。
+> - ✅ **深度优化已落地（Phase 1–5）**：Shared-Nothing Pipeline / Wire v5 安全字段 / eBPF Pre-Filter 占位代码 / WAL 分层存储 / 列式批量 IPC 占位。生产路径为 SHM SPSC ring，Ring 消费者已增加 capture 重启自动恢复机制。
+> - ✅ **AF_XDP 已切主路径**：capture 默认 `capture_mode: af_xdp`（零拷贝 XSK/UMEM），网卡/内核不支持时由 `start.sh` 与 `worker.rs` 自动降级 AF_PACKET v3。eBPF Pre-Filter 代码就位但默认未挂载。
+> - ℹ️ **ML 推理为 HTTP/JSON REST**（非 gRPC）：agent `internal/ml` 以 `POST /v1/infer` 调用可选的 netsentry-ml（Python FastAPI + ONNX Runtime），默认 `ml.enabled: false`。
 
 ---
 
@@ -18,7 +18,7 @@
 
 实际跑起来的就是这条纵切：Rust 抓包+nDPI → 共享内存 → Go agent → ClickHouse，
 agent 同时内置托管 dashboard 并提供全流量 PCAP 取证。
-watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**无 Manager / Kafka / Redis / ml**。
+watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**无 Manager / Kafka / Redis**（ml 推理为可选旁置服务，默认关闭）。
 
 ### 1.1.1 深度优化 Phase 1–5（已落地，2026-07-08）
 
@@ -43,7 +43,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 ```
                        eth0（镜像 / 被监控流量）
-                            │  AF_PACKET v3 + PACKET_FANOUT（多核绑核）
+                            │  AF_XDP（默认）/ AF_PACKET v3（降级）+ PACKET_FANOUT（多核绑核）
                             ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │ 探针节点（单机）                                                  │
@@ -94,9 +94,9 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 ### 1.2 目标态（M2+ 集中管控 · 18 个月 GA）
 
-下图为目标形态。标 **(M2+)** 的组件尚未实现；capture 的 AF_XDP/eBPF 为 M2 目标
-（当前是 AF_PACKET v3）。每个探针仍保留 §1.1 的本地 dashboard 与
-全流量 PCAP 取证，Manager/Console 在其之上做跨探针的纳管与聚合。
+下图为目标形态。标 **(M2+)** 的组件尚未实现。capture 的 AF_XDP 已实现并作为
+默认路径（eBPF Pre-Filter 代码就位、默认未挂载）。每个探针仍保留 §1.1 的本地
+dashboard 与全流量 PCAP 取证，Manager/Console 在其之上做跨探针的纳管与聚合。
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -125,7 +125,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │                                                                │
 │  ┌────────────────────────────────────────────────────────┐  │
 │  │ netsentry-capture (Rust)                               │  │
-│  │   - 抓包：AF_PACKET v3（现）/ AF_XDP (M2+)             │  │
+│  │   - 抓包：AF_XDP（默认）/AF_PACKET（降级）             │  │
 │  │   - L2-L4 解析 + 流哈希 + nDPI 分类                    │  │
 │  │   - 全流量 PCAP 段文件 + .idx 偏移索引                 │  │
 │  └─────────────────────┬──────────────────────────────────┘  │
@@ -141,7 +141,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - Suricata IDS (托管子进程, AF_PACKET cluster 99)    │  │
 │  │     → eve.json 告警 → alert_logs 表 → /suricata/status │  │
 │  └─────────────────────┬──────────────────────────────────┘  │
-│                        │ gRPC (M2+)                           │
+│                        │ HTTP (M2+)                           │
 │  ┌─────────────────────┴──────────────────────────────────┐  │
 │  │ netsentry-ml (Python + ONNX Runtime, M2+)              │  │
 │  │   - 应用分类、异常检测；模型版本由 Manager 推送        │  │
@@ -155,10 +155,10 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 | 组件 | 语言 | 职责 | 部署形态 |
 |---|---|---|---|
-| **probe/capture** | Rust | AF_PACKET v3 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、全流量 PCAP+`.idx` 落盘（AF_XDP 已实现，默认 AF_PACKET） | 探针节点单进程，绑核 |
+| **probe/capture** | Rust | **AF_XDP（默认，零拷贝）/ AF_PACKET v3（降级）** 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、全流量 PCAP+`.idx` 落盘 | 探针节点单进程，绑核 |
 | **probe/agent** | Go | L7 解析（DNS/HTTP/TLS/SSH/Syslog/NetBIOS）、告警引擎、因果链分析（R1-R8）、ML 推理、Suricata IDS 托管、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络智能哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
 | **probe/watchdog** | Go | 进程存活监控、自动重启、系统资源采集、告警通知、健康持久化 | 探针节点单进程 (:7090) |
-| **probe/ml** | Python | 应用分类、异常检测推理 | 探针节点旁置 gRPC 服务 |
+| **probe/ml** | Python | 应用分类、异常检测推理（FastAPI + ONNX Runtime，`POST /v1/infer`） | 探针节点旁置 HTTP/JSON 服务（可选，默认关闭） |
 | **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |
 | **console** | Vue 3 | 浏览器 UI | manager 内置静态文件托管 |
 | **ml-train** | Python | 离线训练、模型评估、ONNX 导出 | 不上线，研发态用 |
@@ -169,7 +169,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 ### ADR-001：Probe = Rust + Go + Python 三进程，不强求单二进制
 
-**决定**：探针节点上 3 个进程，IPC 用共享内存（capture↔agent）+ gRPC（agent↔ml）。
+**决定**：探针节点上 3 类进程（capture / agent / 可选 ml），IPC 用共享内存（capture↔agent）+ HTTP/JSON REST（agent↔ml）。
 
 **理由**：
 - Rust 是 AF_XDP / eBPF / aya 的最佳生态选择，但 GUI/HTTP/SQL 生态远弱于 Go
@@ -196,7 +196,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 **例外（已实现）**：协议分类（nDPI）跑在 capture 侧——nDPI 需要看到它分类的同一批包，
 跨 IPC 边界共享 per-flow 状态很脆弱，且 nDPI 是 C 库；放在特权 capture 进程里能让 Go agent
 免于 native 依赖。capture 把 `master_proto/app_proto/category/ndpi_risk` 随 `FlowSnapshot`
-经 IPC 送给 agent 入库。详见 `docs/STORAGE.md` §4。
+经 IPC 送给 agent 入库。详见 [存储设计](storage.md) §4。
 
 ### ADR-004：fork-style 重建而非 fork-then-evolve NetVisor
 
@@ -211,7 +211,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 
 **决定**：PCAP 全量落盘复用 Rust capture 的 zero-copy 热路径写本地段文件 + 旁挂
 `.idx` 偏移索引；检索/提取由 Go agent 的 `/pcap/*` 端点完成；元数据检索走 ClickHouse。
-**不**部署 Arkime + OpenSearch（`docs/M2-DESIGN.md` 路径 A 评估后放弃）。
+**不**部署 Arkime + OpenSearch（[M2 全流量实现方案](../design/m2-design.md) 路径 A 评估后放弃）。
 
 **理由**：
 - 复用已有抓包热路径，避免第二个抓包进程争网卡、避免 OpenSearch 的内存/运维负担
@@ -221,7 +221,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 - 零新增外部组件：只在已有 capture/agent/ClickHouse 上加功能
 
 **取舍**：放弃 Arkime Viewer 现成的丰富 SPI 检索 UI，改为自建 dashboard「取证检索」页
-（`/traffic/forensics`）；换来部署极简与栈统一。开关 `capture.toml [storage].enabled`。
+（`/traffic/forensics`）；换来部署极简与栈统一。开关 `config.yaml` 的 `pcap.enabled`。
 
 ---
 
@@ -292,7 +292,7 @@ Console 改规则
 
 agent 全流量端点：`/pcap/stats`（容量/段数）、`/pcap/files`（段列表）、
 `/pcap/extract`（按 IP，不依赖 ClickHouse 的兜底）、`/pcap/session`（单会话五元组双向）、
-`/pcap/sessions`（多会话合并下载）。详见 `docs/STORAGE.md` §7。
+`/pcap/sessions`（多会话合并下载）。详见 [存储设计](storage.md) §7。
 
 ---
 
@@ -321,13 +321,13 @@ agent 全流量端点：`/pcap/stats`（容量/段数）、`/pcap/files`（段�
 
 ## 七、相关文档
 
-- `docs/AI.md` — NetSentry 网络智能哨兵能力、工具集、Token 计费、API 接口
-- `docs/ROADMAP.md` — 详细路线图
-- `docs/STORAGE.md` — nDPI 元数据存储 + 全流量 PCAP 存储/取证检索（§7）
-- `docs/M2-DESIGN.md` — 全流量存储实现方案（自研 PCAP + .idx；路径 A Arkime 已放弃，见顶部「背景」）
-- `docs/intelligence-layer.md` — 智能层设计（实体画像/基线/IOC/LLM/RAG）
-- `docs/server-integration.md` — DeepShield 大模型对接（Uplink/配置同步/LLM 推理）
-- `docs/transaction-causal-chain.md` — 事务因果链设计
-- `docs/architecture/dashboard.md` — Dashboard 架构（含 NetVisor 80 原生页面）
-- `docs/DEVELOPMENT.md` — 开发者指南
-- `docs/DEPLOYMENT.md` — 部署手册
+- [AI 能力与计费](../AI.md) — NetSentry 网络智能哨兵能力、工具集、Token 计费、API 接口
+- [路线图](../roadmap.md) — 详细路线图
+- [存储设计](storage.md) — nDPI 元数据存储 + 全流量 PCAP 存储/取证检索（§7）
+- [M2 全流量实现方案](../design/m2-design.md) — 自研 PCAP + .idx；路径 A Arkime 已放弃
+- [智能层设计](../design/intelligence-layer.md) — 实体画像/基线/IOC/LLM/RAG
+- [Server 集成](../design/server-integration.md) — DeepShield 大模型对接（Uplink/配置同步/LLM 推理）
+- [Transaction 因果链](../design/transaction-causal-chain.md) — 事务因果链设计
+- [仪表盘架构](dashboard.md) — Dashboard 架构（含 NetVisor 80 原生页面）
+- [开发指南](../development/guide.md) — 开发者指南
+- [安装部署](../getting-started/installation.md) — 部署手册

@@ -1,12 +1,12 @@
 # probe/
 
-**NetSentry 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态，已完成 capture/agent 深度优化 Phase 1–6。
+**NetSentry 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态，已完成 capture/agent 深度优化 Phase 1–5（Phase 6 已移除）。
 
 ## 组件
 
 | 进程 | 语言 | 路径 | 端口 | 状态 |
 |---|---|---|---|---|
-| `netsentry-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（AF_PACKET v3 + nDPI + Wire v5 + eBPF 占位 FFI） |
+| `netsentry-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（**AF_XDP 默认** / AF_PACKET v3 降级 + nDPI + Wire v5 + eBPF 占位） |
 | `netsentry-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（Shared-Nothing Pipeline + WAL Store + SHM 自动恢复 + 130+ 视图组件） |
 | `netsentry-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 健康持久化 + 自动重启） |
 | shared | Go | `shared/` | — | 公共库：统一配置加载 + 日志轮转 |
@@ -21,7 +21,7 @@
 ## 数据流
 
 ```
-NIC → capture (AF_PACKET v3 + nDPI 4.12, L2-L4 + Wire v5 安全字段) → SHM ring → agent
+NIC → capture (AF_XDP 默认 / AF_PACKET v3 降级 + nDPI 4.12, L2-L4 + Wire v5 安全字段) → SHM ring → agent
         → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → WAL Store → ClickHouse（可选；不可用则本地降级）
         → 全流量 PCAP 落盘（段轮转 + .idx 偏移索引）
         → NetSentry 网络智能哨兵（16 工具）→ DeepShield 大模型（统一推理）
@@ -79,7 +79,9 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 
 ## 相关文档
 
-- 一键起整套：`sudo bash ../start.sh`（详见 `../INSTALL.md`）
-- ML 推理服务：`../ml/`
-- Suricata IDS 集成：`../tool/suricata/`（源码 + 构建脚本）
-- 架构设计：`../docs/ARCHITECTURE.md`
+- 一键起整套：`sudo bash start.sh`（详见 [安装指南](../getting-started/installation.md)）
+- 抓包引擎：[netsentry-capture](capture.md)
+- 数据代理：[netsentry-agent](agent.md)
+- ML 推理服务：netsentry-ml（Python FastAPI + ONNX Runtime，现阶段为可选旁置服务，默认 `ml.enabled: false`）
+- Suricata IDS 集成：`tool/suricata/`（源码 + 构建脚本），运行时由 agent `internal/suricata/` 托管
+- 架构设计：[整体架构](overview.md)

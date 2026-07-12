@@ -2,16 +2,17 @@
 
 **Rust 高性能抓包 sidecar，运行在每个探针节点。**
 
-> 状态：截至 2026-07-08，已完成 capture/agent 深度优化 Phase 1–5：Wire v5 安全字段、eBPF Pre-Filter 占位代码等。当前生产路径仍为 AF_PACKET v3 → SHM SPSC ring → Go agent。
+> 状态：截至 2026-07-10，已完成 capture/agent 深度优化 Phase 1–5：Wire v5 安全字段、eBPF Pre-Filter、AF_XDP 零拷贝后端等。**默认抓包模式为 AF_XDP（零拷贝），不支持时自动降级到 AF_PACKET v3**，数据经 SHM SPSC ring → Go agent。
 
 ## 职责
 
-- 通过 **AF_PACKET v3** 从内核读取数据包；AF_XDP 后端已抽象占位（默认回退到 AF_PACKET）
+- 从内核读取数据包，双后端可切换：**AF_XDP（默认，零拷贝 XSK/UMEM）** 与 **AF_PACKET v3（TPACKET_V3 mmap，降级路径）**
 - L2-L4 解析（链路层 / IP / TCP / UDP / ICMP）
 - 流哈希 + 一致性绑核（同一五元组永远落同一 core）
 - **Wire v5 IPC**：FlowSnapshot 中直接携带 JA3/JA3S/DNS answers/HTTP method/status/TLS cert SHA1/TLS version 等安全字段
 - **eBPF (aya)** 预过滤占位代码：`flow_filter.bpf.c` + `FlowFilter` controller，支持 XDP/TC 挂载；默认未启用
 - 通过 **shared memory ring** 把结构化数据吐给 `netsentry-agent` (Go)
+- 全流量 **PCAP 段文件 + `.idx` 偏移索引**落盘（`pcap.enabled` 开关）
 
 **不做**：完整 L7 会话重组、告警匹配、持久化——这些由 Go agent 承担（见 ADR-003）。
 **新增职责（Phase 2）**：在流表 drain 阶段提取 JA3/JA3S、DNS answers、HTTP method/status、TLS cert SHA1/version，并通过 Wire v5 FlowSnapshot 直接传给 agent，使 `parse_level: 0` 仍具备安全检测能力。
@@ -23,25 +24,28 @@ cargo build --release
 # 产物：target/release/netsentry-capture
 ```
 
-需要 Rust 1.75+ 和 Linux 5.10+ 内核（M2 起需要 5.15+ 的 AF_XDP 改进）。
+需要 Rust 1.75+ 和 Linux 5.10+ 内核（AF_XDP 零拷贝建议 5.15+）。
 
-## 当前状态：M1 production path 已实现
+## 当前状态：双后端已实现（AF_XDP 默认 / AF_PACKET 降级）
 
-**AF_PACKET v3 + PACKET_FANOUT_CPU + nDPI 协议识别**，目标稳定 10Gbps。
+**AF_XDP（零拷贝 XSK/UMEM）为默认抓包路径**，网卡驱动或内核不支持时 worker 自动降级到 **AF_PACKET v3 + PACKET_FANOUT_CPU**；两条路径均输出到 nDPI 协议识别。目标稳定 10Gbps。
+
+> 抓包模式由 `config.yaml` 的 `capture.capture_mode` 控制（默认 `af_xdp`）。`start.sh` 启动时探测 AF_XDP 支持，不支持则回退写入 `af_packet`。Rust 侧 `worker.rs` 也做运行时兜底：`open_xdp_source` 失败即改用 `open_af_packet_source`。
 
 ### 实现完成
 
 | 模块 | 文件 | 内容 |
 |---|---|---|
-| 抓包内核接口 | `src/afpacket/mod.rs` | TPACKET_V3 mmap ring + FANOUT + 块/帧 RAII 迭代 |
-| 包源抽象 | `src/source/mod.rs` | `PacketSource` trait，预留 AF_XDP 切换点 |
-| L2-L4 解析 | `src/parser/mod.rs` | 零拷贝手写解析（ETH+VLAN+v4/v6+TCP/UDP/ICMP）+ FNV 流哈希 |
-| 流表 | `src/flow/mod.rs` | per-core hashbrown，惰性淘汰，drain 快照；v5 安全字段提取 |
+| AF_XDP 抓包 | `src/xdp/{mod,loader}.rs`、`src/xdp/xsk_redirect.bpf.c` | XSK socket + UMEM 零拷贝 RX；XDP 程序把非白名单流量 REDIRECT 到 XSKMAP；zero-copy 失败降级 copy 模式 |
+| AF_PACKET 抓包 | `src/afpacket/mod.rs`、`src/afpacket_source.rs` | TPACKET_V3 mmap ring + FANOUT + arena + bounded drain（降级路径）|
+| 包源抽象 | `src/source.rs` | `PacketSource` trait，AF_XDP / AF_PACKET 统一接口 |
+| L2-L4 解析 | `src/parser/` | 零拷贝手写解析（ETH+VLAN+v4/v6+TCP/UDP/ICMP）+ FNV 流哈希 |
+| 流表 | `src/flow/` | per-core hashbrown，惰性淘汰，drain 快照；v5 安全字段提取 |
 | nDPI 协议识别 | `src/ndpi/` | nDPI 4.12 FFI 调用，300+ 应用层协议分类 + 风险检测 |
-| IPC | `src/ipc/{ring,wire}.rs` | mmap SHM SPSC ring + 三种 frame（Packet/FlowSnapshot/Heartbeat）；Wire v5 + ColumnBatch 占位 |
-| eBPF 预过滤 | `src/ebpf/` | XDP/TC `flow_filter.bpf.c` + `FlowFilter` controller； graceful fallback |
-| 全流量 PCAP | `src/storage/` | PCAP 段文件写入 + .idx 偏移索引 + janitor 回收 |
-| Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 ring + 写 IPC + v5 字段填充 |
+| IPC | `src/ipc/` | mmap SHM SPSC ring + frame（Packet/FlowSnapshot/Heartbeat/ColumnBatch）；Wire v5 |
+| eBPF 预过滤 | `src/ebpf/` | XDP/TC `flow_filter.bpf.c` + `FlowFilter` controller；graceful fallback |
+| 全流量 PCAP | `src/pcap.rs`、`src/index.rs` | PCAP 段文件写入 + `.idx` 偏移索引 + janitor 回收 |
+| Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 source + 写 IPC + v5 字段填充 + AF_XDP/AF_PACKET 兜底 |
 | 控制面 | `src/main.rs` | tokio runtime + signal + 周期日志 + Prometheus exporter |
 | 配置 | `src/config.rs` | toml 加载 + 校验（运行时由 start.sh 从 config.yaml 生成） |
 | 指标 | `src/metrics.rs` | 原子计数 + Prometheus exposition |
@@ -50,18 +54,16 @@ cargo build --release
 
 | 项 | 文件 | 说明 |
 |---|---|---|
-| Wire v5 安全字段 | `src/ipc/wire.rs`、`src/flow/mod.rs`、`src/worker.rs` | 已在生产路径稳定运行 |
 | eBPF 预过滤 | `src/ebpf/flow_filter.bpf.c`、`src/ebpf/mod.rs` | 代码完整，默认未挂载；挂载失败自动回退 |
-| ColumnBatch 列式 IPC | `src/ipc/wire.rs` | frame 类型与 header 定义就位 |
+| ColumnBatch 列式 IPC | `src/ipc/wire.rs` | frame 类型与 header 定义就位，生产路径仍走单帧 SPSC ring |
 
-### 待 M2
+### 待后续演进
 
 | 项 | 文件 |
 |---|---|
-| AF_XDP 后端切主路径 | `src/source/mod.rs`（已抽象）、`src/xdp/`（占位） |
 | eBPF socket trace 做 PID 归属 | `src/ebpf/mod.rs`（已有预过滤，待扩展 socket trace） |
 | 控制 socket（运行时 reload） | `src/main.rs::control_socket` |
-| BPF filter 编译 | parser/ |
+| BPF filter 编译下推 | `src/parser/` |
 
 ## 编译与运行
 
@@ -172,15 +174,15 @@ Agent 端 `DecodeFlowSnapshot` 按 `FrameHeader.Version` 兼容解析 v1–v5。
 | **M1** ✅ | AF_PACKET v3 + mmap + 多核 fanout + SHM IPC + nDPI | 10 Gbps 稳定 |
 | **M1.5** ✅ | Wire v4（L2 字段）、全流量 PCAP 存储 + .idx 索引 | 10 Gbps + 全量取证 |
 | **Deep Opt P1–P5** ✅ | Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch | 10 Gbps 优化 |
-| M2 | AF_XDP 后端可选；eBPF socket trace 做 PID 归属；启用 ColumnBatch | 10 Gbps + 更少 CPU |
-| M3 | SIMD 解析 + cache-line 优化 | 单机峰值 25 Gbps |
+| **AF_XDP** ✅ | AF_XDP 零拷贝后端切主路径（默认），AF_PACKET 自动降级 | 10 Gbps + 更少 CPU |
+| 后续 | eBPF socket trace 做 PID 归属；启用 ColumnBatch；SIMD 解析 + cache-line 优化 | 单机峰值 25 Gbps |
 
-更高速率：见 `docs/ROADMAP.md` 多探针横向扩展方案。
+更高速率：见 [路线图](../roadmap.md) 多探针横向扩展方案。
 
 ## 参考
 
 - Linux: [`Documentation/networking/packet_mmap.rst`](https://www.kernel.org/doc/html/latest/networking/packet_mmap.html)
 - Suricata af-packet runmode（同款方案的 10 年生产验证）
-- aya（M2 eBPF 后端）：https://aya-rs.dev/
-- AF_XDP（M2）：https://www.kernel.org/doc/html/latest/networking/af_xdp.html
-- 架构文档：`../../docs/ARCHITECTURE.md`
+- aya（eBPF 后端）：https://aya-rs.dev/
+- AF_XDP：https://www.kernel.org/doc/html/latest/networking/af_xdp.html
+- 架构文档：[整体架构](overview.md)

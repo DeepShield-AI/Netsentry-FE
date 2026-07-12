@@ -41,14 +41,14 @@ impl XdpLoader {
     ///
     /// After this returns, AF_XDP sockets can be registered via
     /// `register_xsk()` and will start receiving packets.
-    pub fn attach(iface: &str) -> Result<Self> {
+    pub fn attach(iface: &str, pass_ports: &[u16]) -> Result<Self> {
         let ifindex = iface_to_index(iface)?;
 
         // 1. Create the XSKMAP
         let map_fd = create_xskmap(MAX_QUEUES)?;
 
         // 2. Load the XDP program with the map fd wired in
-        let prog_fd = load_xdp_redirect_prog(map_fd.as_raw_fd())?;
+        let prog_fd = load_xdp_redirect_prog(map_fd.as_raw_fd(), pass_ports)?;
 
         // 3. Attach to the NIC using netlink XDP_FLAGS_SKB_MODE
         //    (works on all drivers; zero-copy still works via XSK bind flags)
@@ -57,7 +57,8 @@ impl XdpLoader {
         tracing::info!(
             iface = iface,
             ifindex = ifindex,
-            "XDP redirect program attached"
+            pass_ports = ?pass_ports,
+            "XDP redirect program attached (whitelisted ports stay on kernel stack)"
         );
 
         Ok(Self {
@@ -181,61 +182,115 @@ fn create_xskmap(max_entries: u32) -> Result<OwnedFd> {
 
 // ─── XDP program loading ────────────────────────────────────────────────────
 
-/// Minimal XDP program bytecode that does:
-///   r2 = map_fd (XSKMAP)
-///   r3 = XDP_PASS (2)
-///   r1 = ctx->rx_queue_index
-///   call bpf_redirect_map
-///   exit
+/// XDP program bytecode generator with a "management traffic whitelist".
 ///
-/// This is a pre-assembled BPF bytecode so we don't need clang at runtime.
-fn load_xdp_redirect_prog(map_fd: RawFd) -> Result<OwnedFd> {
-    // BPF instructions (struct bpf_insn = 8 bytes each):
-    // The program:
-    //   0: r6 = r1                            // save ctx
-    //   1: r1 = *(u32 *)(r6 + 16)            // r1 = ctx->rx_queue_index (offset 16)
-    //   2: *(u32 *)(r10 - 4) = r1            // store queue_id on stack
-    //   3: r2 = r10                           // r2 = fp
-    //   4: r2 += -4                           // r2 = &queue_id
-    //   5: r1 = map_fd ll                     // r1 = XSKMAP fd (LD_IMM64, 2 insns)
-    //   6: (second half of LD_IMM64)
-    //   7: r3 = 2                             // r3 = XDP_PASS (fallback)
-    //   8: call 51                            // bpf_redirect_map(map, key, flags)
-    //   9: exit
-    //
-    // Actually, bpf_redirect_map signature is:
-    //   long bpf_redirect_map(struct bpf_map *map, u32 key, u64 flags)
-    // But from BPF program perspective:
-    //   r1 = map fd (via LD_IMM64 with src_reg=1 for map_fd pseudo)
-    //   r2 = key (u32, the queue index)
-    //   r3 = flags (XDP_PASS = 2 as fallback)
-    //
-    // Simpler approach: load ctx->rx_queue_index into r2, map into r1, flags into r3
-    //
-    // Let me use the correct BPF assembly:
-    //   0: r6 = r1                   // BPF_MOV64_REG(R6, R1)
-    //   1: r2 = *(u32*)(r6 + 16)    // BPF_LDX_MEM(W, R2, R6, 16) - rx_queue_index
-    //   2: r1 = map_fd ll            // BPF_LD_MAP_FD(R1, map_fd) - 2 insns
-    //   3: (continuation)
-    //   4: r3 = 2                    // BPF_MOV64_IMM(R3, XDP_PASS)
-    //   5: call 51                   // BPF_CALL(bpf_redirect_map)
-    //   6: exit                      // BPF_EXIT
+/// Program logic (packets are consumed by AF_XDP redirect, so anything
+/// the host itself needs MUST be XDP_PASS'ed to stay reachable):
+///
+///   - non-IPv4 (ARP, IPv6, VLAN...)          → XDP_PASS
+///   - IPv4 ICMP (ping)                        → XDP_PASS
+///   - IPv4 TCP/UDP src/dst port in whitelist  → XDP_PASS  (SSH, DNS, DHCP...)
+///   - malformed / truncated headers           → XDP_PASS  (stack drops them)
+///   - everything else                         → bpf_redirect_map(XSKMAP, rx_queue)
+///                                               (fallback XDP_PASS if queue not in map)
+///
+/// This is assembled at runtime so the whitelist is configurable without clang.
+fn load_xdp_redirect_prog(map_fd: RawFd, pass_ports: &[u16]) -> Result<OwnedFd> {
+    // dst_src encoding: (src << 4) | dst
+    let mut insns: Vec<BpfInsn> = Vec::new();
+    let mut jmp_to_pass: Vec<usize> = Vec::new(); // insn indexes needing off → PASS
+    let mut jmp_to_redir: Vec<usize> = Vec::new(); // insn indexes needing off → REDIRECT
 
-    let insns: Vec<BpfInsn> = vec![
-        // r6 = r1 (save ctx pointer)
-        BpfInsn { code: 0xbf, dst_src: 0x16, off: 0, imm: 0 },
-        // r2 = *(u32 *)(r6 + 16)  -- ctx->rx_queue_index (dst=2, src=6)
-        BpfInsn { code: 0x61, dst_src: 0x62, off: 16, imm: 0 },
-        // r1 = map_fd (LD_IMM64 with src=1 for map_fd pseudo)
-        BpfInsn { code: 0x18, dst_src: 0x11, off: 0, imm: map_fd as i32 },
-        BpfInsn { code: 0x00, dst_src: 0x00, off: 0, imm: 0 }, // 2nd half of LD_IMM64
-        // r3 = 2 (XDP_PASS as fallback)
-        BpfInsn { code: 0xb7, dst_src: 0x03, off: 0, imm: 2 },
-        // call bpf_redirect_map (helper #51)
-        BpfInsn { code: 0x85, dst_src: 0x00, off: 0, imm: 51 },
-        // exit
-        BpfInsn { code: 0x95, dst_src: 0x00, off: 0, imm: 0 },
-    ];
+    // ── prologue: r6=ctx, r2=data, r3=data_end ──────────────────────────
+    // r6 = r1
+    insns.push(BpfInsn { code: 0xbf, dst_src: 0x16, off: 0, imm: 0 });
+    // r2 = *(u32 *)(r6 + 0)   -- ctx->data
+    insns.push(BpfInsn { code: 0x61, dst_src: 0x62, off: 0, imm: 0 });
+    // r3 = *(u32 *)(r6 + 4)   -- ctx->data_end
+    insns.push(BpfInsn { code: 0x61, dst_src: 0x63, off: 4, imm: 0 });
+
+    // ── bounds: need eth(14) + min IPv4(20) = 34 bytes ──────────────────
+    // r4 = r2 ; r4 += 34 ; if r4 > r3 goto PASS
+    insns.push(BpfInsn { code: 0xbf, dst_src: 0x24, off: 0, imm: 0 });
+    insns.push(BpfInsn { code: 0x07, dst_src: 0x04, off: 0, imm: 34 });
+    jmp_to_pass.push(insns.len());
+    insns.push(BpfInsn { code: 0x2d, dst_src: 0x34, off: 0, imm: 0 }); // JGT r4,r3
+
+    // ── ethertype must be IPv4 (0x0800 BE = 0x0008 LE load) ─────────────
+    // r5 = *(u16 *)(r2 + 12) ; if r5 != 0x0008 goto PASS
+    insns.push(BpfInsn { code: 0x69, dst_src: 0x25, off: 12, imm: 0 });
+    jmp_to_pass.push(insns.len());
+    insns.push(BpfInsn { code: 0x55, dst_src: 0x05, off: 0, imm: 0x0008 });
+
+    // ── IP protocol: ICMP → PASS; TCP/UDP → port check; other → REDIRECT ─
+    // r5 = *(u8 *)(r2 + 23)
+    insns.push(BpfInsn { code: 0x71, dst_src: 0x25, off: 23, imm: 0 });
+    // if r5 == 1 (ICMP) goto PASS
+    jmp_to_pass.push(insns.len());
+    insns.push(BpfInsn { code: 0x15, dst_src: 0x05, off: 0, imm: 1 });
+    // if r5 == 6 (TCP) skip next insn
+    insns.push(BpfInsn { code: 0x15, dst_src: 0x05, off: 1, imm: 6 });
+    // if r5 != 17 (UDP) goto REDIRECT
+    jmp_to_redir.push(insns.len());
+    insns.push(BpfInsn { code: 0x55, dst_src: 0x05, off: 0, imm: 17 });
+
+    // ── compute L4 offset: r7 = data + 14 + IHL*4 ────────────────────────
+    // r0 = *(u8 *)(r2 + 14) ; r0 &= 0x0f ; r0 <<= 2
+    insns.push(BpfInsn { code: 0x71, dst_src: 0x20, off: 14, imm: 0 });
+    insns.push(BpfInsn { code: 0x57, dst_src: 0x00, off: 0, imm: 0x0f });
+    insns.push(BpfInsn { code: 0x67, dst_src: 0x00, off: 0, imm: 2 });
+    // if r0 < 20 goto PASS (malformed IHL)
+    jmp_to_pass.push(insns.len());
+    insns.push(BpfInsn { code: 0xa5, dst_src: 0x00, off: 0, imm: 20 }); // JLT imm
+    // r7 = r2 ; r7 += 14 ; r7 += r0
+    insns.push(BpfInsn { code: 0xbf, dst_src: 0x27, off: 0, imm: 0 });
+    insns.push(BpfInsn { code: 0x07, dst_src: 0x07, off: 0, imm: 14 });
+    insns.push(BpfInsn { code: 0x0f, dst_src: 0x07, off: 0, imm: 0 }); // r7 += r0
+    // bounds: r4 = r7 ; r4 += 4 ; if r4 > r3 goto PASS
+    insns.push(BpfInsn { code: 0xbf, dst_src: 0x74, off: 0, imm: 0 });
+    insns.push(BpfInsn { code: 0x07, dst_src: 0x04, off: 0, imm: 4 });
+    jmp_to_pass.push(insns.len());
+    insns.push(BpfInsn { code: 0x2d, dst_src: 0x34, off: 0, imm: 0 });
+
+    // ── port whitelist: sport (r5) / dport (r8) vs each pass port ───────
+    // r5 = *(u16 *)(r7 + 0) ; r8 = *(u16 *)(r7 + 2)
+    insns.push(BpfInsn { code: 0x69, dst_src: 0x75, off: 0, imm: 0 });
+    insns.push(BpfInsn { code: 0x69, dst_src: 0x78, off: 2, imm: 0 });
+    for &port in pass_ports {
+        let be = u32::from(port.to_be()) as i32; // network byte order as LE u16 load
+        jmp_to_pass.push(insns.len());
+        insns.push(BpfInsn { code: 0x15, dst_src: 0x05, off: 0, imm: be }); // sport
+        jmp_to_pass.push(insns.len());
+        insns.push(BpfInsn { code: 0x15, dst_src: 0x08, off: 0, imm: be }); // dport
+    }
+
+    // ── REDIRECT block ───────────────────────────────────────────────────
+    let redirect_idx = insns.len();
+    // r2 = *(u32 *)(r6 + 16)  -- ctx->rx_queue_index
+    insns.push(BpfInsn { code: 0x61, dst_src: 0x62, off: 16, imm: 0 });
+    // r1 = map_fd (LD_IMM64 with src=1 for map_fd pseudo)
+    insns.push(BpfInsn { code: 0x18, dst_src: 0x11, off: 0, imm: map_fd as i32 });
+    insns.push(BpfInsn { code: 0x00, dst_src: 0x00, off: 0, imm: 0 });
+    // r3 = 2 (XDP_PASS as fallback)
+    insns.push(BpfInsn { code: 0xb7, dst_src: 0x03, off: 0, imm: 2 });
+    // call bpf_redirect_map (helper #51)
+    insns.push(BpfInsn { code: 0x85, dst_src: 0x00, off: 0, imm: 51 });
+    // exit
+    insns.push(BpfInsn { code: 0x95, dst_src: 0x00, off: 0, imm: 0 });
+
+    // ── PASS block ───────────────────────────────────────────────────────
+    let pass_idx = insns.len();
+    // r0 = 2 (XDP_PASS) ; exit
+    insns.push(BpfInsn { code: 0xb7, dst_src: 0x00, off: 0, imm: 2 });
+    insns.push(BpfInsn { code: 0x95, dst_src: 0x00, off: 0, imm: 0 });
+
+    // ── patch forward-jump offsets (off = target - insn - 1) ────────────
+    for i in jmp_to_pass {
+        insns[i].off = (pass_idx - i - 1) as i16;
+    }
+    for i in jmp_to_redir {
+        insns[i].off = (redirect_idx - i - 1) as i16;
+    }
 
     let license = b"GPL\0";
 
@@ -519,6 +574,7 @@ fn netlink_attach_xdp_fd(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     const NLM_F_ACK: u16 = 4;
     const IFLA_XDP: u16 = 43;
     const IFLA_XDP_FD: u16 = 1;
+    const IFLA_XDP_FLAGS: u16 = 3;
 
     let mut buf = vec![0u8; 128];
     let mut offset = 0usize;
@@ -547,6 +603,12 @@ fn netlink_attach_xdp_fd(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     put_u16(&mut buf, &mut offset, IFLA_XDP_FD);
     put_i32(&mut buf, &mut offset, prog_fd as i32);
 
+    // IFLA_XDP_FLAGS: must specify SKB mode so the kernel removes the
+    // xdpgeneric program we attached (without it, detach is a no-op).
+    put_u16(&mut buf, &mut offset, 8);
+    put_u16(&mut buf, &mut offset, IFLA_XDP_FLAGS);
+    put_u32(&mut buf, &mut offset, XDP_FLAGS_SKB_MODE);
+
     let nest_len = (offset - nest_start) as u16;
     buf[nest_start] = (nest_len & 0xff) as u8;
     buf[nest_start + 1] = (nest_len >> 8) as u8;
@@ -554,13 +616,25 @@ fn netlink_attach_xdp_fd(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     let nlmsg_len = offset as u32;
     buf[0..4].copy_from_slice(&nlmsg_len.to_ne_bytes());
 
-    unsafe {
-        libc::send(nl.as_raw_fd(), buf.as_ptr() as *const _, offset, 0);
+    let sent = unsafe {
+        libc::send(nl.as_raw_fd(), buf.as_ptr() as *const _, offset, 0)
+    };
+    if sent < 0 {
+        return Err(Error::Io(std::io::Error::last_os_error()));
     }
 
-    // Read ACK (best-effort for detach)
+    // Read ACK and surface any error (so callers know detach failed)
     let mut rbuf = [0u8; 128];
-    unsafe { libc::recv(nl.as_raw_fd(), rbuf.as_mut_ptr() as *mut _, rbuf.len(), 0); }
+    let n = unsafe { libc::recv(nl.as_raw_fd(), rbuf.as_mut_ptr() as *mut _, rbuf.len(), 0) };
+    if n >= 20 {
+        let msg_type = u16::from_ne_bytes([rbuf[4], rbuf[5]]);
+        if msg_type == 2 {
+            let err_code = i32::from_ne_bytes([rbuf[16], rbuf[17], rbuf[18], rbuf[19]]);
+            if err_code != 0 {
+                return Err(Error::Io(std::io::Error::from_raw_os_error(-err_code)));
+            }
+        }
+    }
 
     Ok(())
 }

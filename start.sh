@@ -144,6 +144,9 @@ cleanup() {
     [ -n "$CAPTURE_PID"  ] && kill -KILL "$CAPTURE_PID"  2>/dev/null || true
     [ -n "$AGENT_PID"    ] && kill -KILL "$AGENT_PID"    2>/dev/null || true
     [ -n "$WATCHDOG_PID" ] && kill -KILL "$WATCHDOG_PID" 2>/dev/null || true
+    # 安全网: 若 capture 被 SIGKILL, 其 Rust Drop 未执行, 这里兜底摘除 XDP 程序
+    ip link set dev "$IFACE" xdpgeneric off 2>/dev/null || true
+    ip link set dev "$IFACE" xdp off 2>/dev/null || true
     echo "✓ 已退出。日志：$LOG_TODAY/"
 }
 trap cleanup EXIT INT TERM
@@ -166,6 +169,11 @@ pkill -9 -f 'netsentry-capture'     2>/dev/null || true
 pkill -9 -f 'NetSentry/.run/agent'  2>/dev/null || true
 pkill -9 -f 'NetSentry/.run/watchdog' 2>/dev/null || true
 sleep 0.2
+
+# 摘除上一实例可能残留的 XDP 程序 (若上次被 SIGKILL, Rust Drop 未执行)。
+# 残留 XDP + 空 XSKMAP 会 fallback XDP_PASS 不会断网, 但清理后可干净重挂。
+ip link set dev "$IFACE" xdpgeneric off 2>/dev/null || true
+ip link set dev "$IFACE" xdp off 2>/dev/null || true
 
 # 强制释放监听端口（防止旧实例仍占用 → bind: address already in use）
 _PORT="${LISTEN##*:}"
@@ -262,20 +270,41 @@ BACKPRESSURE="$(_yaml_get "$CONFIG" '^  ipc_backpressure_threshold:')"
 MAX_RESTARTS="$(_yaml_get "$CONFIG" '^  max_worker_restarts:')"
 CAPTURE_MODE="$(_yaml_get "$CONFIG" '^  capture_mode:')"
 XDP_ZERO_COPY="$(_yaml_get "$CONFIG" '^  xdp_zero_copy:')"
-CAPTURE_MODE="${CAPTURE_MODE:-af_xdp}"
+XDP_PASS_PORTS="$(_yaml_get "$CONFIG" '^  xdp_pass_ports:')"
+CAPTURE_MODE="${CAPTURE_MODE:-af_packet}"
+
+# AF_XDP 白名单端口: 这些端口走内核协议栈保证主机可达 (代价: 不被抓取)
+# 默认覆盖 SSH/DNS/DHCP/HTTP/NTP/HTTPS + dashboard + watchdog 管理端口
+UI_PORT="${LISTEN##*:}"
+WD_PORT="${WATCHDOG_LISTEN##*:}"
+if [[ -z "$XDP_PASS_PORTS" ]]; then
+    XDP_PASS_PORTS="[22, 53, 67, 68, 80, 123, 443, ${UI_PORT:-7080}, ${WD_PORT:-7090}]"
+elif [[ "$XDP_PASS_PORTS" != \[* ]]; then
+    XDP_PASS_PORTS="[${XDP_PASS_PORTS}]"
+fi
 
 # ─── 检测高速模式 (AF_XDP) 环境支持 ─────────────────────────────────────
 if [[ "$CAPTURE_MODE" == "af_xdp" ]]; then
     XDP_OK=true
 
+    # 0) 提示: AF_XDP 重定向会把数据包从内核协议栈"劫走"。
+    #    BPF 程序内置管理流量白名单 (ARP/ICMP/SSH/DNS/... 走 XDP_PASS) 保证主机可达,
+    #    白名单端口的流量不会被抓取 (盲区)。专用抓包网卡(镜像口)无此顾虑。
+    DEFAULT_IFACE="$(ip route show default 2>/dev/null | grep -oP 'dev \K\S+' | head -1)"
+    if [[ -n "$DEFAULT_IFACE" && "$IFACE" == "$DEFAULT_IFACE" ]]; then
+        echo "ℹ  抓包网卡 $IFACE 是管理网卡：白名单端口 (SSH/DNS/HTTP...) 走内核协议栈，不参与抓包"
+    fi
+
     # 1) 检查内核是否编译了 CONFIG_XDP_SOCKETS
-    if grep -qs '^CONFIG_XDP_SOCKETS=y' "/boot/config-$(uname -r)" 2>/dev/null; then
-        : # OK
-    elif zcat /proc/config.gz 2>/dev/null | grep -qs '^CONFIG_XDP_SOCKETS=y'; then
-        : # OK
-    else
-        echo "⚠  内核未启用 CONFIG_XDP_SOCKETS，降级为普通模式 (AF_PACKET)"
-        XDP_OK=false
+    if $XDP_OK; then
+        if grep -qs '^CONFIG_XDP_SOCKETS=y' "/boot/config-$(uname -r)" 2>/dev/null; then
+            : # OK
+        elif zcat /proc/config.gz 2>/dev/null | grep -qs '^CONFIG_XDP_SOCKETS=y'; then
+            : # OK
+        else
+            echo "⚠  内核未启用 CONFIG_XDP_SOCKETS，降级为普通模式 (AF_PACKET)"
+            XDP_OK=false
+        fi
     fi
 
     # 2) 检查内核版本 >= 5.4 (AF_XDP mmap offsets v2)
@@ -305,6 +334,12 @@ if [[ "$CAPTURE_MODE" == "af_xdp" ]]; then
     fi
 fi
 
+# 普通模式下清理可能残留的 XDP 程序 (防止其继续劫持数据包)
+if [[ "$CAPTURE_MODE" == "af_packet" ]]; then
+    ip link set dev "$IFACE" xdpgeneric off 2>/dev/null || true
+    ip link set dev "$IFACE" xdp off 2>/dev/null || true
+fi
+
 cat > "$CAP_CFG" <<EOF
 [capture]
 iface = "$IFACE"
@@ -317,6 +352,7 @@ snaplen = ${CAP_SNAPLEN:-256}
 workers = $(if [[ "${WORKERS:-auto}" == \[* ]]; then echo "${WORKERS}"; else echo "\"${WORKERS:-auto}\""; fi)
 mode = "${CAPTURE_MODE}"
 xdp_zero_copy = ${XDP_ZERO_COPY:-true}
+xdp_pass_ports = ${XDP_PASS_PORTS}
 ipc_backpressure_threshold = ${BACKPRESSURE:-10000}
 max_worker_restarts = ${MAX_RESTARTS:-5}
 

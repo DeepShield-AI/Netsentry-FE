@@ -66,7 +66,7 @@ async fn main() -> Result<()> {
 
     // ─── AF_XDP: load XDP redirect program if mode=af_xdp ─────────────────
     let _xdp_loader: Option<XdpLoader> = if cfg.capture.mode == "af_xdp" {
-        match XdpLoader::attach(&cfg.capture.iface) {
+        match XdpLoader::attach(&cfg.capture.iface, &cfg.capture.xdp_pass_ports) {
             Ok(loader) => Some(loader),
             Err(e) => {
                 tracing::warn!(

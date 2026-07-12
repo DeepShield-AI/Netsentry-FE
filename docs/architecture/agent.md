@@ -2,7 +2,7 @@
 
 **Go 主体进程**，运行在每个探针节点。承担除高速抓包外的所有工作。
 
-> 状态：截至 2026-07-08，已完成 capture/agent 深度优化 Phase 1–6。Agent 热路径采用 **Shared-Nothing per-pump pipeline**、**WAL Tiered Store**、**SHM ring 自动恢复**，并兼容消费 Rust capture 发送的 Wire v5 FlowSnapshot。
+> 状态：截至 2026-07-10，已完成 capture/agent 深度优化 Phase 1–5（Phase 6 Agent-Embedded Capture 已评估后移除）。Agent 热路径采用 **Shared-Nothing per-pump pipeline**、**WAL Tiered Store**、**SHM ring 自动恢复**，并兼容消费 Rust capture 发送的 Wire v5 FlowSnapshot。
 
 ## 职责（当前已实现）
 
@@ -10,8 +10,11 @@
 - L7 协议解析（DNS / HTTP / TLS / HTTP2 / QUIC / SSH / Syslog / NetBIOS 元数据等）+ TCP 流重组 + 会话关联；Wire v5 使 `parse_level: 0` 仍可获得 JA3/JA3S/DNS answers/HTTP method/status/TLS cert 等安全字段
 - 告警引擎（内存索引 + 限流器）、时间窗异常检测（端口扫描 + 流量基线 spike）、威胁情报匹配
 - **因果链分析**：攻击链路自动关联，R1-R8 规则引擎（DNS→连接/TLS→HTTP/重定向/CNAME链/下载→外联/序列分析）（`internal/causal/`）
-- **ML 推理**：流特征异常检测，gRPC client（`internal/ml/`）
-- **JA3/JA4 TLS 指纹**：TLS Client Hello 指纹提取（`internal/intel/ja3/`）
+- **ML 推理**：流特征异常检测，**HTTP/JSON REST client**（`internal/ml/`，`POST /v1/infer` → netsentry-ml FastAPI + ONNX Runtime；nil-safe，默认 `ml.enabled: false`）
+- **VPN / 代理检测**：基于 nDPI 分类与端口/行为启发（`internal/vpndetect/`，`/api/vpn/*`）
+- **流量统计聚合**：Top talkers / 带宽 / 协议质量（PQ）/ 安全分析（`internal/trafficstats/`，`/traffic/*`）
+- **JA3/JA4 TLS 指纹**：TLS Client Hello 指纹提取（`internal/intel/`）
+- **Suricata IDS**：托管子进程（独立 AF_PACKET cluster 99），eve.json 告警入库（`internal/suricata/`，`/suricata/status`）
 - **Shared-Nothing Pipeline**：每个 SHM pump 拥有独立的 `IsolatedHandler`，本地缓冲 flow 快照后批量 flush，消除跨 pump 的锁竞争
 - **WAL Tiered Store**：mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse，ClickHouse 不可用时本地降级
 - **Uplink 上传**：WAL 断线重传 + 配置同步 + tee store（`internal/uplink/`）
@@ -46,25 +49,54 @@ curl http://localhost:7080/stats
 读取统一配置文件 `config/config.yaml`（自动识别格式，亦兼容旧 agent.yaml）。
 所有参数均从配置文件加载，CLI flag 可覆盖运行期参数。
 
-## HTTP API（节选）
+## HTTP API（实际路由，按功能分组）
+
+路由在 `cmd/agent/main.go` 的 `http.NewServeMux()` 上注册（含 `registerZeekHandlers` 等分组）：
 
 ```
-/health /version /stats
-/recent/{dns,http,icmp,tls,ssh,syslog,netbios,alerts,flows,l2events,dns_transactions,http_transactions}
-/history/{dns,http,tls,icmp,ssh,syslog,netbios,alerts,flows,hunt,dns_transactions,http_transactions,l2*}
-/insights/transactions  /store/stats  /ndpi  /ndpi/named  /alert/limiter
-/pcap/{stats,files,extract,session,sessions}      # 全流量取证
-/pcap/session/:id                                  # 按 ID 提取 PCAP 会话
-/zeek/{conn,dns,http,ssl,files,stats}             # Zeek 协议分析结果查询
-/ops/{health,database,storage}                    # 运维管理（探针健康/数据库/存储）
-/api/config                                       # 配置读取 / 下发
-/api/causal/chains                                # 因果链分析
-/api/alert/rules                                  # 告警规则管理
-/api/chat                                         # NetSentry 哨兵 (LLM Function Calling, 16 工具)
-/api/chat/history                                  # 多会话聊天历史管理
-/api/chat/audit                                    # Token 用量审计（按用户/API Key）
-/api/chat/pricing                                  # Token 定价信息
-/ui/                                              # 内置仪表盘（需 --ui-dir）
+# 基础 / 实时
+/health  /version  /stats  /system-info  /api-docs
+/recent/{dns,http,tls,alerts,flows,l2events,dns_transactions,http_transactions,
+         http_stats,smtp,ftp,telnet,db,auth,ssh}
+/ndpi  /ndpi/named
+
+# 历史查询（ClickHouse；不可用时返回 503 {disabled:true}）
+/history/{flows,hunt,flow-features,tls,ssh,alerts,traffic,
+          dns_transactions,http_transactions,http_stats,
+          l2frames,l2stats,l2timeseries,l2conversations}
+/insights/{transactions,overview}  /store/stats
+
+# 流量统计 / 协议质量 (PQ) / 安全分析
+/traffic/{top-domains,top-apps,top-connections,online-users,bandwidth,
+          bandwidth-by-category,key-protocols,pq-overview,pq-diagnosis,
+          pq-sessions,pq-app-latency,pq-retransmission,cert-analysis,
+          passive-domains,cross-border,dns-tunnel,ip-profile,domain-profile}
+/intel/hits                                        # 情报富化命中（server 端查询，Token 计费）
+/api/vpn/{detections,stats}   /api/ip/lookup
+
+# 全流量 PCAP 取证
+/pcap/{stats,files,extract,session,sessions,manifest,session-index,
+       segment-extract,session-by-id,session-federated}   # 含多机联邦提取
+
+# 威胁分析
+/alert/{limiter,rules}   /causal/{chain,patterns,match}   /suricata/status
+/zeek/{conn,dns,http,ssl,files,stats}              # Zeek 离线分析结果
+
+# NetSentry 网络智能哨兵（LLM Function Calling, 16 工具）
+/api/chat  /api/chat/{history,audit,pricing}
+
+# 配置 / 运维 / DeepShield Uplink
+/api/config  /api/config/yaml
+/api/uplink/{status,connect,disconnect}
+/api/config/sync/{status,trigger}   /api/query      # 配置同步 + 反向拉取
+/ops/{health,health/history,database,storage}
+/storage/overview  /network/interfaces  /system/check  /system/logs
+/debug/{packet-drops,softnet}
+
+# NetVisor 控制器反向代理 + 内置仪表盘 / 文档站
+/api/nv/*    # 转发到 NetVisor controller
+/ui/         # 内置 Vue 仪表盘（需 --ui-dir）
+/site/       # MkDocs 文档站（存在时）
 ```
 
 ## 包结构（`internal/`，均已实现）
@@ -82,16 +114,21 @@ internal/
   pipeline/       捕获→解析→入库 主流水线（bounded chan + worker pool + IsolatedHandler 本地缓冲）
   alert/          告警引擎 + 限流 + rule_store (SQLite 持久化)
   anomaly/        时间窗异常检测（端口扫描探测 + 流量基线 spike）
-  intel/          威胁情报匹配 + JA3/JA4 TLS 指纹
+  intel/          威胁情报匹配 + JA3/JA4 TLS 指纹 + nDPI 协议名映射
+  feature/        流特征提取（与 flowfeat 配合）
   causal/         因果链分析（linker + pattern + query + helpers）
-  ml/             ML 推理 client + worker（gRPC）
+  vpndetect/      VPN / 代理隧道检测（/api/vpn/*）
+  trafficstats/   流量统计聚合（Top talkers / 带宽 / PQ 协议质量 / 安全分析）
+  suricata/       Suricata IDS 托管子进程（eve.json 入库 + 规则更新）
+  ml/             ML 推理 client + worker（**HTTP/JSON REST**，POST /v1/infer）
   manifest/       PCAP 段索引 manifest（SQLite store + scanner）
+  pcapfederation/ 多机 PCAP 联邦提取（协调节点扇出到对等探针）
   store/          ClickHouse 写入 / 批量 / 查询 / 历史 / janitor（+ Noop 降级 + WAL Tiered Store）
-  uplink/         探针 → DeepShield 大模型（WAL + tee store + config sync + heartbeat）
+  uplink/         探针 → DeepShield 大模型（WAL + tee store + config sync + heartbeat + pull query）
   zeek/           Zeek 批处理调度 + JSON 日志解析 + ClickHouse 入库
   cache/          内存环形缓冲（recent/* 数据源）
   api/            HTTP/对外接口辅助
-  manager/        与 Manager 通信占位（🚧 M2）
+  manager/        与 Manager 通信占位（🚧 M2，gRPC）
 pkg/
   model/          公共数据类型
   bytesize/       字节大小解析
@@ -142,4 +179,4 @@ Agent 热路径已全面优化，消除了 gopacket 和所有中间分配：
 
 ## 路线图
 
-参见仓库根 `../../docs/ROADMAP.md`、`../../docs/ARCHITECTURE.md`。
+参见 [路线图](../roadmap.md)、[整体架构](overview.md)。
