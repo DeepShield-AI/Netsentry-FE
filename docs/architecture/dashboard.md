@@ -14,32 +14,35 @@ Hash-routed (`createWebHashHistory`), lazy-loaded. Current nav:
 
 | Route                     | Purpose                                                          |
 | ------------------------- | ---------------------------------------------------------------- |
-| `/`                       | 系统总览 — KPI cards, traffic trend, protocol breakdown          |
-| `/protocol/{link,network,transport,application}` | 协议解析 — L2 / L3 / L4 / L7 分层视图     |
-| `/tx/{dns,http,https,ssh,mail,database}` | 事务查看 — per-protocol transaction tables        |
+| `/`                       | 重定向 → `/nv/traffic-overview`                                  |
+| `/nv/pq-layer-stats`      | 分层统计 — L2/L3/L4/L7 分层视图（`?layer=` 参数切换 tab）        |
 | `/vpn`                    | VPN 检测                                                         |
-| `/traffic`                | 全流量分析 — recent sessions                                     |
+| `/traffic`                | 会话分析 — recent sessions                                       |
 | `/traffic/forensics`      | 取证检索 — 全流量 PCAP hunt + storage                            |
+| `/traffic/flow-features`  | 流特征 · lzprobe — ML 特征向量查看                               |
 | `/traffic/zeek`           | Zeek 协议分析 — 总览 + conn/dns/http/ssl/files 子页面             |
-| `/app/{file-transfer,video,chat}` | 应用识别 — 文件传输 / 视频 / 聊天                         |
+| `/app/cat/:catKey`        | 应用分析 — streaming / social / email / file_transfer / web / game / cloud / finance |
 | `/alerts`                 | 威胁告警                                                         |
+| `/causal`                 | 因果链分析                                                        |
 | `/status`                 | 系统状态                                                         |
-| `/config`                 | 系统配置（读写 `config/config.yaml`，`POST /api/config` 下发后自动重启） |
-| `/ops/health`             | 运维管理 — 探针健康（CPU/内存/磁盘/网卡/进程状态/ClickHouse 状态） |
+| `/ops/uplink`             | 运维管理 — Server 对接（DeepShield uplink 状态）                 |
 | `/ops/database`           | 运维管理 — 数据库健康（ClickHouse 连通性/版本/表大小）           |
 | `/ops/storage`            | 运维管理 — 全流量存储状态（PCAP 磁盘用量/段文件数）             |
-| `/nv/*`                   | NetVisor 原生集成 — 80 个页面（详见下方）                         |
+| `/ops/token-usage`        | 运维管理 — AI Token 用量统计                                     |
+| `/chat`                   | AI 分析助手 — LLM Function Calling（SSE 流式输出）               |
+| `/config`                 | 系统配置（读写 `config/config.yaml`，`POST /api/config` 下发后自动重启） |
+| `/nv/*`                   | NetVisor 原生集成 — 81 个页面（详见下方）                         |
 
-> 旧路由 `/sessions`、`/transactions` 已重定向到新结构。
+> 旧路由 `/sessions`、`/transactions`、`/protocol/*`、`/tx/*`、`/app/{file-transfer,video,chat}` 已重定向到新结构。
 
 ### NetVisor 原生页面 (`/nv/*`)
 
 原 NetVisor 控制器的全部仪表盘页面已迁移为原生 Vue 组件，**不再使用 iframe 嵌入**，
-不依赖 NetVisor 控制器进程。所有 80 个页面通过 Vue Router 懒加载：
+不依赖 NetVisor 控制器进程。所有 81 个页面通过 Vue Router 懒加载：
 
 | 分类 | 路由前缀 | 页面数 | 数据来源 |
 |------|----------|--------|----------|
-| 系统概况 | `/nv/traffic-overview` 等 | 6 | `/api/nv/*` 代理 + `/ndpi/named` |
+| 系统概况 | `/nv/traffic-overview` 等 | 7 | `/api/nv/*` 代理 + `/ndpi/named` |
 | 应用分析 | `/nv/app-analysis` | 1 | `/ndpi/named`（nDPI 协议分布） |
 | 安全态势 | `/nv/threat-intel` 等 | 8 | `/api/nv/api/threat-intel/*` + demo |
 | 行为审计 | `/nv/http-audit` 等 | 9 | ECharts 趋势图（demo 数据） |
@@ -139,17 +142,21 @@ src/
 │   ├── OverviewView.vue        系统总览
 │   ├── protocol/*.vue          协议解析（链路/网络/传输/应用）
 │   ├── tx/*.vue                事务（DNS/HTTP/HTTPS/SSH/邮件/数据库）
-│   ├── app/*.vue               应用识别（文件/视频/聊天）
-│   ├── SessionsView.vue        全流量分析
+│   ├── app/AppObserveView.vue  应用分析（/app/cat/:catKey）
+│   ├── SessionsView.vue        会话分析
 │   ├── ForensicsView.vue       取证检索（PCAP hunt + storage）
+│   ├── FlowFeaturesView.vue    流特征 · lzprobe
 │   ├── VpnView.vue             VPN 检测
 │   ├── AlertsView.vue          威胁告警
-│   ├── OpsHealthView.vue       运维 — 探针健康
+│   ├── CausalChainView.vue     因果链分析
+│   ├── UplinkView.vue          运维 — Server 对接
 │   ├── OpsDbHealthView.vue     运维 — 数据库健康
 │   ├── OpsStorageHealthView.vue 运维 — 全流量存储
+│   ├── OpsTokenUsageView.vue   运维 — Token 用量
+│   ├── ChatView.vue            AI 分析助手
 │   ├── StatusView.vue          系统状态
 │   ├── ConfigView.vue          系统配置（下发）
-│   ├── netvisor/               NetVisor 原生集成（80 页面）
+│   ├── netvisor/               NetVisor 原生集成（81 页面）
 │   │   ├── api.ts              共享 API 工具 (nvGet/nvPost/格式化)
 │   │   ├── TrafficOverviewView.vue   流量概况
 │   │   ├── AppAnalysisView.vue       应用分析（/ndpi/named）
