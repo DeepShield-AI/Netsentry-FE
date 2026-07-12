@@ -16,5 +16,6 @@ pub mod ndpi;
 pub mod parser;
 pub mod pcap;
 pub mod source;
+pub mod tap;
 pub mod worker;
 pub mod xdp;

@@ -14,6 +14,7 @@ use crate::ndpi::{Classification, Detector};
 use crate::parser::{self, ParsedPacket};
 use crate::pcap::PcapWriter;
 use crate::source::PacketSource;
+use crate::tap::TapWriter;
 use crate::xdp::XdpSocket;
 
 /// PacketPayload.ndpi_flags bits.
@@ -29,6 +30,7 @@ pub fn run(
     metrics: Arc<Metrics>,
     watchdog: Arc<WorkerWatchdog>,
     xdp_map_fd: Option<std::os::fd::RawFd>,
+    tap_writer: Option<TapWriter>,
 ) -> Result<()> {
     pin_to_cpu(cpu);
 
@@ -167,6 +169,11 @@ pub fn run(
                 metrics.blocks_processed.fetch_add(1, Ordering::Relaxed);
                 metrics.rx_packets.fetch_add(1, Ordering::Relaxed);
                 metrics.rx_bytes.fetch_add(orig_len as u64, Ordering::Relaxed);
+
+                // ── TAP 镜像：写入 TAP fd 供 Suricata 检测 ──
+                if let Some(ref tap) = tap_writer {
+                    tap.write_frame(frame_data);
+                }
 
                 // ── 全流量存储：磁盘满保护 ──
                 let mut pcap_loc: Option<crate::pcap::FrameLocation> = None;

@@ -347,7 +347,7 @@ flowfeat:
 suricata:
   # 是否启用。需要先编译: bash tool/suricata/build.sh
   # 编译后 start.sh 会自动下载/更新规则并启动。
-  enabled: false
+  enabled: true
 
   bin_path: /opt/suricata/bin/suricata
 
@@ -357,17 +357,21 @@ suricata:
   # ── 运行模式 ──
   # 可选值:
   #   af_packet  — Suricata 独立 AF_PACKET 抓包 (适用于 capture_mode: af_packet)
-  #   pcap       — 离线分析 PCAP 分段 (适用于 capture_mode: af_xdp)
+  #   pcap       — 离线分析 PCAP 分段 (适用于 capture_mode: af_xdp, 延迟高)
+  #   tap        — 【推荐】capture 镜像包到 TAP 设备, Suricata AF_PACKET workers
+  #                多线程检测 (适用于 capture_mode: af_xdp, 实时, 高吞吐)
   #
-  # 为什么需要 pcap 模式？
-  #   AF_XDP 零拷贝模式下, 数据包被 XDP 重定向到用户态, 不经过内核协议栈,
-  #   因此 Suricata 的 AF_PACKET socket 收不到包。pcap 模式利用 capture 写入的
-  #   PCAP 分段文件, 每隔 interval_seconds 扫描新文件并批量送入 Suricata 分析。
+  # TAP 模式数据路径:
+  #   NIC → AF_XDP → netsentry-capture → write(TAP fd) → Suricata AF_PACKET workers
+  # 优势: Suricata 以完整多线程 workers 模式运行, 吞吐 5-8 Gbps (8核)。
   #
   # 留空时 start.sh 会根据 capture_mode 自动选择:
-  #   capture_mode=af_xdp  → mode: pcap
+  #   capture_mode=af_xdp    → mode: tap
   #   capture_mode=af_packet → mode: af_packet
-  mode: ''
+  mode: tap
+
+  # TAP 设备名 (mode: tap 时使用)。capture 进程创建此设备并镜像所有包。
+  tap_device: nstap0
 
   # pcap 模式轮询间隔(秒): 多久检查一次新的 PCAP 分段。
   # 实际告警延迟 ≈ pcap.segment_seconds + interval_seconds。

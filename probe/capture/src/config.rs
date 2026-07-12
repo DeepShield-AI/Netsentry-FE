@@ -18,6 +18,9 @@ pub struct Config {
     /// 鲁棒性与可靠性参数。
     #[serde(default)]
     pub resilience: ResilienceCfg,
+    /// TAP 镜像（将收到的包写入 TAP 设备供 Suricata 检测）。
+    #[serde(default)]
+    pub tap_mirror: TapMirrorCfg,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -183,6 +186,31 @@ impl Default for ResilienceCfg {
         }
     }
 }
+
+/// TAP 镜像配置：将抓到的包镜像到 TAP 虚拟网卡供 Suricata IDS 检测。
+///
+/// 数据路径：NIC → AF_XDP → capture worker → write(TAP fd) → Suricata AF_PACKET workers
+/// 优势：Suricata 以多线程 AF_PACKET workers 模式运行，吞吐可达 5-8 Gbps。
+#[derive(Debug, Deserialize, Clone)]
+pub struct TapMirrorCfg {
+    /// 是否启用 TAP 镜像。
+    #[serde(default)]
+    pub enabled: bool,
+    /// TAP 设备名称（如 "nstap0"）。
+    #[serde(default = "default_tap_name")]
+    pub device: String,
+}
+
+impl Default for TapMirrorCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            device: default_tap_name(),
+        }
+    }
+}
+
+fn default_tap_name() -> String { "nstap0".to_string() }
 
 fn default_max_worker_restarts() -> u32 { 3 }
 fn default_watchdog_stall_seconds() -> u64 { 5 }

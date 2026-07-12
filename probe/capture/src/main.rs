@@ -19,6 +19,7 @@ use tracing_subscriber::EnvFilter;
 use netsentry_capture::config::{Config, StorageCfg, WorkersCfg};
 use netsentry_capture::error::{Error, Result};
 use netsentry_capture::metrics::{Metrics, WorkerWatchdog};
+use netsentry_capture::tap::TapWriter;
 use netsentry_capture::worker;
 use netsentry_capture::xdp::loader::XdpLoader;
 
@@ -82,13 +83,30 @@ async fn main() -> Result<()> {
     };
     let xdp_map_fd: Option<std::os::fd::RawFd> = _xdp_loader.as_ref().map(|l| l.map_fd());
 
+    // ─── TAP 镜像（Suricata 高速检测）──────────────────────────────────────
+    let tap_master: Option<TapWriter> = if cfg.tap_mirror.enabled {
+        match TapWriter::create(&cfg.tap_mirror.device) {
+            Ok(t) => {
+                tracing::info!(device = %cfg.tap_mirror.device, fd = t.raw_fd(), "TAP mirror created");
+                Some(t)
+            }
+            Err(e) => {
+                tracing::error!(error = %e, device = %cfg.tap_mirror.device, "TAP mirror creation failed — continuing without mirror");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     // ─── 起 worker OS 线程 ────────────────────────────────────────────────
     let mut handles: Vec<Option<JoinHandle<()>>> = Vec::with_capacity(cpus.len());
     let mut restart_counts: Vec<u32> = vec![0; cpus.len()];
     let max_restarts = cfg.resilience.max_worker_restarts;
 
     for (idx, &cpu) in cpus.iter().enumerate() {
-        let h = spawn_worker(idx as u32, cpu, &cfg, &stop, &metrics, &watchdog, xdp_map_fd);
+        let tw = tap_master.as_ref().and_then(|t| t.try_clone().ok());
+        let h = spawn_worker(idx as u32, cpu, &cfg, &stop, &metrics, &watchdog, xdp_map_fd, tw);
         handles.push(Some(h));
     }
 
@@ -123,6 +141,7 @@ async fn main() -> Result<()> {
     let wd_watchdog = Arc::clone(&watchdog);
     let wd_cfg = cfg.clone();
     let wd_cpus = cpus.clone();
+    let wd_tap = tap_master;
     let supervisor_task = tokio::spawn(async move {
         let stall_threshold_ns = wd_cfg.resilience.watchdog_stall_seconds * 1_000_000_000;
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
@@ -162,6 +181,7 @@ async fn main() -> Result<()> {
                                 max = max_restarts,
                                 "restarting crashed worker"
                             );
+                            let tw = wd_tap.as_ref().and_then(|t| t.try_clone().ok());
                             let new_h = spawn_worker(
                                 idx as u32,
                                 wd_cpus[idx],
@@ -170,6 +190,7 @@ async fn main() -> Result<()> {
                                 &wd_metrics,
                                 &wd_watchdog,
                                 xdp_map_fd,
+                                tw,
                             );
                             *handle_slot = Some(new_h);
                         } else {
@@ -268,6 +289,7 @@ fn spawn_worker(
     metrics: &Arc<Metrics>,
     watchdog: &Arc<WorkerWatchdog>,
     xdp_map_fd: Option<std::os::fd::RawFd>,
+    tap_writer: Option<TapWriter>,
 ) -> JoinHandle<()> {
     let cfg = cfg.clone();
     let stop = Arc::clone(stop);
@@ -276,7 +298,7 @@ fn spawn_worker(
     std::thread::Builder::new()
         .name(format!("cap-w{id}"))
         .spawn(move || {
-            if let Err(e) = worker::run(id, cpu, cfg, stop, metrics, watchdog, xdp_map_fd) {
+            if let Err(e) = worker::run(id, cpu, cfg, stop, metrics, watchdog, xdp_map_fd, tap_writer) {
                 tracing::error!(worker = id, error = %e, "worker exited with error");
             }
         })

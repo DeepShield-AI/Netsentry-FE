@@ -154,7 +154,7 @@ type AgentConfig struct {
 		Enabled         bool   `yaml:"enabled"`
 		BinPath         string `yaml:"bin_path"`
 		ConfigDir       string `yaml:"config_dir"`
-		Mode            string `yaml:"mode"` // "af_packet" or "pcap"
+		Mode            string `yaml:"mode"` // "af_packet", "pcap", or "tap"
 		Iface           string `yaml:"iface"`
 		ClusterID       int    `yaml:"cluster_id"`
 		RuleUpdateHours int    `yaml:"rule_update_hours"`
@@ -162,6 +162,7 @@ type AgentConfig struct {
 		MaxRestarts     int    `yaml:"max_restarts"`
 		RuleIDOffset    uint64 `yaml:"rule_id_offset"`
 		IntervalSeconds int    `yaml:"interval_seconds"` // pcap mode poll interval (default 15)
+		TapDevice       string `yaml:"tap_device"`       // TAP device name for mode=tap (default: nstap0)
 	} `yaml:"suricata"`
 
 	// LLM configures the large language model for AI chat analysis.

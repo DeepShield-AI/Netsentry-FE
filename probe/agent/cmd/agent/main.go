@@ -871,11 +871,12 @@ func main() {
 	if cfg.Suricata.Enabled {
 		// Auto-detect Suricata mode from config or --capture-mode flag:
 		// AF_XDP redirects packets to userspace, bypassing kernel AF_PACKET,
-		// so Suricata must use pcap offline mode in that case.
+		// so Suricata must use TAP mode (capture mirrors to TAP device) or
+		// pcap offline mode as fallback.
 		suricataMode := cfg.Suricata.Mode
 		if suricataMode == "" {
 			if *captureMode == "af_xdp" {
-				suricataMode = "pcap"
+				suricataMode = "tap" // prefer TAP (real-time, multi-threaded)
 			} else {
 				suricataMode = "af_packet"
 			}
@@ -893,6 +894,7 @@ func main() {
 			RuleIDOffset:    cfg.Suricata.RuleIDOffset,
 			PcapDir:         cfg.PCAP.Dir,
 			IntervalSeconds: cfg.Suricata.IntervalSeconds,
+			TapDevice:       cfg.Suricata.TapDevice,
 		}
 		suricataMgr = suricata.NewManager(suricataCfg, st, caches.Alerts, logger.With("component", "suricata"))
 		if err := suricataMgr.Start(ctx); err != nil {

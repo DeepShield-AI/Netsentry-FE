@@ -272,6 +272,14 @@ CAPTURE_MODE="$(_yaml_get "$CONFIG" '^  capture_mode:')"
 XDP_ZERO_COPY="$(_yaml_get "$CONFIG" '^  xdp_zero_copy:')"
 XDP_PASS_PORTS="$(_yaml_get "$CONFIG" '^  xdp_pass_ports:')"
 CAPTURE_MODE="${CAPTURE_MODE:-af_packet}"
+SURICATA_MODE="$(_yaml_get "$CONFIG" '^  mode:')"
+TAP_DEVICE="$(_yaml_get "$CONFIG" '^  tap_device:')"
+TAP_DEVICE="${TAP_DEVICE:-nstap0}"
+# Enable TAP mirror in capture when suricata mode is 'tap'
+TAP_MIRROR_ENABLED="false"
+if [[ "$SURICATA_MODE" == "tap" ]] || { [[ -z "$SURICATA_MODE" ]] && [[ "$CAPTURE_MODE" == "af_xdp" ]]; }; then
+    TAP_MIRROR_ENABLED="true"
+fi
 
 # AF_XDP 白名单端口: 这些端口走内核协议栈保证主机可达 (代价: 不被抓取)
 # 默认覆盖 SSH/DNS/DHCP/HTTP/NTP/HTTPS + dashboard + watchdog 管理端口
@@ -383,6 +391,10 @@ retention_seconds = 0
 segment_mb = ${PCAP_SEG_MB:-256}
 segment_seconds = ${PCAP_SEG_SEC:-300}
 snaplen = ${PCAP_SNAPLEN}
+
+[tap_mirror]
+enabled = ${TAP_MIRROR_ENABLED}
+device = "${TAP_DEVICE}"
 EOF
 
 # 清空旧 SHM
@@ -464,7 +476,12 @@ echo
 echo "  引擎状态:"
 echo "    Zeek:       $([ -x /opt/zeek/bin/zeek ] && echo '✓ 已安装 (离线深度分析)' || echo '✗ 未安装')"
 if [ -x /opt/suricata/bin/suricata ]; then
-    _suri_mode="af_packet"; [[ "$CAPTURE_MODE" == "af_xdp" ]] && _suri_mode="pcap"
+    _suri_mode="af_packet"
+    if [[ "$TAP_MIRROR_ENABLED" == "true" ]]; then
+        _suri_mode="tap → AF_PACKET workers on $TAP_DEVICE"
+    elif [[ "$CAPTURE_MODE" == "af_xdp" ]]; then
+        _suri_mode="pcap"
+    fi
     echo "    Suricata:   ✓ 已安装 (IDS 签名检测, mode=$_suri_mode)"
 else
     echo "    Suricata:   ✗ 未安装"

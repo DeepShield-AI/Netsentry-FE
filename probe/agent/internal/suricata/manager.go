@@ -45,6 +45,7 @@ type Config struct {
 	RuleIDOffset    uint64 `yaml:"rule_id_offset"`    // offset added to Suricata SID to avoid collision
 	PcapDir         string // PCAP directory (set programmatically for pcap mode)
 	IntervalSeconds int    `yaml:"interval_seconds"` // pcap mode poll interval (default 15)
+	TapDevice       string `yaml:"tap_device"`       // TAP device name for mode=tap (default: nstap0)
 }
 
 // AlertSink is the interface the agent must provide for emitting alerts.
@@ -131,6 +132,17 @@ func (m *Manager) Start(ctx context.Context) error {
 	mode := m.cfg.Mode
 	if mode == "" {
 		mode = "af_packet"
+	}
+
+	// In TAP mode, Suricata uses AF_PACKET on the TAP device created by
+	// netsentry-capture. This gives full multi-threaded workers mode.
+	if mode == "tap" {
+		tapDev := m.cfg.TapDevice
+		if tapDev == "" {
+			tapDev = "nstap0"
+		}
+		m.cfg.Iface = tapDev
+		mode = "af_packet" // reuse same runLoop
 	}
 
 	if mode == "pcap" {
