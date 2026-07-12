@@ -10,7 +10,7 @@ NetSentry/
 │   └── config.yaml            # 统一配置文件（Single Source of Truth）
 │
 ├── probe/                     # 探针主体
-│   ├── capture/               # Rust — AF_PACKET v3 高速抓包，nDPI 协议识别，IPC 背压自适应
+│   ├── capture/               # Rust — AF_XDP/AF_PACKET 高速抓包，nDPI 协议识别，TAP 镜像，IPC 背压自适应
 │   ├── agent/                 # Go  — L7 解析、告警、NetSentry 网络智能哨兵、ClickHouse 入库、REST API、Dashboard 托管
 │   │   └── internal/
 │   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
@@ -29,6 +29,7 @@ NetSentry/
 │   ├── llm/                   #   LLM 智能体工具包 (Go module: tool schemas + API client)
 │   ├── nDPI/                  #   nDPI 4.12 — 深度包协议识别库
 │   ├── PcapPlusPlus/          #   PcapPlusPlus — C++ 数据包解析库
+│   ├── suricata/              #   Suricata 7.0.8 — IDS 签名检测引擎（TAP/AF_PACKET 高速模式）
 │   └── zeek/                  #   Zeek 7.0.3 — 深度协议分析引擎（完整源码，离线编译）
 │
 ├── schema/                    # 数据库 DDL
@@ -162,11 +163,12 @@ sudo bash start.sh --no-clickhouse     # 不连 ClickHouse
 # config/config.yaml 主要 section：
 global:       # tenant_id, probe_id, log_level, log_dir
 network:      # iface, agent_listen(:7080), watchdog_listen(:7090)
-capture:      # AF_PACKET 参数、worker、流表、背压阈值
+capture:      # AF_XDP/AF_PACKET 参数、worker、流表、背压阈值
 ipc:          # SHM 目录、ring 容量、ring 槽大小
 pcap:         # 全流量存储开关、目录、段轮转、保留策略
 clickhouse:   # 端点、库名、批量写入、行数保留
 agent:        # 内存环大小、告警 TTL、流过滤
+suricata:     # IDS 检测模式 (tap/af_packet/pcap)、TAP 设备、规则更新
 flowfeat:     # 流特征抽取（数值向量 → ML）
 zeek:         # 深度协议分析（conn/dns/http/ssl/files → 审计）
 watchdog:     # 进程监控、重启策略、系统告警阈值
@@ -361,7 +363,7 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 
 | 组件 | 技术 | 说明 |
 |------|------|------|
-| **capture** | Rust + AF_PACKET v3 + mmap | 零拷贝抓包，多线程 worker，IPC 背压自适应 |
+| **capture** | Rust + AF_XDP + AF_PACKET v3 | 零拷贝抓包，多线程 worker，TAP 镜像，IPC 背压自适应 |
 | **agent** | Go + net/http | L7 解析、告警引擎、REST API、自动调优 |
 | **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、健康数据写入 ClickHouse、告警 |
 | **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管，130+ 视图组件（含 80 个 NetVisor 原生页面） |
@@ -373,7 +375,7 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | **事务关联** | Go | DNS/HTTP 请求-响应配对、TCP 连接追踪、TLS 握手时延关联 |
 | **ML 推理** | Go + gRPC | 流特征异常检测，在线推理 |
 | **进程归因** | Go + /proc | 流量 → 进程 PID/名称自动映射 |
-| **Suricata IDS** | C (托管子进程) | 实时 IDS 签名检测（AF_PACKET cluster 99，eve.json 告警入库） |
+| **Suricata IDS** | C (托管子进程) | 实时 IDS 签名检测（TAP 镜像 + AF_PACKET workers 多线程，5-8 Gbps） |
 | **存储** | ClickHouse | 列式存储，行数保留策略，流量日志 + 流特征 + Zeek 日志 + 告警 |
 | **IPC** | POSIX SHM + SPSC ring buffer | capture → agent 零拷贝传输，背压降级 + 热恢复 |
 | **NetSentry 网络智能哨兵** | Go + LLM Function Calling | 自然语言安全分析：16 工具三层架构（SQL自由查询/快捷工具/PCAP深度分析），统一连接 DeepShield 大模型 |
@@ -448,6 +450,43 @@ deepshield:
     alert_logs: full
     session_flows: summary
     l2_frames: none
+```
+
+## Suricata TAP 高速检测
+
+AF_XDP 模式下数据包被重定向到用户态，不经过内核 AF_PACKET 路径。为让 Suricata 获得实时流量，采用 **TAP 镜像**方案：
+
+```
+NIC (eth0) → AF_XDP 零拷贝 → netsentry-capture worker
+  ├─→ SHM ring → agent (流分析/nDPI/告警)
+  └─→ write(TAP fd) → nstap0 (MTU 9000) → Suricata AF_PACKET workers (多线程 IDS)
+```
+
+**优势**：
+
+| 指标 | TAP 模式 (mode: tap) | PCAP 离线模式 (mode: pcap) |
+|------|---------------------|---------------------------|
+| 延迟 | < 1ms | 15-30s |
+| 吞吐 | 5-8 Gbps (8核) | 受限于磁盘 I/O |
+| Suricata 模式 | AF_PACKET workers (多线程) | 单线程读文件 |
+| 规则命中 | 实时告警 | 延迟告警 |
+
+配置：
+
+```yaml
+# config/config.yaml
+suricata:
+  enabled: true
+  mode: tap           # 推荐：实时高速检测
+  tap_device: nstap0  # TAP 设备名（capture 自动创建）
+```
+
+capture 侧配置（start.sh 自动生成）：
+
+```toml
+[tap_mirror]
+enabled = true
+device = "nstap0"
 ```
 
 ## IPC 背压与高速网卡
