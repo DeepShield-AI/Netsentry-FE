@@ -278,7 +278,7 @@ CAPTURE_MODE="${CAPTURE_MODE:-af_packet}"
 UI_PORT="${LISTEN##*:}"
 WD_PORT="${WATCHDOG_LISTEN##*:}"
 if [[ -z "$XDP_PASS_PORTS" ]]; then
-    XDP_PASS_PORTS="[22, 53, 67, 68, 80, 123, 443, ${UI_PORT:-7080}, ${WD_PORT:-7090}]"
+    XDP_PASS_PORTS="[22, 53, 68, 443, ${UI_PORT:-7080}, ${WD_PORT:-7090}]"
 elif [[ "$XDP_PASS_PORTS" != \[* ]]; then
     XDP_PASS_PORTS="[${XDP_PASS_PORTS}]"
 fi

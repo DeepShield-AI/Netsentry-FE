@@ -41,9 +41,9 @@ capture:
   # xdp_zero_copy: 请求硬件零拷贝 (需要网卡驱动支持, 不支持时自动降级为 copy 模式)
   xdp_zero_copy: true
   # xdp_pass_ports: af_xdp 白名单端口 (走内核协议栈, 保证主机可达, 不参与抓包)。
-  # 留空则由 start.sh 自动填充: SSH/DNS/DHCP/HTTP/NTP/HTTPS + dashboard + watchdog 端口。
   # 专用抓包网卡(镜像口)可设为 [] 以抓取全部流量。
-  # xdp_pass_ports: [22, 53, 67, 68, 80, 123, 443, 7080, 7090]
+  # 必须: 22(SSH) 53(DNS) 68(DHCP客户端) 443(HTTPS) + dashboard/watchdog 端口
+  xdp_pass_ports: [22, 53, 68, 443, 7080, 7090]
 ipc:
   shm_dir: /dev/shm/netsentry
   ring_capacity: 65536

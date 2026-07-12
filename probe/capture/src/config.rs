@@ -134,7 +134,7 @@ fn default_segment_seconds() -> u64 { 300 }
 fn default_storage_snaplen() -> u32 { 65535 }
 fn default_capture_mode() -> String { "af_packet".to_string() }
 fn default_xdp_zero_copy() -> bool { true }
-fn default_xdp_pass_ports() -> Vec<u16> { vec![22, 53, 67, 68, 80, 123, 443, 7080] }
+fn default_xdp_pass_ports() -> Vec<u16> { vec![22, 53, 68, 443, 7080, 7090] }
 
 impl Default for StorageCfg {
     fn default() -> Self {
