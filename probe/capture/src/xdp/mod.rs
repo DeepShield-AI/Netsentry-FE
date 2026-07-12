@@ -21,6 +21,8 @@
 //! - linux/samples/bpf/xdpsock_user.c
 //! - Cilium's AF_XDP implementation
 
+pub mod loader;
+
 use std::ffi::CString;
 use std::mem;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -47,15 +49,6 @@ const XDP_USE_NEED_WAKEUP: u32 = 1 << 3;
 const XDP_ZEROCOPY: u32 = 1 << 1;
 const XDP_COPY: u32 = 1 << 0;
 
-// XDP flags for bind
-const XDP_FLAGS_UPDATE_IF_NOEXIST: u32 = 1 << 0;
-
-// Ring offsets in the mmap'd area — must match kernel layout.
-// struct xdp_ring_offset { u32 producer, consumer, desc; }
-// struct xdp_mmap_offsets { xdp_ring_offset rx, tx, fr, cr; }
-const RING_OFFSET_SIZE: usize = 3 * 4; // 3 × u32
-const MMAP_OFFSETS_SIZE: usize = 4 * RING_OFFSET_SIZE; // rx, tx, fr, cr
-
 // UMEM descriptor: just an offset into the UMEM region (u64).
 // RX descriptor: struct xdp_desc { u64 addr; u32 len; u32 options; }
 const XDP_DESC_SIZE: usize = 16;
@@ -79,6 +72,7 @@ pub struct XdpSocket {
     umem: *mut u8,
     umem_len: usize,
     frame_size: usize,
+    #[allow(dead_code)]
     frame_count: usize,
 
     // Free frame stack (LIFO) — frames returned to FILL ring
@@ -110,14 +104,17 @@ struct XdpDesc {
 }
 
 /// Ring offsets as returned by getsockopt(XDP_MMAP_OFFSETS).
+/// Kernel 5.4+: struct xdp_ring_offset { __u64 producer, consumer, desc, flags; }
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct RingOffset {
-    producer: u32,
-    consumer: u32,
-    desc: u32,
+    producer: u64,
+    consumer: u64,
+    desc: u64,
+    flags: u64,
 }
 
+/// struct xdp_mmap_offsets { xdp_ring_offset rx, tx, fr, cr; }
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 struct MmapOffsets {
@@ -196,44 +193,35 @@ impl XdpSocket {
             "XDP_UMEM_REG",
         )?;
 
-        // ─── 4. Get mmap offsets for all rings ──────────────────────────
+        // ─── 4. Set ring sizes (must be set before getsockopt/mmap) ───────
+        let ring_sz = ring_size as u32;
+        xdp_setsockopt(fd.as_raw_fd(), XDP_UMEM_FILL_RING, &ring_sz, "XDP_UMEM_FILL_RING")?;
+        xdp_setsockopt(fd.as_raw_fd(), XDP_UMEM_COMPLETION_RING, &ring_sz, "XDP_UMEM_COMPLETION_RING")?;
+        xdp_setsockopt(fd.as_raw_fd(), XDP_RX_RING, &ring_sz, "XDP_RX_RING")?;
+        xdp_setsockopt(fd.as_raw_fd(), 3, &ring_sz, "XDP_TX_RING")?; // XDP_TX_RING = 3
+
+        // ─── 5. Get mmap offsets for all rings ──────────────────────────
         let mut offsets = MmapOffsets::default();
         let mut opt_len = mem::size_of::<MmapOffsets>() as libc::socklen_t;
+        // XDP_MMAP_OFFSETS = 1 on kernel 5.4+
         let r = unsafe {
             libc::getsockopt(
                 fd.as_raw_fd(),
                 SOL_XDP,
-                0, // XDP_MMAP_OFFSETS = 1, but some kernels use 0
+                1, // XDP_MMAP_OFFSETS
                 &mut offsets as *mut _ as *mut libc::c_void,
                 &mut opt_len,
             )
         };
         if r < 0 {
-            // Try XDP_MMAP_OFFSETS = 1
-            let r2 = unsafe {
-                libc::getsockopt(
-                    fd.as_raw_fd(),
-                    SOL_XDP,
-                    1,
-                    &mut offsets as *mut _ as *mut libc::c_void,
-                    &mut opt_len,
-                )
-            };
-            if r2 < 0 {
-                unsafe { libc::munmap(umem, umem_len); }
-                return Err(Error::Io(std::io::Error::last_os_error()));
-            }
+            let e = std::io::Error::last_os_error();
+            unsafe { libc::munmap(umem, umem_len); }
+            return Err(Error::Io(e));
         }
 
-        // ─── 5. Set ring sizes (must be set before mmap) ────────────────
-        let ring_sz = ring_size as u32;
-        xdp_setsockopt(fd.as_raw_fd(), XDP_UMEM_FILL_RING, &ring_sz, "XDP_UMEM_FILL_RING")?;
-        xdp_setsockopt(fd.as_raw_fd(), XDP_RX_RING, &ring_sz, "XDP_RX_RING")?;
-        // TX and completion rings are required by some kernels even if unused.
-        xdp_setsockopt(fd.as_raw_fd(), 3, &ring_sz, "XDP_TX_RING")?; // XDP_TX_RING = 3
-        xdp_setsockopt(fd.as_raw_fd(), XDP_UMEM_COMPLETION_RING, &ring_sz, "XDP_UMEM_COMPLETION_RING")?;
-
         // ─── 6. mmap the FILL ring ──────────────────────────────────────
+        // Kernel: XDP_UMEM_PGOFF_FILL_RING = 0x100000000
+        const XDP_UMEM_PGOFF_FILL_RING: i64 = 0x1_0000_0000;
         let fill_map_len = (offsets.fr.desc as usize) + ring_size * 8; // u64 descs
         let fill_map = unsafe {
             libc::mmap(
@@ -242,12 +230,13 @@ impl XdpSocket {
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_SHARED | libc::MAP_POPULATE,
                 fd.as_raw_fd(),
-                0x1000_0000, // XDP_UMEM_PGOFF_FILL_RING
+                XDP_UMEM_PGOFF_FILL_RING,
             )
         };
         if fill_map == libc::MAP_FAILED {
+            let e = std::io::Error::last_os_error();
             unsafe { libc::munmap(umem, umem_len); }
-            return Err(Error::Io(std::io::Error::last_os_error()));
+            return Err(Error::Io(e));
         }
 
         let fill_base = fill_map as *mut u8;
@@ -257,6 +246,8 @@ impl XdpSocket {
         let fill_descs = unsafe { fill_base.add(fill_desc_off) as *mut u64 };
 
         // ─── 7. mmap the RX ring ────────────────────────────────────────
+        // Kernel: XDP_PGOFF_RX_RING = 0
+        const XDP_PGOFF_RX_RING: i64 = 0;
         let rx_map_len = (offsets.rx.desc as usize) + ring_size * XDP_DESC_SIZE;
         let rx_map = unsafe {
             libc::mmap(
@@ -265,15 +256,16 @@ impl XdpSocket {
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_SHARED | libc::MAP_POPULATE,
                 fd.as_raw_fd(),
-                0x0800_0000, // XDP_PGOFF_RX_RING
+                XDP_PGOFF_RX_RING,
             )
         };
         if rx_map == libc::MAP_FAILED {
+            let e = std::io::Error::last_os_error();
             unsafe {
                 libc::munmap(fill_map, fill_map_len);
                 libc::munmap(umem, umem_len);
             }
-            return Err(Error::Io(std::io::Error::last_os_error()));
+            return Err(Error::Io(e));
         }
 
         let rx_base = rx_map as *mut u8;
@@ -319,39 +311,70 @@ impl XdpSocket {
         }
 
         let ifindex = iface_index(iface)?;
-        let bind_flags = XDP_USE_NEED_WAKEUP | if zero_copy { XDP_ZEROCOPY } else { XDP_COPY };
 
-        let addr = SockaddrXdp {
-            sxdp_family: AF_XDP as u16,
-            sxdp_flags: bind_flags as u16,
-            sxdp_ifindex: ifindex as u32,
-            sxdp_queue_id: queue_id,
-            sxdp_shared_umem_fd: 0,
-        };
+        // Try zero-copy first, fall back to copy mode if driver doesn't support it.
+        let (_bind_flags, actual_zc) = {
+            let try_flags = XDP_USE_NEED_WAKEUP | if zero_copy { XDP_ZEROCOPY } else { XDP_COPY };
+            let mut addr = SockaddrXdp {
+                sxdp_family: AF_XDP as u16,
+                sxdp_flags: try_flags as u16,
+                sxdp_ifindex: ifindex as u32,
+                sxdp_queue_id: queue_id,
+                sxdp_shared_umem_fd: 0,
+            };
 
-        let r = unsafe {
-            libc::bind(
-                fd.as_raw_fd(),
-                &addr as *const _ as *const libc::sockaddr,
-                mem::size_of::<SockaddrXdp>() as libc::socklen_t,
-            )
-        };
-        if r < 0 {
-            let e = std::io::Error::last_os_error();
-            unsafe {
-                libc::munmap(rx_map, rx_map_len);
-                libc::munmap(fill_map, fill_map_len);
-                libc::munmap(umem, umem_len);
+            let r = unsafe {
+                libc::bind(
+                    fd.as_raw_fd(),
+                    &addr as *const _ as *const libc::sockaddr,
+                    mem::size_of::<SockaddrXdp>() as libc::socklen_t,
+                )
+            };
+            if r == 0 {
+                (try_flags, zero_copy)
+            } else if zero_copy {
+                // Zero-copy failed — retry with XDP_COPY.
+                tracing::debug!(
+                    iface = iface,
+                    queue_id = queue_id,
+                    "XDP_ZEROCOPY bind failed, retrying with XDP_COPY"
+                );
+                let copy_flags = XDP_USE_NEED_WAKEUP | XDP_COPY;
+                addr.sxdp_flags = copy_flags as u16;
+                let r2 = unsafe {
+                    libc::bind(
+                        fd.as_raw_fd(),
+                        &addr as *const _ as *const libc::sockaddr,
+                        mem::size_of::<SockaddrXdp>() as libc::socklen_t,
+                    )
+                };
+                if r2 < 0 {
+                    let e = std::io::Error::last_os_error();
+                    unsafe {
+                        libc::munmap(rx_map, rx_map_len);
+                        libc::munmap(fill_map, fill_map_len);
+                        libc::munmap(umem, umem_len);
+                    }
+                    return Err(Error::Io(e));
+                }
+                (copy_flags, false)
+            } else {
+                let e = std::io::Error::last_os_error();
+                unsafe {
+                    libc::munmap(rx_map, rx_map_len);
+                    libc::munmap(fill_map, fill_map_len);
+                    libc::munmap(umem, umem_len);
+                }
+                return Err(Error::Io(e));
             }
-            return Err(Error::Io(e));
-        }
+        };
 
         let rx_mask = (ring_size - 1) as u32;
 
         tracing::info!(
             iface = iface,
             queue_id = queue_id,
-            zero_copy = zero_copy,
+            zero_copy = actual_zc,
             frame_size = frame_size,
             frame_count = frame_count,
             ring_size = ring_size,
@@ -396,6 +419,9 @@ impl XdpSocket {
     /// Return the queue ID.
     pub fn queue_id(&self) -> u32 { self.queue_id }
 
+    /// Return the raw socket fd (needed for XSKMAP registration).
+    pub fn raw_fd(&self) -> RawFd { self.fd.as_raw_fd() }
+
     /// Recycle a frame back to the FILL ring so the kernel can reuse it.
     fn recycle_frame(&mut self, addr: u64) {
         let prod = unsafe { (*self.fill_prod).load(Ordering::Relaxed) };
@@ -418,6 +444,7 @@ impl XdpSocket {
     }
 
     /// Need wakeup check for FILL ring (XDP_USE_NEED_WAKEUP).
+    #[allow(dead_code)]
     fn fill_needs_wakeup(&self) -> bool {
         // Check XDP_RING_NEED_WAKEUP via getsockopt — simplified: always
         // return false since we use poll() which handles wakeup.

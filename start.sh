@@ -260,6 +260,50 @@ PCAP_SEG_SEC="$(_yaml_get "$CONFIG" '^  segment_seconds:')"
 PCAP_SNAPLEN="65535"
 BACKPRESSURE="$(_yaml_get "$CONFIG" '^  ipc_backpressure_threshold:')"
 MAX_RESTARTS="$(_yaml_get "$CONFIG" '^  max_worker_restarts:')"
+CAPTURE_MODE="$(_yaml_get "$CONFIG" '^  capture_mode:')"
+XDP_ZERO_COPY="$(_yaml_get "$CONFIG" '^  xdp_zero_copy:')"
+CAPTURE_MODE="${CAPTURE_MODE:-af_xdp}"
+
+# ─── 检测高速模式 (AF_XDP) 环境支持 ─────────────────────────────────────
+if [[ "$CAPTURE_MODE" == "af_xdp" ]]; then
+    XDP_OK=true
+
+    # 1) 检查内核是否编译了 CONFIG_XDP_SOCKETS
+    if grep -qs '^CONFIG_XDP_SOCKETS=y' "/boot/config-$(uname -r)" 2>/dev/null; then
+        : # OK
+    elif zcat /proc/config.gz 2>/dev/null | grep -qs '^CONFIG_XDP_SOCKETS=y'; then
+        : # OK
+    else
+        echo "⚠  内核未启用 CONFIG_XDP_SOCKETS，降级为普通模式 (AF_PACKET)"
+        XDP_OK=false
+    fi
+
+    # 2) 检查内核版本 >= 5.4 (AF_XDP mmap offsets v2)
+    if $XDP_OK; then
+        KVER=$(uname -r | grep -oP '^\d+\.\d+')
+        KMAJOR=${KVER%%.*}
+        KMINOR=${KVER##*.}
+        if (( KMAJOR < 5 || (KMAJOR == 5 && KMINOR < 4) )); then
+            echo "⚠  内核版本 $(uname -r) < 5.4，AF_XDP 不可用，降级为普通模式"
+            XDP_OK=false
+        fi
+    fi
+
+    # 3) 尝试创建 AF_XDP socket (快速探测)
+    if $XDP_OK; then
+        if ! python3 -c "import socket; s=socket.socket(44, socket.SOCK_RAW, 0); s.close()" 2>/dev/null; then
+            echo "⚠  无法创建 AF_XDP socket (权限不足或内核不支持)，降级为普通模式"
+            XDP_OK=false
+        fi
+    fi
+
+    if ! $XDP_OK; then
+        CAPTURE_MODE="af_packet"
+        echo "▶ 已降级: capture_mode=af_packet"
+    else
+        echo "▶ 高速模式就绪: capture_mode=af_xdp"
+    fi
+fi
 
 cat > "$CAP_CFG" <<EOF
 [capture]
@@ -271,6 +315,8 @@ frame_size = ${FRAME_SIZE:-2048}
 block_timeout_ms = ${BLOCK_TIMEOUT:-10}
 snaplen = ${CAP_SNAPLEN:-256}
 workers = $(if [[ "${WORKERS:-auto}" == \[* ]]; then echo "${WORKERS}"; else echo "\"${WORKERS:-auto}\""; fi)
+mode = "${CAPTURE_MODE}"
+xdp_zero_copy = ${XDP_ZERO_COPY:-true}
 ipc_backpressure_threshold = ${BACKPRESSURE:-10000}
 max_worker_restarts = ${MAX_RESTARTS:-5}
 

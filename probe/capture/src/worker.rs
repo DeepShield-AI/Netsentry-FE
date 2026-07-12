@@ -28,6 +28,7 @@ pub fn run(
     stop: Arc<AtomicBool>,
     metrics: Arc<Metrics>,
     watchdog: Arc<WorkerWatchdog>,
+    xdp_map_fd: Option<std::os::fd::RawFd>,
 ) -> Result<()> {
     pin_to_cpu(cpu);
 
@@ -38,7 +39,19 @@ pub fn run(
     let mut src: Box<dyn PacketSource> = if cfg.capture.mode == "af_xdp" {
         match open_xdp_source(&cfg, worker_id) {
             Ok(s) => {
-                tracing::info!(worker = worker_id, "using AF_XDP zero-copy source");
+                // Register XSK socket in the XSKMAP so the XDP program
+                // redirects packets from this queue to our socket.
+                if let Some(map_fd) = xdp_map_fd {
+                    let queue_id = s.queue_id();
+                    if let Err(e) = register_xsk_in_map(map_fd, queue_id, s.raw_fd()) {
+                        tracing::warn!(
+                            worker = worker_id,
+                            error = %e,
+                            "XSKMAP registration failed — XDP redirect may not work"
+                        );
+                    }
+                }
+                tracing::info!(worker = worker_id, queue = s.queue_id(), "using AF_XDP source");
                 Box::new(s)
             }
             Err(e) => {
@@ -793,7 +806,7 @@ fn disk_free_bytes(path: &std::path::Path) -> u64 {
 // ───────────────────────────────────────────────────────────────────────────
 
 /// Open an AF_PACKET source using the existing ring configuration.
-fn open_af_packet_source(cfg: &Config, worker_id: u32) -> Result<AfPacketSource> {
+fn open_af_packet_source(cfg: &Config, _worker_id: u32) -> Result<AfPacketSource> {
     AfPacketSource::open(
         &cfg.capture.iface,
         cfg.capture.block_size,
@@ -814,4 +827,38 @@ fn open_xdp_source(cfg: &Config, worker_id: u32) -> Result<XdpSocket> {
         None => worker_id, // default: worker_id % num_queues
     };
     XdpSocket::open(&cfg.capture.iface, queue_id, cfg.capture.xdp_zero_copy)
+}
+
+/// Register an XSK socket fd in the XSKMAP via bpf() syscall.
+fn register_xsk_in_map(map_fd: std::os::fd::RawFd, queue_id: u32, xsk_fd: std::os::fd::RawFd) -> Result<()> {
+    #[repr(C)]
+    struct BpfMapUpdateAttr {
+        map_fd: u32,
+        key: u64,
+        value: u64,
+        flags: u64,
+    }
+
+    let key = queue_id.to_ne_bytes();
+    let val = xsk_fd.to_ne_bytes();
+
+    let attr = BpfMapUpdateAttr {
+        map_fd: map_fd as u32,
+        key: key.as_ptr() as u64,
+        value: val.as_ptr() as u64,
+        flags: 0,
+    };
+
+    let r = unsafe {
+        libc::syscall(
+            321i64, // SYS_bpf on x86_64
+            2i64,   // BPF_MAP_UPDATE_ELEM
+            &attr as *const _ as i64,
+            std::mem::size_of::<BpfMapUpdateAttr>() as i64,
+        )
+    };
+    if r < 0 {
+        return Err(crate::error::Error::Io(std::io::Error::last_os_error()));
+    }
+    Ok(())
 }

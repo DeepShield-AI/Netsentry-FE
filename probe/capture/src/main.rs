@@ -20,6 +20,7 @@ use netsentry_capture::config::{Config, StorageCfg, WorkersCfg};
 use netsentry_capture::error::{Error, Result};
 use netsentry_capture::metrics::{Metrics, WorkerWatchdog};
 use netsentry_capture::worker;
+use netsentry_capture::xdp::loader::XdpLoader;
 
 const APP_NAME: &str = "netsentry-capture";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -63,13 +64,30 @@ async fn main() -> Result<()> {
     // ─── Watchdog ──────────────────────────────────────────────────────────
     let watchdog = Arc::new(WorkerWatchdog::new(cpus.len()));
 
+    // ─── AF_XDP: load XDP redirect program if mode=af_xdp ─────────────────
+    let _xdp_loader: Option<XdpLoader> = if cfg.capture.mode == "af_xdp" {
+        match XdpLoader::attach(&cfg.capture.iface) {
+            Ok(loader) => Some(loader),
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "XDP redirect program attach failed — AF_XDP sockets will fall back to AF_PACKET"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let xdp_map_fd: Option<std::os::fd::RawFd> = _xdp_loader.as_ref().map(|l| l.map_fd());
+
     // ─── 起 worker OS 线程 ────────────────────────────────────────────────
     let mut handles: Vec<Option<JoinHandle<()>>> = Vec::with_capacity(cpus.len());
     let mut restart_counts: Vec<u32> = vec![0; cpus.len()];
     let max_restarts = cfg.resilience.max_worker_restarts;
 
     for (idx, &cpu) in cpus.iter().enumerate() {
-        let h = spawn_worker(idx as u32, cpu, &cfg, &stop, &metrics, &watchdog);
+        let h = spawn_worker(idx as u32, cpu, &cfg, &stop, &metrics, &watchdog, xdp_map_fd);
         handles.push(Some(h));
     }
 
@@ -150,6 +168,7 @@ async fn main() -> Result<()> {
                                 &wd_stop,
                                 &wd_metrics,
                                 &wd_watchdog,
+                                xdp_map_fd,
                             );
                             *handle_slot = Some(new_h);
                         } else {
@@ -247,6 +266,7 @@ fn spawn_worker(
     stop: &Arc<AtomicBool>,
     metrics: &Arc<Metrics>,
     watchdog: &Arc<WorkerWatchdog>,
+    xdp_map_fd: Option<std::os::fd::RawFd>,
 ) -> JoinHandle<()> {
     let cfg = cfg.clone();
     let stop = Arc::clone(stop);
@@ -255,7 +275,7 @@ fn spawn_worker(
     std::thread::Builder::new()
         .name(format!("cap-w{id}"))
         .spawn(move || {
-            if let Err(e) = worker::run(id, cpu, cfg, stop, metrics, watchdog) {
+            if let Err(e) = worker::run(id, cpu, cfg, stop, metrics, watchdog, xdp_map_fd) {
                 tracing::error!(worker = id, error = %e, "worker exited with error");
             }
         })
