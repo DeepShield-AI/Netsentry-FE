@@ -413,7 +413,6 @@ fn netlink_attach_xdp(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     const IFLA_XDP: u16 = 43;
     const IFLA_XDP_FD: u16 = 1;
     const IFLA_XDP_FLAGS: u16 = 3;
-    const XDP_FLAGS_UPDATE_IF_NOEXIST: u32 = 1 << 0;
 
     // Message layout:
     // nlmsghdr + ifinfomsg + IFLA_XDP(nested: IFLA_XDP_FD + IFLA_XDP_FLAGS)
@@ -449,7 +448,7 @@ fn netlink_attach_xdp(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     // IFLA_XDP_FLAGS
     put_u16(&mut buf, &mut offset, 8);
     put_u16(&mut buf, &mut offset, IFLA_XDP_FLAGS);
-    put_u32(&mut buf, &mut offset, XDP_FLAGS_UPDATE_IF_NOEXIST | XDP_FLAGS_SKB_MODE);
+    put_u32(&mut buf, &mut offset, XDP_FLAGS_SKB_MODE);
 
     // Fill nested length
     let xdp_nest_len = (offset - xdp_nest_start) as u16;

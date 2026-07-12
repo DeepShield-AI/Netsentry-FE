@@ -32,7 +32,7 @@ async fn main() -> Result<()> {
     let cfg_path = parse_args();
     tracing::info!("{} {} starting (config={})", APP_NAME, APP_VERSION, cfg_path.display());
 
-    let cfg = Config::load(&cfg_path)?;
+    let mut cfg = Config::load(&cfg_path)?;
     tracing::info!(
         iface = %cfg.capture.iface,
         fanout_id = cfg.capture.fanout_id,
@@ -71,8 +71,9 @@ async fn main() -> Result<()> {
             Err(e) => {
                 tracing::warn!(
                     error = %e,
-                    "XDP redirect program attach failed — AF_XDP sockets will fall back to AF_PACKET"
+                    "XDP redirect program attach failed — falling back to AF_PACKET mode"
                 );
+                cfg.capture.mode = "af_packet".to_string();
                 None
             }
         }
