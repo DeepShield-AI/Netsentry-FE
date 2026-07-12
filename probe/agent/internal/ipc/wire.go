@@ -17,7 +17,7 @@ const (
 	// Receivers accept WireVersionMin..WireVersionCurrent for back-compat.
 	// v3 added the nDPI-extracted host_server_name to FlowSnapshotEntry.
 	// v4 adds L2 link layer fields (MAC, EtherType, VLAN, ARP, L2Proto).
-	WireVersionCurrent uint16 = 5
+	WireVersionCurrent uint16 = 6
 	WireVersionMin     uint16 = 1
 
 	// 文件头 magic（与 ring.rs 一致）
@@ -49,8 +49,12 @@ const (
 	FlowSnapshotEntrySizeV4 = 210 // v4: 186 + 24
 
 	// v5 payload sizes: adds security extraction fields.
-	// FlowSnapshotEntry: +122 bytes (16+16+64+1+1+2+20+2 = 122)
-	FlowSnapshotEntrySize = 332 // v5: 210 + 122
+	// FlowSnapshotEntry: +122 bytes (16+16+64+1+1+2+20+2+2pad = 122)
+	FlowSnapshotEntrySizeV5 = 332 // v5: 210 + 122
+
+	// v6 payload sizes: adds extended nDPI fields.
+	// +444 bytes (1+3pad+37+3pad+32+32+16+64+64+64+64+32+32)
+	FlowSnapshotEntrySize = 776 // v6: 332 + 444
 
 	// PacketPayload nDPI flag bits (mirror probe/capture/src/worker.rs).
 	NdpiFlagFinal    uint16 = 1 << 0
@@ -212,6 +216,19 @@ type FlowSnapshotFrame struct {
 	HTTPStatus     uint16   // HTTP response status code
 	TLSCertSHA1    [20]byte // first cert SHA1 (TLS 1.2)
 	TLSVersion     uint16   // 0x0303=TLS1.2, 0x0304=TLS1.3
+
+	// Extended nDPI fields (v6). Zero on older frames.
+	Confidence      uint8  // ndpi_confidence_t
+	JA4Client       string // JA4 fingerprint (up to 37 chars)
+	SSHHasshClient  string // SSH HASSH client (32-char hex)
+	SSHHasshServer  string // SSH HASSH server (32-char hex)
+	TLSAlpn         string // negotiated ALPN (up to 16 chars)
+	TLSIssuerDN     string // TLS cert issuer DN
+	TLSSubjectDN    string // TLS cert subject DN
+	HTTPUrl         string // HTTP request URL
+	HTTPUserAgent   string // HTTP User-Agent
+	HTTPContentType string // HTTP response Content-Type
+	HTTPServer      string // HTTP response Server header
 }
 
 // HeartbeatFrame is the decoded form of a FrameTypeHeartbeat frame.
@@ -234,6 +251,18 @@ var (
 	ErrPayloadShort = errors.New("ipc: payload shorter than declared")
 	ErrUnknownType  = errors.New("ipc: unknown frame type")
 )
+
+// trimNul trims a NUL-padded byte slice to a Go string.
+func trimNul(b []byte) string {
+	n := bytes.IndexByte(b, 0)
+	if n < 0 {
+		n = len(b)
+	}
+	if n == 0 {
+		return ""
+	}
+	return string(b[:n])
+}
 
 // DecodeHeader parses the first 32 bytes of `b` as a FrameHeader.
 // It validates magic + version.
@@ -333,9 +362,9 @@ func DecodePacket(h FrameHeader, payload []byte) (PacketFrame, error) {
 
 // DecodeFlowSnapshot parses a FlowSnapshot frame body. PayloadLen is exactly
 // one FlowSnapshotEntry (current capture impl pushes one entry per frame).
-// Supports v1 (74 bytes), v2 (90 bytes), v3 (186 bytes), v4 (210 bytes), v5 (332 bytes).
+// Supports v1 (74B), v2 (90B), v3 (186B), v4 (210B), v5 (332B), v6 (776B).
 func DecodeFlowSnapshot(h FrameHeader, payload []byte) (FlowSnapshotFrame, error) {
-	entrySize := FlowSnapshotEntrySize // v5
+	entrySize := FlowSnapshotEntrySize // v6
 	switch {
 	case h.Version <= 1:
 		entrySize = FlowSnapshotEntrySizeV1
@@ -345,6 +374,8 @@ func DecodeFlowSnapshot(h FrameHeader, payload []byte) (FlowSnapshotFrame, error
 		entrySize = FlowSnapshotEntrySizeV3
 	case h.Version == 4:
 		entrySize = FlowSnapshotEntrySizeV4
+	case h.Version == 5:
+		entrySize = FlowSnapshotEntrySizeV5
 	}
 	if len(payload) < entrySize {
 		return FlowSnapshotFrame{}, ErrPayloadShort
@@ -405,6 +436,22 @@ func DecodeFlowSnapshot(h FrameHeader, payload []byte) (FlowSnapshotFrame, error
 		f.HTTPStatus = binary.LittleEndian.Uint16(payload[off+98 : off+100])
 		copy(f.TLSCertSHA1[:], payload[off+100:off+120])
 		f.TLSVersion = binary.LittleEndian.Uint16(payload[off+120 : off+122])
+	}
+	if h.Version >= 6 {
+		off := 332 // v5 size
+		f.Confidence = payload[off]
+		// off+1..off+4 = _pad_v6
+		f.JA4Client = trimNul(payload[off+4 : off+4+37])
+		// off+41..off+44 = _pad_v6b
+		f.SSHHasshClient = trimNul(payload[off+44 : off+44+32])
+		f.SSHHasshServer = trimNul(payload[off+76 : off+76+32])
+		f.TLSAlpn = trimNul(payload[off+108 : off+108+16])
+		f.TLSIssuerDN = trimNul(payload[off+124 : off+124+64])
+		f.TLSSubjectDN = trimNul(payload[off+188 : off+188+64])
+		f.HTTPUrl = trimNul(payload[off+252 : off+252+64])
+		f.HTTPUserAgent = trimNul(payload[off+316 : off+316+64])
+		f.HTTPContentType = trimNul(payload[off+380 : off+380+32])
+		f.HTTPServer = trimNul(payload[off+412 : off+412+32])
 	}
 	return f, nil
 }

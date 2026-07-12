@@ -18,7 +18,6 @@ import (
 var (
 	ErrNotDNS   = errors.New("not a DNS packet")
 	ErrNotHTTP  = errors.New("not an HTTP packet")
-	ErrNotICMP  = errors.New("not an ICMP packet")
 	ErrParseErr = errors.New("parse error")
 )
 
@@ -384,54 +383,6 @@ func isPrintableText(s string) bool {
 
 	// 降低阈值到 70%，更容易识别为文本
 	return total > 0 && float64(printable)/float64(total) > 0.7
-}
-
-// ParseICMP parses an ICMP packet
-func ParseICMP(pkt *model.Packet) (*model.Session, error) {
-	if pkt.Protocol != "ICMP" && pkt.Protocol != "ICMPv6" {
-		return nil, ErrNotICMP
-	}
-
-	packet := gopacket.NewPacket(pkt.Data, layers.LayerTypeEthernet, gopacket.Default)
-
-	// Get ICMP layer
-	icmpLayer := packet.Layer(layers.LayerTypeICMPv4)
-	if icmpLayer == nil {
-		// Try ICMPv6
-		icmpLayer = packet.Layer(layers.LayerTypeICMPv6)
-		if icmpLayer == nil {
-			return nil, ErrNotICMP
-		}
-	}
-
-	session := &model.Session{
-		Timestamp: pkt.Timestamp,
-		FiveTuple: model.FiveTuple{
-			SrcIP:    pkt.SrcIP,
-			DstIP:    pkt.DstIP,
-			Protocol: "ICMP",
-		},
-		Type:        "ICMP",
-		PayloadSize: pkt.CaptureLen,
-		TTL:         pkt.Timestamp.Add(7 * 24 * time.Hour),
-
-		// 继承进程信息
-		ProcessPID:  pkt.ProcessPID,
-		ProcessName: pkt.ProcessName,
-		ProcessExe:  pkt.ProcessExe,
-	}
-
-	// Extract ICMP details
-	if icmp4, ok := icmpLayer.(*layers.ICMPv4); ok {
-		session.ICMPType = uint8(icmp4.TypeCode.Type())
-		session.ICMPCode = uint8(icmp4.TypeCode.Code())
-		session.ICMPSeq = icmp4.Seq
-	} else if icmp6, ok := icmpLayer.(*layers.ICMPv6); ok {
-		session.ICMPType = uint8(icmp6.TypeCode.Type())
-		session.ICMPCode = uint8(icmp6.TypeCode.Code())
-	}
-
-	return session, nil
 }
 
 // IsHTTPData checks if data looks like an HTTP request or response.

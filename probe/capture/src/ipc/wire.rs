@@ -9,7 +9,9 @@ pub const MAGIC: u32 = 0x5347_4346; // "SGCF"
 /// QUIC SNI) as a fixed 96-byte buffer at the tail of FlowSnapshotEntry.
 /// v4 adds L2 link layer fields (src/dst MAC, EtherType, VLAN, ARP, L2Proto).
 /// Go agent must accept v1, v2, v3 and v4.
-pub const VERSION: u16 = 5;
+/// v6 adds extended nDPI fields: confidence, JA4, SSH HASSH, TLS ALPN/DN,
+/// HTTP URL/UA/CT/Server.
+pub const VERSION: u16 = 6;
 
 #[repr(u16)]
 #[derive(Clone, Copy, Debug)]
@@ -174,6 +176,20 @@ pub struct FlowSnapshotEntry {
     pub tls_cert_sha1: [u8; 20],     // first cert SHA1 (TLS 1.2 only)
     pub tls_version: u16,            // 0x0303=TLS1.2, 0x0304=TLS1.3
     pub _pad_v5: [u8; 2],           // alignment padding
+    // ─── v6 additions: extended nDPI fields ────────────────────────
+    pub confidence: u8,              // ndpi_confidence_t as u8
+    pub _pad_v6: [u8; 3],           // alignment padding
+    pub ja4_client: [u8; 37],        // JA4 fingerprint string
+    pub _pad_v6b: [u8; 3],          // alignment padding
+    pub ssh_hassh_client: [u8; 32],  // SSH HASSH client hex
+    pub ssh_hassh_server: [u8; 32],  // SSH HASSH server hex
+    pub tls_alpn: [u8; 16],          // negotiated ALPN
+    pub tls_issuer_dn: [u8; 64],     // TLS cert issuer DN
+    pub tls_subject_dn: [u8; 64],    // TLS cert subject DN
+    pub http_url: [u8; 64],          // HTTP request URL
+    pub http_user_agent: [u8; 64],   // HTTP User-Agent
+    pub http_content_type: [u8; 32], // HTTP response Content-Type
+    pub http_server: [u8; 32],       // HTTP response Server header
 }
 
 pub const FLOW_SNAPSHOT_ENTRY_SIZE: usize = std::mem::size_of::<FlowSnapshotEntry>();

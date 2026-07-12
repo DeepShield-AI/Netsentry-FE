@@ -176,14 +176,13 @@ impl Detector {
         let is_final = detected && !extra;
 
         let risk = unsafe { sg_ndpi_flow_risk(ctx.as_const()) };
+        let confidence = unsafe { ffi::sg_ndpi_flow_confidence(ctx.as_const()) };
 
         Classification {
             master_proto: proto.proto.master_protocol,
             app_proto: proto.proto.app_protocol,
             category: proto.category as u16,
-            confidence: 0, // confidence field lives on the flow, not the
-                           // returned proto, in 4.12. We could read it via
-                           // a shim accessor — left at 0 for M1.
+            confidence,
             is_final,
             risk,
         }
@@ -206,6 +205,91 @@ impl Detector {
         let mut buf = [0u8; 96];
         let n = unsafe { sg_ndpi_flow_host(flow.as_const(), buf.as_mut_ptr() as *mut c_char, buf.len()) };
         if n == 0 { None } else { Some(String::from_utf8_lossy(&buf[..n]).into_owned()) }
+    }
+
+    // ─── v5 security field extraction ─────────────────────────────
+
+    /// Extract JA3 client fingerprint as 16-byte binary MD5.
+    pub fn flow_ja3_client(&self, flow: &FlowCtx) -> [u8; 16] {
+        let mut dst = [0u8; 16];
+        unsafe { ffi::sg_ndpi_flow_ja3_client(flow.as_const(), dst.as_mut_ptr()); }
+        dst
+    }
+
+    /// Extract JA3S server fingerprint as 16-byte binary MD5.
+    pub fn flow_ja3_server(&self, flow: &FlowCtx) -> [u8; 16] {
+        let mut dst = [0u8; 16];
+        unsafe { ffi::sg_ndpi_flow_ja3_server(flow.as_const(), dst.as_mut_ptr()); }
+        dst
+    }
+
+    pub fn flow_tls_version(&self, flow: &FlowCtx) -> u16 {
+        unsafe { ffi::sg_ndpi_flow_tls_version(flow.as_const()) }
+    }
+
+    pub fn flow_tls_cert_sha1(&self, flow: &FlowCtx) -> [u8; 20] {
+        let mut dst = [0u8; 20];
+        unsafe { ffi::sg_ndpi_flow_tls_cert_sha1(flow.as_const(), dst.as_mut_ptr()); }
+        dst
+    }
+
+    pub fn flow_http_method(&self, flow: &FlowCtx) -> u8 {
+        unsafe { ffi::sg_ndpi_flow_http_method(flow.as_const()) }
+    }
+
+    pub fn flow_http_status(&self, flow: &FlowCtx) -> u16 {
+        unsafe { ffi::sg_ndpi_flow_http_status(flow.as_const()) }
+    }
+
+    /// Extract DNS answer IPs into a 64-byte buffer (up to 4 × 16B slots).
+    /// Returns (buffer, answer_count).
+    pub fn flow_dns_answers(&self, flow: &FlowCtx) -> ([u8; 64], u8) {
+        let mut dst = [0u8; 64];
+        let n = unsafe { ffi::sg_ndpi_flow_dns_answers(flow.as_const(), dst.as_mut_ptr()) };
+        (dst, n)
+    }
+
+    // ─── v6 extended field extraction ─────────────────────────────
+
+    /// Extract a fixed-size string field via a shim function.
+    fn extract_str<const N: usize>(
+        flow: &FlowCtx,
+        f: unsafe extern "C" fn(*const ffi::NdpiFlow, *mut c_char, usize) -> usize,
+    ) -> [u8; N] {
+        let mut buf = [0u8; N];
+        unsafe { f(flow.as_const(), buf.as_mut_ptr() as *mut c_char, N); }
+        buf
+    }
+
+    pub fn flow_ja4_client(&self, flow: &FlowCtx) -> [u8; 37] {
+        Self::extract_str::<37>(flow, ffi::sg_ndpi_flow_ja4_client)
+    }
+    pub fn flow_ssh_hassh_client(&self, flow: &FlowCtx) -> [u8; 32] {
+        Self::extract_str::<32>(flow, ffi::sg_ndpi_flow_ssh_hassh_client)
+    }
+    pub fn flow_ssh_hassh_server(&self, flow: &FlowCtx) -> [u8; 32] {
+        Self::extract_str::<32>(flow, ffi::sg_ndpi_flow_ssh_hassh_server)
+    }
+    pub fn flow_tls_alpn(&self, flow: &FlowCtx) -> [u8; 16] {
+        Self::extract_str::<16>(flow, ffi::sg_ndpi_flow_tls_alpn)
+    }
+    pub fn flow_tls_issuer_dn(&self, flow: &FlowCtx) -> [u8; 64] {
+        Self::extract_str::<64>(flow, ffi::sg_ndpi_flow_tls_issuer_dn)
+    }
+    pub fn flow_tls_subject_dn(&self, flow: &FlowCtx) -> [u8; 64] {
+        Self::extract_str::<64>(flow, ffi::sg_ndpi_flow_tls_subject_dn)
+    }
+    pub fn flow_http_url(&self, flow: &FlowCtx) -> [u8; 64] {
+        Self::extract_str::<64>(flow, ffi::sg_ndpi_flow_http_url)
+    }
+    pub fn flow_http_user_agent(&self, flow: &FlowCtx) -> [u8; 64] {
+        Self::extract_str::<64>(flow, ffi::sg_ndpi_flow_http_user_agent)
+    }
+    pub fn flow_http_content_type(&self, flow: &FlowCtx) -> [u8; 32] {
+        Self::extract_str::<32>(flow, ffi::sg_ndpi_flow_http_content_type)
+    }
+    pub fn flow_http_server(&self, flow: &FlowCtx) -> [u8; 32] {
+        Self::extract_str::<32>(flow, ffi::sg_ndpi_flow_http_server)
     }
 }
 

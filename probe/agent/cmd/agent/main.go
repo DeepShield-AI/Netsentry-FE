@@ -179,7 +179,7 @@ func main() {
 	// ─── 主流水线：解析 + cache + reassembly + persistence ────────────────────────
 	// Ring 容量全部来自 agent.yaml 的 cache: 段。
 	caches := pipeline.NewCachesFrom(pipeline.CacheCaps{
-		DNS: cfg.Cache.DNS, HTTP: cfg.Cache.HTTP, ICMP: cfg.Cache.ICMP,
+		DNS: cfg.Cache.DNS, HTTP: cfg.Cache.HTTP,
 		TLS: cfg.Cache.TLS, Alerts: cfg.Cache.Alerts, Flows: cfg.Cache.Flows,
 		L2Events: cfg.Cache.L2Events, DNSTx: cfg.Cache.DNSTx, HTTPTx: cfg.Cache.HTTPTx,
 	})
@@ -514,7 +514,6 @@ func main() {
 	mux.HandleFunc("/system-info", systemInfoHandler())
 	mux.HandleFunc("/recent/dns", recentHandler(caches.DNS))
 	mux.HandleFunc("/recent/http", recentHandler(caches.HTTP))
-	mux.HandleFunc("/recent/icmp", recentHandler(caches.ICMP))
 	mux.HandleFunc("/recent/tls", recentHandler(caches.TLS))
 	mux.HandleFunc("/recent/alerts", recentAlertsHandler(caches.Alerts))
 	mux.HandleFunc("/recent/flows", recentFlowsHandler(caches.Flows))
@@ -528,8 +527,6 @@ func main() {
 	mux.HandleFunc("/recent/db", recentHandler(caches.DB))
 	mux.HandleFunc("/recent/auth", recentHandler(caches.Auth))
 	mux.HandleFunc("/recent/ssh", recentHandler(caches.SSH))
-	mux.HandleFunc("/recent/syslog", recentHandler(caches.Syslog))
-	mux.HandleFunc("/recent/netbios", recentHandler(caches.NetBIOS))
 	// Historical / aggregated endpoints — served only when ClickHouse is
 	// reachable. When chQuery is nil they return 503 with {"disabled":true}.
 	mux.HandleFunc("/history/dns_transactions", historyDNSTxHandler(chQuery))
@@ -545,13 +542,8 @@ func main() {
 	mux.HandleFunc("/history/hunt", huntHandler(chQuery))
 	// Flow features (lzprobe extractor over stored PCAP); ?flow_hash= for the drawer.
 	mux.HandleFunc("/history/flow-features", flowFeaturesHandler(chQuery))
-	mux.HandleFunc("/history/dns", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryDNSSessions))
-	mux.HandleFunc("/history/http", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryHTTPSessions))
 	mux.HandleFunc("/history/tls", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryTLSSessions))
-	mux.HandleFunc("/history/icmp", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryICMPSessions))
 	mux.HandleFunc("/history/ssh", sessionHistoryHandler(chQuery, (*store.ClickHouse).QuerySSHSessions))
-	mux.HandleFunc("/history/syslog", sessionHistoryHandler(chQuery, (*store.ClickHouse).QuerySyslogSessions))
-	mux.HandleFunc("/history/netbios", sessionHistoryHandler(chQuery, (*store.ClickHouse).QueryNetBIOSSessions))
 	mux.HandleFunc("/history/alerts", historyAlertsHandler(chQuery))
 	mux.HandleFunc("/insights/transactions", insightsHandler(chQuery))
 	mux.HandleFunc("/insights/overview", overviewStatsHandler(chQuery))
@@ -1054,15 +1046,12 @@ type statsSnap struct {
 	Heartbeats       uint64 `json:"heartbeats"`
 	DNSParsed        uint64 `json:"dns_parsed"`
 	HTTPParsed       uint64 `json:"http_parsed"`
-	ICMPParsed       uint64 `json:"icmp_parsed"`
 	TLSParsed        uint64 `json:"tls_parsed"`
 	SMTPParsed       uint64 `json:"smtp_parsed"`
 	FTPParsed        uint64 `json:"ftp_parsed"`
 	TelnetParsed     uint64 `json:"telnet_parsed"`
 	DBParsed         uint64 `json:"db_parsed"`
 	AuthParsed       uint64 `json:"auth_parsed"`
-	SyslogParsed     uint64 `json:"syslog_parsed"`
-	NetBIOSParsed    uint64 `json:"netbios_parsed"`
 	ParseErrors      uint64 `json:"parse_errors"`
 	DNSTxPaired      uint64 `json:"dns_tx_paired"`
 	DNSTxTimeout     uint64 `json:"dns_tx_timeout"`
@@ -1110,15 +1099,12 @@ func snapshotStats(s *pipeline.Stats) statsSnap {
 		Heartbeats:       s.Heartbeats.Load(),
 		DNSParsed:        s.DNSParsed.Load(),
 		HTTPParsed:       s.HTTPParsed.Load(),
-		ICMPParsed:       s.ICMPParsed.Load(),
 		TLSParsed:        s.TLSParsed.Load(),
 		SMTPParsed:       s.SMTPParsed.Load(),
 		FTPParsed:        s.FTPParsed.Load(),
 		TelnetParsed:     s.TelnetParsed.Load(),
 		DBParsed:         s.DBParsed.Load(),
 		AuthParsed:       s.AuthParsed.Load(),
-		SyslogParsed:     s.SyslogParsed.Load(),
-		NetBIOSParsed:    s.NetBIOSParsed.Load(),
 		ParseErrors:      s.ParseErrors.Load(),
 		DNSTxPaired:      s.DNSTxPaired.Load(),
 		DNSTxTimeout:     s.DNSTxTimeout.Load(),
@@ -1401,7 +1387,7 @@ func statsLogger(ctx context.Context, s *pipeline.Stats) {
 			slog.Info("ipc throughput",
 				"pkt", cur.Packets, "pps", int64(dp), "bytes", cur.Bytes, "mbps", dB/1e6,
 				"dns", cur.DNSParsed, "http", cur.HTTPParsed, "tls", cur.TLSParsed,
-				"icmp", cur.ICMPParsed, "errs", cur.ParseErrors,
+				"errs", cur.ParseErrors,
 				"flows", cur.Flows, "hbs", cur.Heartbeats)
 			prev = cur
 			prevTime = now

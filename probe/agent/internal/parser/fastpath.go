@@ -1,8 +1,8 @@
 // fastpath.go — Gopacket-free hot-path parsers.
 //
-// These are the DNS / QUIC / HTTP / ICMP parsers used by the dispatcher on
-// every packet. Compared to the original ParseDNS/ParseHTTP/ParseQUIC/
-// ParseICMP (which each call `gopacket.NewPacket(...)` — dozens of alloca-
+// These are the DNS / QUIC / HTTP parsers used by the dispatcher on
+// every packet. Compared to the original ParseDNS/ParseHTTP/ParseQUIC
+// (which each call `gopacket.NewPacket(...)` — dozens of alloca-
 // tions per invocation), these variants take the pre-extracted L4 payload
 // and the already-known 5-tuple, so no gopacket work is done on the hot
 // path. Together with parser.L4Payload the per-packet allocation count on
@@ -498,34 +498,4 @@ func isPrintableBytes(b []byte) bool {
 		}
 	}
 	return true
-}
-
-// ─── ICMP ───────────────────────────────────────────────────────────────
-
-// ParseICMPPayload parses an ICMP or ICMPv6 header from the L3 payload
-// (i.e. L4Payload(..., proto=1|58) which returns the ICMP header itself,
-// without advancing past it).
-func ParseICMPPayload(l3Payload []byte, srcIP, dstIP string, isV6 bool, ts time.Time) (*model.Session, error) {
-	if len(l3Payload) < 4 {
-		return nil, ErrNotICMP
-	}
-	s := &model.Session{
-		Timestamp: ts,
-		FiveTuple: model.FiveTuple{
-			SrcIP: srcIP, DstIP: dstIP, Protocol: "ICMP",
-		},
-		Type:        "ICMP",
-		PayloadSize: len(l3Payload),
-		TTL:         ts.Add(7 * 24 * time.Hour),
-		ICMPType:    l3Payload[0],
-		ICMPCode:    l3Payload[1],
-	}
-	// Sequence number lives at bytes 6–7 for echo request/reply
-	// (types 0/8 for ICMPv4, 128/129 for ICMPv6).
-	if !isV6 && (l3Payload[0] == 0 || l3Payload[0] == 8) && len(l3Payload) >= 8 {
-		s.ICMPSeq = binary.BigEndian.Uint16(l3Payload[6:8])
-	} else if isV6 && (l3Payload[0] == 128 || l3Payload[0] == 129) && len(l3Payload) >= 8 {
-		s.ICMPSeq = binary.BigEndian.Uint16(l3Payload[6:8])
-	}
-	return s, nil
 }

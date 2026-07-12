@@ -115,4 +115,26 @@ extern "C" {
     pub fn sg_ndpi_flow_sizeof() -> u32;
     pub fn sg_ndpi_flow_risk(flow: *const NdpiFlow) -> u64;
     pub fn sg_ndpi_flow_host(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+
+    // ─── v5 security field extractors ────────────────────────────────
+    pub fn sg_ndpi_flow_confidence(flow: *const NdpiFlow) -> u8;
+    pub fn sg_ndpi_flow_ja3_client(flow: *const NdpiFlow, dst: *mut u8) -> c_int;
+    pub fn sg_ndpi_flow_ja3_server(flow: *const NdpiFlow, dst: *mut u8) -> c_int;
+    pub fn sg_ndpi_flow_tls_version(flow: *const NdpiFlow) -> u16;
+    pub fn sg_ndpi_flow_tls_cert_sha1(flow: *const NdpiFlow, dst: *mut u8);
+    pub fn sg_ndpi_flow_http_method(flow: *const NdpiFlow) -> u8;
+    pub fn sg_ndpi_flow_http_status(flow: *const NdpiFlow) -> u16;
+    pub fn sg_ndpi_flow_dns_answers(flow: *const NdpiFlow, dst: *mut u8) -> u8;
+
+    // ─── v6 extended field extractors ────────────────────────────────
+    pub fn sg_ndpi_flow_ja4_client(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_ssh_hassh_client(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_ssh_hassh_server(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_tls_alpn(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_tls_issuer_dn(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_tls_subject_dn(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_http_url(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_http_user_agent(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_http_content_type(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
+    pub fn sg_ndpi_flow_http_server(flow: *const NdpiFlow, dst: *mut c_char, dst_len: usize) -> usize;
 }

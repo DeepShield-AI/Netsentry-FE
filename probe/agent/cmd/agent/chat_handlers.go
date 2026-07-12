@@ -61,9 +61,9 @@ func (te *toolExecutor) execute(name, argsJSON string) string {
 	case "query_sessions":
 		return te.queryHunt(args)
 	case "query_dns":
-		return te.queryHistory(args, "dns")
+		return te.queryDNSTx(args)
 	case "query_http":
-		return te.queryHistory(args, "http")
+		return te.queryHTTPTx(args)
 	case "query_alerts":
 		return te.queryAlerts(args)
 	case "get_top_talkers":
@@ -161,18 +161,18 @@ func (te *toolExecutor) queryHunt(args map[string]any) string {
 			SrcPort: f.FiveTuple.SrcPort, DstPort: f.FiveTuple.DstPort,
 			Proto: f.FiveTuple.Protocol, AppProto: f.AppProto,
 			Host: f.Host, Bytes: f.BytesCount, Packets: f.PacketCount,
-			Category: f.Category, Risk: f.NdpiRisk, Process: f.ProcessName,
+			Category: f.Category, Risk: f.NdpiRisk,
 		})
 	}
 	result, _ := json.Marshal(map[string]any{"total": total, "count": len(flows), "flows": summaries})
 	return string(result)
 }
 
-func (te *toolExecutor) queryHistory(args map[string]any, kind string) string {
+func (te *toolExecutor) queryDNSTx(args map[string]any) string {
 	if te.chQuery == nil {
 		return `{"error":"ClickHouse 未连接"}`
 	}
-	q := store.HistQuery{}
+	q := store.TxQuery{}
 	if s, ok := args["since"].(string); ok && s != "" {
 		q.Since = llm.ParseFlexTime(s)
 	}
@@ -190,24 +190,42 @@ func (te *toolExecutor) queryHistory(args map[string]any, kind string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.QueryTimeoutS)*time.Second)
 	defer cancel()
 
-	switch kind {
-	case "dns":
-		sessions, total, err := te.chQuery.QueryDNSSessions(ctx, q)
-		if err != nil {
-			return fmt.Sprintf(`{"error":"%s"}`, err.Error())
-		}
-		result, _ := json.Marshal(map[string]any{"total": total, "count": len(sessions), "sessions": sessions})
-		return string(result)
-	case "http":
-		sessions, total, err := te.chQuery.QueryHTTPSessions(ctx, q)
-		if err != nil {
-			return fmt.Sprintf(`{"error":"%s"}`, err.Error())
-		}
-		result, _ := json.Marshal(map[string]any{"total": total, "count": len(sessions), "sessions": sessions})
-		return string(result)
-	default:
-		return `{"error":"unknown kind"}`
+	txs, total, err := te.chQuery.QueryDNSTx(ctx, q)
+	if err != nil {
+		return fmt.Sprintf(`{"error":"%s"}`, err.Error())
 	}
+	result, _ := json.Marshal(map[string]any{"total": total, "count": len(txs), "transactions": txs})
+	return string(result)
+}
+
+func (te *toolExecutor) queryHTTPTx(args map[string]any) string {
+	if te.chQuery == nil {
+		return `{"error":"ClickHouse 未连接"}`
+	}
+	q := store.TxQuery{}
+	if s, ok := args["since"].(string); ok && s != "" {
+		q.Since = llm.ParseFlexTime(s)
+	}
+	if s, ok := args["until"].(string); ok && s != "" {
+		q.Until = llm.ParseFlexTime(s)
+	}
+	if q.Since.IsZero() {
+		q.Since = time.Now().Add(-1 * time.Hour)
+	}
+	if v, ok := args["q"].(string); ok {
+		q.Search = v
+	}
+	q.Limit = llm.IntArg(args, "limit", 20)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(te.params.QueryTimeoutS)*time.Second)
+	defer cancel()
+
+	txs, total, err := te.chQuery.QueryHTTPTx(ctx, q)
+	if err != nil {
+		return fmt.Sprintf(`{"error":"%s"}`, err.Error())
+	}
+	result, _ := json.Marshal(map[string]any{"total": total, "count": len(txs), "transactions": txs})
+	return string(result)
 }
 
 func (te *toolExecutor) queryAlerts(args map[string]any) string {

@@ -153,13 +153,34 @@ GO_PREFIX="/usr/local/go"
 CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 NDPI_SRC="/usr/local/src/nDPI"
 
-# GitHub mirror for China.
+# GitHub mirror for China — try multiple proxies with connectivity fallback.
+# Usage: gh_url "https://github.com/user/repo/archive/v1.0.tar.gz"
+GH_MIRROR=""
 gh_url() {
     local url="$1"
-    if [ "$USE_CN_MIRROR" = "1" ]; then
-        echo "https://ghfast.top/$url"
-    else
+    if [ "$USE_CN_MIRROR" = "0" ]; then
         echo "$url"
+        return
+    fi
+    # Cache the first working mirror for subsequent calls.
+    if [ -z "$GH_MIRROR" ]; then
+        for m in "https://ghfast.top" "https://ghproxy.net" "https://gh-proxy.com"; do
+            if curl -sSf --connect-timeout 5 --max-time 10 "$m" -o /dev/null 2>/dev/null; then
+                GH_MIRROR="$m"
+                info "Using GitHub mirror: $m"
+                break
+            fi
+        done
+        # Fallback: try direct GitHub (may work on some CN networks).
+        if [ -z "$GH_MIRROR" ]; then
+            warn "No GitHub mirror reachable — trying direct access"
+            GH_MIRROR="__direct__"
+        fi
+    fi
+    if [ "$GH_MIRROR" = "__direct__" ]; then
+        echo "$url"
+    else
+        echo "${GH_MIRROR}/$url"
     fi
 }
 
@@ -191,6 +212,18 @@ declare -a PAC_PKGS=(
 if [ "$CHECK_ONLY" = "1" ]; then
     info "(check-only) would install: ${APT_PKGS[*]:0:5} ..."
 else
+    # Configure China APT mirror if needed (before first apt-get update).
+    if [ "$USE_CN_MIRROR" = "1" ] && [ "$PKG" = "apt" ]; then
+        if ! grep -q 'mirrors.aliyun.com' /etc/apt/sources.list 2>/dev/null; then
+            info "Configuring China APT mirror (mirrors.aliyun.com)..."
+            sed -i.bak \
+                -e 's|archive.ubuntu.com|mirrors.aliyun.com|g' \
+                -e 's|security.ubuntu.com|mirrors.aliyun.com|g' \
+                -e 's|deb.debian.org|mirrors.aliyun.com|g' \
+                /etc/apt/sources.list 2>/dev/null || true
+            ok "APT mirror set to mirrors.aliyun.com"
+        fi
+    fi
     case "$PKG" in
         apt)
             export DEBIAN_FRONTEND=noninteractive
@@ -314,19 +347,48 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 if [ "$need_node" = "1" ] && [ "$CHECK_ONLY" = "0" ]; then
-    case "$PKG" in
-        apt)
-            curl -fsSL https://deb.nodesource.com/setup_20.x | bash - >"$LOG_DIR/05-nodesource.log" 2>&1
-            run_logged 05-node-install apt-get install -y nodejs
-            ;;
-        dnf)
-            curl -fsSL https://rpm.nodesource.com/setup_20.x | bash - >"$LOG_DIR/05-nodesource.log" 2>&1
-            run_logged 05-node-install dnf install -y nodejs
-            ;;
-        pacman)
-            run_logged 05-node-install pacman -Sy --noconfirm nodejs npm
-            ;;
-    esac
+    _node_installed=0
+    if [ "$USE_CN_MIRROR" = "1" ]; then
+        # China: prefer npmmirror binary mirror (more reliable than NodeSource in CN).
+        info "Installing Node.js 20 via npmmirror binary mirror..."
+        arch="$(uname -m)"
+        case "$arch" in
+            x86_64)  nodearch=x64 ;;
+            aarch64) nodearch=arm64 ;;
+            armv7l)  nodearch=armv7l ;;
+            *) nodearch=x64 ;;
+        esac
+        NODE_TAR="node-v20.18.0-linux-${nodearch}.tar.xz"
+        NODE_URL="https://cdn.npmmirror.com/binaries/node/v20.18.0/${NODE_TAR}"
+        if curl -fSL "$NODE_URL" -o "/tmp/$NODE_TAR" >"$LOG_DIR/05-node-download.log" 2>&1; then
+            rm -rf /usr/local/node
+            mkdir -p /usr/local/node
+            tar -xJf "/tmp/$NODE_TAR" --strip-components=1 -C /usr/local/node
+            rm -f "/tmp/$NODE_TAR"
+            ln -sf /usr/local/node/bin/node /usr/local/bin/node
+            ln -sf /usr/local/node/bin/npm  /usr/local/bin/npm
+            ln -sf /usr/local/node/bin/npx  /usr/local/bin/npx
+            hash -r
+            _node_installed=1
+        else
+            warn "npmmirror download failed — falling back to NodeSource"
+        fi
+    fi
+    if [ "$_node_installed" = "0" ]; then
+        case "$PKG" in
+            apt)
+                curl -fsSL https://deb.nodesource.com/setup_20.x | bash - >"$LOG_DIR/05-nodesource.log" 2>&1
+                run_logged 05-node-install apt-get install -y nodejs
+                ;;
+            dnf)
+                curl -fsSL https://rpm.nodesource.com/setup_20.x | bash - >"$LOG_DIR/05-nodesource.log" 2>&1
+                run_logged 05-node-install dnf install -y nodejs
+                ;;
+            pacman)
+                run_logged 05-node-install pacman -Sy --noconfirm nodejs npm
+                ;;
+        esac
+    fi
     ok "Node $(node -v) installed"
 fi
 

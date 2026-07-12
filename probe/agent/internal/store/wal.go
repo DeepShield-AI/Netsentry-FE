@@ -33,10 +33,7 @@ import (
 
 // WAL entry type tags.
 const (
-	walEntryDNS     uint8 = 1
-	walEntryHTTP    uint8 = 2
 	walEntryTLS     uint8 = 3
-	walEntryICMP    uint8 = 4
 	walEntryFlow    uint8 = 5
 	walEntryL2Frame uint8 = 6
 	walEntryAlert   uint8 = 7
@@ -95,10 +92,7 @@ func NewWALStore(walDir string, downstream Store) (*WALStore, error) {
 
 // ────── Hot-path Push methods (append to WAL segment) ──────────────────────
 
-func (w *WALStore) PushDNS(s *model.Session)            { w.appendEntry(walEntryDNS, s) }
-func (w *WALStore) PushHTTP(s *model.Session)           { w.appendEntry(walEntryHTTP, s) }
 func (w *WALStore) PushTLS(s *model.Session)            { w.appendEntry(walEntryTLS, s) }
-func (w *WALStore) PushICMP(s *model.Session)           { w.appendEntry(walEntryICMP, s) }
 func (w *WALStore) PushFlow(f *model.Flow)              { w.appendEntry(walEntryFlow, f) }
 func (w *WALStore) PushL2Frame(f *model.Flow)           { w.appendEntry(walEntryL2Frame, f) }
 func (w *WALStore) PushAlert(a *model.Alert)            { w.appendEntry(walEntryAlert, a) }

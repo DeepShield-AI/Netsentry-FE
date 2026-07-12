@@ -16,10 +16,12 @@
 package pipeline
 
 import (
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,7 +45,6 @@ import (
 type Caches struct {
 	DNS    *cache.Ring[model.Session]
 	HTTP   *cache.Ring[model.Session]
-	ICMP   *cache.Ring[model.Session]
 	TLS    *cache.Ring[model.Session] // M1-S2: 经 reassembly 后解析的 TLS 会话
 	Alerts *cache.Ring[model.Alert]   // M1-S3: 最近告警，供 dashboard 直接查看
 
@@ -67,22 +68,20 @@ type Caches struct {
 	HTTPTx *cache.Ring[model.HTTPTransaction]
 
 	// Audit protocol caches (SMTP/FTP/Telnet/Database/Auth).
-	SMTP    *cache.Ring[model.Session]
-	FTP     *cache.Ring[model.Session]
-	Telnet  *cache.Ring[model.Session]
-	DB      *cache.Ring[model.Session]
-	Auth    *cache.Ring[model.Session]
-	SSH     *cache.Ring[model.Session]
-	Syslog  *cache.Ring[model.Session]
-	NetBIOS *cache.Ring[model.Session]
+	SMTP   *cache.Ring[model.Session]
+	FTP    *cache.Ring[model.Session]
+	Telnet *cache.Ring[model.Session]
+	DB     *cache.Ring[model.Session]
+	Auth   *cache.Ring[model.Session]
+	SSH    *cache.Ring[model.Session]
 }
 
 // CacheCaps holds every in-memory ring capacity. All fields are entry
 // counts; zero values are clamped to a small default by NewCachesFrom.
 type CacheCaps struct {
-	DNS, HTTP, ICMP, TLS, Alerts, Flows, L2Events, DNSTx, HTTPTx int
-	SMTP, FTP, Telnet, DB, Auth                                  int
-	SSH, Syslog, NetBIOS                                         int
+	DNS, HTTP, TLS, Alerts, Flows, L2Events, DNSTx, HTTPTx int
+	SMTP, FTP, Telnet, DB, Auth                            int
+	SSH                                                    int
 }
 
 // NewCachesFrom builds the ring set from an explicit capacity struct. This
@@ -98,7 +97,6 @@ func NewCachesFrom(c CacheCaps) *Caches {
 	return &Caches{
 		DNS:      cache.New[model.Session](d(c.DNS, 1024)),
 		HTTP:     cache.New[model.Session](d(c.HTTP, 1024)),
-		ICMP:     cache.New[model.Session](d(c.ICMP, 512)),
 		TLS:      cache.New[model.Session](d(c.TLS, 1024)),
 		Alerts:   cache.New[model.Alert](d(c.Alerts, 512)),
 		Flows:    cache.New[model.Flow](d(c.Flows, 4096)),
@@ -111,16 +109,14 @@ func NewCachesFrom(c CacheCaps) *Caches {
 		DB:       cache.New[model.Session](d(c.DB, 512)),
 		Auth:     cache.New[model.Session](d(c.Auth, 256)),
 		SSH:      cache.New[model.Session](d(c.SSH, 256)),
-		Syslog:   cache.New[model.Session](d(c.Syslog, 512)),
-		NetBIOS:  cache.New[model.Session](d(c.NetBIOS, 256)),
 	}
 }
 
 // NewCaches 创建一组 ring，按协议分类。容量自动向上取整到 2 的幂。
 // 保留旧签名供测试使用；L2Events/DNSTx/HTTPTx 取派生默认值。
-func NewCaches(dnsCap, httpCap, icmpCap, tlsCap, alertCap, flowCap int) *Caches {
+func NewCaches(dnsCap, httpCap, tlsCap, alertCap, flowCap int) *Caches {
 	return NewCachesFrom(CacheCaps{
-		DNS: dnsCap, HTTP: httpCap, ICMP: icmpCap, TLS: tlsCap,
+		DNS: dnsCap, HTTP: httpCap, TLS: tlsCap,
 		Alerts: alertCap, Flows: flowCap,
 		L2Events: 512, DNSTx: dnsCap, HTTPTx: httpCap,
 	})
@@ -128,22 +124,19 @@ func NewCaches(dnsCap, httpCap, icmpCap, tlsCap, alertCap, flowCap int) *Caches 
 
 // Stats 是 dispatcher 暴露的累计计数器，atomic 安全。
 type Stats struct {
-	Packets       atomic.Uint64 // IPC OnPacket 调用次数
-	Bytes         atomic.Uint64 // 累计 OrigLen
-	Flows         atomic.Uint64 // FlowSnapshot 帧
-	Heartbeats    atomic.Uint64 // Heartbeat 帧
-	DNSParsed     atomic.Uint64 // 成功解析的 DNS 包数
-	HTTPParsed    atomic.Uint64
-	ICMPParsed    atomic.Uint64
-	TLSParsed     atomic.Uint64 // M1-S2: 经 reassembly 后解析的 TLS handshake 数
-	SMTPParsed    atomic.Uint64
-	FTPParsed     atomic.Uint64
-	TelnetParsed  atomic.Uint64
-	DBParsed      atomic.Uint64
-	AuthParsed    atomic.Uint64
-	SyslogParsed  atomic.Uint64
-	NetBIOSParsed atomic.Uint64
-	ParseErrors   atomic.Uint64 // parser 返回的非 ErrNot* 错误（真正的格式错误）
+	Packets      atomic.Uint64 // IPC OnPacket 调用次数
+	Bytes        atomic.Uint64 // 累计 OrigLen
+	Flows        atomic.Uint64 // FlowSnapshot 帧
+	Heartbeats   atomic.Uint64 // Heartbeat 帧
+	DNSParsed    atomic.Uint64 // 成功解析的 DNS 包数
+	HTTPParsed   atomic.Uint64
+	TLSParsed    atomic.Uint64 // M1-S2: 经 reassembly 后解析的 TLS handshake 数
+	SMTPParsed   atomic.Uint64
+	FTPParsed    atomic.Uint64
+	TelnetParsed atomic.Uint64
+	DBParsed     atomic.Uint64
+	AuthParsed   atomic.Uint64
+	ParseErrors  atomic.Uint64 // parser 返回的非 ErrNot* 错误（真正的格式错误）
 
 	// nDPI (wire v2). All zero when capture is built without the `ndpi` feature.
 	DNSTxPaired      atomic.Uint64 // DNS query+response 成功配对
@@ -620,20 +613,21 @@ func (d *Dispatcher) isLocalRawIP(ip [16]byte, isV6 bool) bool {
 
 // recordPacketBandwidth classifies direction and records per-packet bandwidth.
 // Only called when localCIDRs is configured; otherwise heartbeat path is used.
-func (d *Dispatcher) recordPacketBandwidth(srcIP, dstIP [16]byte, isV6 bool, origLen uint32) {
+// tsNs is the packet's capture timestamp from AF_PACKET (nanoseconds).
+func (d *Dispatcher) recordPacketBandwidth(tsNs uint64, srcIP, dstIP [16]byte, isV6 bool, origLen uint32) {
 	srcLocal := d.isLocalRawIP(srcIP, isV6)
 	dstLocal := d.isLocalRawIP(dstIP, isV6)
 	bytes := uint64(origLen)
 	switch {
 	case srcLocal && !dstLocal:
 		// outbound: local → external = upstream (bytes_out)
-		d.trafficStats.RecordBandwidth(0, bytes, 0, 1)
+		d.trafficStats.RecordBandwidth(tsNs, 0, bytes, 0, 1)
 	case !srcLocal && dstLocal:
 		// inbound: external → local = downstream (bytes_in)
-		d.trafficStats.RecordBandwidth(bytes, 0, 1, 0)
+		d.trafficStats.RecordBandwidth(tsNs, bytes, 0, 1, 0)
 	default:
 		// internal or unknown: count as inbound (observed)
-		d.trafficStats.RecordBandwidth(bytes, 0, 1, 0)
+		d.trafficStats.RecordBandwidth(tsNs, bytes, 0, 1, 0)
 	}
 }
 
@@ -827,8 +821,9 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	// When localCIDRs is configured, classify each IP packet's direction
 	// (upstream/downstream) and record into the bandwidth timeline.
 	// This replaces the heartbeat-based recording which has no direction info.
+	// Uses capture timestamp (p.TsNs) to eliminate batch-processing jitter.
 	if d.trafficStats != nil && len(d.localCIDRs) > 0 {
-		d.recordPacketBandwidth(p.SrcIP, p.DstIP, p.IsV6, p.OrigLen)
+		d.recordPacketBandwidth(p.TsNs, p.SrcIP, p.DstIP, p.IsV6, p.OrigLen)
 	}
 
 	// ── nDPI metrics (wire v2; zero on v1 frames) ────────────────────
@@ -855,22 +850,17 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	hotQUIC := p.Protocol == 17 && (isTLSPort(p.SrcPort) || isTLSPort(p.DstPort))
 	hotHTTP := p.Protocol == 6 && (isHTTPPort(p.SrcPort) || isHTTPPort(p.DstPort))
 	hotTLS := p.Protocol == 6 && (isTLSPort(p.SrcPort) || isTLSPort(p.DstPort))
-	hotICMP := p.Protocol == 1 || p.Protocol == 58
 	needTCPFlags := d.tcpConn != nil && p.Protocol == 6
 	hotSMTP := p.Protocol == 6 && isSMTPPort(p.SrcPort, p.DstPort)
 	hotFTP := p.Protocol == 6 && (p.SrcPort == 21 || p.DstPort == 21)
 	hotTelnet := p.Protocol == 6 && (p.SrcPort == 23 || p.DstPort == 23)
 	hotDB := p.Protocol == 6 && isDBPort(p.SrcPort, p.DstPort)
 	hotAuth := p.Protocol == 6 && isAuthPort(p.SrcPort, p.DstPort)
-	hotSyslog := p.Protocol == 17 && (p.SrcPort == 514 || p.DstPort == 514)
-	hotNetBIOS := (p.Protocol == 17 && (p.SrcPort == 137 || p.DstPort == 137 || p.SrcPort == 138 || p.DstPort == 138)) ||
-		(p.Protocol == 6 && (p.SrcPort == 139 || p.DstPort == 139))
 
 	// parse_level gate: restrict which parsers fire.
 	//   0 = none, 1 = DNS+TLS only, 2 = full (default)
 	if d.parseLevel < 2 {
 		hotHTTP = false
-		hotICMP = false
 		if d.parseLevel < 1 {
 			hotDNS = false
 			hotQUIC = false
@@ -879,7 +869,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	}
 
 	hotAudit := hotSMTP || hotFTP || hotTelnet || hotDB || hotAuth
-	if !hotDNS && !hotQUIC && !hotHTTP && !hotTLS && !hotICMP && !needTCPFlags && !hotAudit && !hotSyslog && !hotNetBIOS {
+	if !hotDNS && !hotQUIC && !hotHTTP && !hotTLS && !needTCPFlags && !hotAudit {
 		return
 	}
 
@@ -890,7 +880,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 
 	switch p.Protocol {
 	case 17: // UDP
-		if !hotDNS && !hotQUIC && !hotSyslog && !hotNetBIOS {
+		if !hotDNS && !hotQUIC {
 			return
 		}
 		payload := parser.L4Payload(p.Bytes, p.IsV6, 17, p.VlanDepth)
@@ -902,8 +892,6 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		if hotDNS {
 			if sess, err := parser.ParseDNSPayload(payload, srcIP, dstIP, p.SrcPort, p.DstPort, now); err == nil {
 				sess.Direction = d.dirFor(srcIP, dstIP)
-				d.caches.DNS.Push(sess)
-				d.store.PushDNS(sess)
 				d.stats.DNSParsed.Add(1)
 				if d.intelEnricher != nil && sess.Domain != "" {
 					d.intelEnricher.LookupDomain(sess.Domain)
@@ -925,28 +913,6 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				d.caches.TLS.Push(sess)
 				d.store.PushTLS(sess)
 				d.stats.TLSParsed.Add(1)
-			}
-		}
-		// Syslog (UDP 514)
-		if hotSyslog {
-			if sess, err := parser.ParseSyslogPayload(payload, srcIP, dstIP, p.SrcPort, p.DstPort, now); err == nil {
-				sess.Direction = d.dirFor(srcIP, dstIP)
-				d.caches.Syslog.Push(sess)
-				d.store.PushSyslog(sess)
-				d.stats.SyslogParsed.Add(1)
-			} else if !isExpectedParseSkip(err) {
-				d.stats.ParseErrors.Add(1)
-			}
-		}
-		// NetBIOS Name Service (UDP 137/138)
-		if hotNetBIOS && (p.SrcPort == 137 || p.DstPort == 137 || p.SrcPort == 138 || p.DstPort == 138) {
-			if sess, err := parser.ParseNetBIOSPayload(payload, srcIP, dstIP, p.SrcPort, p.DstPort, now, "UDP"); err == nil {
-				sess.Direction = d.dirFor(srcIP, dstIP)
-				d.caches.NetBIOS.Push(sess)
-				d.store.PushNetBIOS(sess)
-				d.stats.NetBIOSParsed.Add(1)
-			} else if !isExpectedParseSkip(err) {
-				d.stats.ParseErrors.Add(1)
 			}
 		}
 
@@ -989,7 +955,7 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			}
 		}
 
-		if !hotHTTP && !hotTLS && !hotAudit && !hotNetBIOS {
+		if !hotHTTP && !hotTLS && !hotAudit {
 			return
 		}
 
@@ -1013,8 +979,6 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 						sess.TCPConnectMs = ms
 					}
 				}
-				d.caches.HTTP.Push(sess)
-				d.store.PushHTTP(sess)
 				d.stats.HTTPParsed.Add(1)
 				if d.httpCorr != nil {
 					d.httpCorr.Push(sess)
@@ -1038,38 +1002,6 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
 			}
 			d.parseAuditTCP(payload, srcIPStr, dstIPStr, p.SrcPort, p.DstPort, now)
-		}
-
-		// NetBIOS Session Service (TCP 139)
-		if hotNetBIOS && (p.SrcPort == 139 || p.DstPort == 139) && len(payload) > 0 {
-			if srcIPStr == "" {
-				srcIPStr = d.ipFromBytesInterned(p.SrcIP, p.IsV6)
-				dstIPStr = d.ipFromBytesInterned(p.DstIP, p.IsV6)
-			}
-			if sess, err := parser.ParseNetBIOSPayload(payload, srcIPStr, dstIPStr, p.SrcPort, p.DstPort, now, "TCP"); err == nil {
-				sess.Direction = d.dirFor(srcIPStr, dstIPStr)
-				d.caches.NetBIOS.Push(sess)
-				d.store.PushNetBIOS(sess)
-				d.stats.NetBIOSParsed.Add(1)
-			} else if !isExpectedParseSkip(err) {
-				d.stats.ParseErrors.Add(1)
-			}
-		}
-
-	case 1, 58: // ICMP / ICMPv6
-		payload := parser.L4Payload(p.Bytes, p.IsV6, p.Protocol, p.VlanDepth)
-		if len(payload) == 0 {
-			return
-		}
-		srcIP := d.ipFromBytesInterned(p.SrcIP, p.IsV6)
-		dstIP := d.ipFromBytesInterned(p.DstIP, p.IsV6)
-		if sess, err := parser.ParseICMPPayload(payload, srcIP, dstIP, p.IsV6, now); err == nil {
-			sess.Direction = d.dirFor(srcIP, dstIP)
-			d.caches.ICMP.Push(sess)
-			d.store.PushICMP(sess)
-			d.stats.ICMPParsed.Add(1)
-		} else if !isExpectedParseSkip(err) {
-			d.stats.ParseErrors.Add(1)
 		}
 	}
 }
@@ -1135,6 +1067,27 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		L3Proto:     f.L3Proto,
 		Icmpv6Type:  f.Icmpv6Type,
 		Ipv6ExtMask: f.Ipv6ExtMask,
+		// v5 security fields
+		JA3Hash:        formatHashHex(f.JA3Hash[:]),
+		JA3SHash:       formatHashHex(f.JA3SHash[:]),
+		TLSVersion:     f.TLSVersion,
+		TLSCertSHA1:    formatHashHex(f.TLSCertSHA1[:]),
+		HTTPMethod:     httpMethodString(f.HTTPMethod),
+		HTTPStatus:     f.HTTPStatus,
+		DNSAnswers:     formatDNSAnswers(f.DNSAnswers, f.DNSAnswerCount),
+		DNSAnswerCount: f.DNSAnswerCount,
+		// v6 extended nDPI fields
+		Confidence:      f.Confidence,
+		JA4Client:       f.JA4Client,
+		SSHHasshClient:  f.SSHHasshClient,
+		SSHHasshServer:  f.SSHHasshServer,
+		TLSAlpn:         f.TLSAlpn,
+		TLSIssuerDN:     f.TLSIssuerDN,
+		TLSSubjectDN:    f.TLSSubjectDN,
+		HTTPUrl:         f.HTTPUrl,
+		HTTPUserAgent:   f.HTTPUserAgent,
+		HTTPContentType: f.HTTPContentType,
+		HTTPServer:      f.HTTPServer,
 	}
 	// Flow filter: drop flows to ignored ports and incomplete TCP flows
 	// (SYN scans, RST probes) to reduce session_flows write volume.
@@ -1558,7 +1511,7 @@ func (d *Dispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
 	// direction classification in OnPacket drives the bandwidth timeline
 	// with proper upstream/downstream split.
 	if d.trafficStats != nil && len(d.localCIDRs) == 0 && (dBytes > 0 || dPkts > 0) {
-		d.trafficStats.RecordBandwidth(dBytes, 0, dPkts, 0)
+		d.trafficStats.RecordBandwidth(0, dBytes, 0, dPkts, 0)
 	}
 	if hb.IPCPushed > prev.IpcPushed {
 		d.stats.CaptureIpcPushed.Add(hb.IPCPushed - prev.IpcPushed)
@@ -1752,10 +1705,10 @@ func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
 }
 
 // isExpectedParseSkip：parser 返回的 "不是这个协议" 错误是预期的（绝大多数包），
-// 不应计入 ParseErrors。这些是 ErrNotDNS / ErrNotHTTP / ErrNotICMP。
+// 不应计入 ParseErrors。这些是 ErrNotDNS / ErrNotHTTP。
 func isExpectedParseSkip(err error) bool {
 	switch err {
-	case parser.ErrNotDNS, parser.ErrNotHTTP, parser.ErrNotICMP:
+	case parser.ErrNotDNS, parser.ErrNotHTTP:
 		return true
 	}
 	return false
@@ -1908,6 +1861,84 @@ func severityMeetsThreshold(severity, threshold string) bool {
 		return true // unknown threshold → store everything
 	}
 	return r >= t
+}
+
+// formatHashHex converts a binary hash to a hex string.
+// Returns empty string for all-zero hashes.
+func formatHashHex(b []byte) string {
+	allZero := true
+	for _, v := range b {
+		if v != 0 {
+			allZero = false
+			break
+		}
+	}
+	if allZero {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
+// httpMethodString maps nDPI's ndpi_http_method enum value to a string.
+func httpMethodString(m uint8) string {
+	switch m {
+	case 0:
+		return ""
+	case 1:
+		return "OPTIONS"
+	case 2:
+		return "GET"
+	case 3:
+		return "HEAD"
+	case 4:
+		return "PATCH"
+	case 5:
+		return "POST"
+	case 6:
+		return "PUT"
+	case 7:
+		return "DELETE"
+	case 8:
+		return "CONNECT"
+	case 9:
+		return "PROPFIND"
+	case 10:
+		return "REPORT"
+	default:
+		return fmt.Sprintf("METHOD_%d", m)
+	}
+}
+
+// formatDNSAnswers converts the 64-byte DNS answer buffer (up to 4 × 16B
+// slots) into a comma-separated string of IP addresses.
+func formatDNSAnswers(buf [64]byte, count uint8) string {
+	if count == 0 {
+		return ""
+	}
+	n := int(count)
+	if n > 4 {
+		n = 4
+	}
+	ips := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		slot := buf[i*16 : i*16+16]
+		// Check if IPv6 (bytes 4-15 non-zero)
+		isV6 := false
+		for j := 4; j < 16; j++ {
+			if slot[j] != 0 {
+				isV6 = true
+				break
+			}
+		}
+		if isV6 {
+			ip := net.IP(slot[:16])
+			ips = append(ips, ip.String())
+		} else {
+			ip := net.IP(slot[:4])
+			ips = append(ips, ip.String())
+		}
+	}
+	return strings.Join(ips, ",")
 }
 
 // splitDomain splits "sub.example.com" → base="example.com", sub="sub".

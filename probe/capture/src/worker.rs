@@ -225,6 +225,7 @@ pub fn run(
 
                 // ── nDPI classification ─────────────────────────────
                 let mut ndpi_flags: u16 = if is_new { NDPI_FLAG_FIRST_PKT } else { 0 };
+                let mut extract_security = false;
                 let cls: Classification = if let Some(st) = flow.ndpi_state_mut(&parsed.five_tuple) {
                     if st.finalised {
                         st.cls
@@ -245,13 +246,71 @@ pub fn run(
                         if c.is_final {
                             st.finalised = true;
                             ndpi_flags |= NDPI_FLAG_FINAL;
-                            st.ctx = None;
+                            extract_security = true;
+                            // NOTE: ctx is NOT dropped here yet — we extract
+                            // security fields below after the borrow of `st`
+                            // ends, then set ctx = None.
                         }
                         c
                     }
                 } else {
                     Classification::default()
                 };
+                // Extract security/metadata fields from the nDPI flow
+                // context into FlowStats. Must happen after the
+                // ndpi_state_mut borrow ends but BEFORE ctx is dropped.
+                if extract_security {
+                    if let Some(fs) = flow.flow_stats_mut(&parsed.five_tuple) {
+                        // Take the ctx out of the Option so we own it (no
+                        // aliasing borrow on fs). Extract fields, then drop.
+                        if let Some(ctx) = fs.ndpi.ctx.take() {
+                            // Protocol-agnostic field
+                            fs.confidence = cls.confidence;
+
+                            // nDPI's `protos` is a C union — reading fields
+                            // for the wrong protocol yields garbage pointers
+                            // that crash in strlen/memcpy.  Gate extraction
+                            // on master_proto.
+                            const PROTO_DNS:  u16 = 5;
+                            const PROTO_HTTP: u16 = 7;
+                            const PROTO_TLS:  u16 = 91;
+                            const PROTO_SSH:  u16 = 92;
+                            const PROTO_QUIC: u16 = 188;
+
+                            match cls.master_proto {
+                                PROTO_TLS | PROTO_QUIC => {
+                                    fs.ja3_hash = detector.flow_ja3_client(&ctx);
+                                    fs.ja3s_hash = detector.flow_ja3_server(&ctx);
+                                    fs.tls_version = detector.flow_tls_version(&ctx);
+                                    fs.tls_cert_sha1 = detector.flow_tls_cert_sha1(&ctx);
+                                    fs.ja4_client = detector.flow_ja4_client(&ctx);
+                                    fs.tls_alpn = detector.flow_tls_alpn(&ctx);
+                                    fs.tls_issuer_dn = detector.flow_tls_issuer_dn(&ctx);
+                                    fs.tls_subject_dn = detector.flow_tls_subject_dn(&ctx);
+                                }
+                                PROTO_SSH => {
+                                    fs.ssh_hassh_client = detector.flow_ssh_hassh_client(&ctx);
+                                    fs.ssh_hassh_server = detector.flow_ssh_hassh_server(&ctx);
+                                }
+                                PROTO_HTTP => {
+                                    fs.http_method = detector.flow_http_method(&ctx);
+                                    fs.http_status = detector.flow_http_status(&ctx);
+                                    fs.http_url = detector.flow_http_url(&ctx);
+                                    fs.http_user_agent = detector.flow_http_user_agent(&ctx);
+                                    fs.http_content_type = detector.flow_http_content_type(&ctx);
+                                    fs.http_server = detector.flow_http_server(&ctx);
+                                }
+                                PROTO_DNS => {
+                                    let (dns_buf, dns_cnt) = detector.flow_dns_answers(&ctx);
+                                    fs.dns_answers = dns_buf;
+                                    fs.dns_answer_count = dns_cnt;
+                                }
+                                _ => {} // other protocols: no union fields to extract
+                            }
+                            // ctx is dropped here → ndpi_free_flow_data runs
+                        }
+                    }
+                }
 
                 // ── IPC 背压降级：连续丢帧过多时切到采样模式 ──
                 let (flow_pkts, flow_ipc_sent) = flow.flow_counters(&parsed.five_tuple);
@@ -603,6 +662,20 @@ fn push_flow_snapshots(
             tls_cert_sha1: s.tls_cert_sha1,
             tls_version: s.tls_version,
             _pad_v5: [0; 2],
+            // v6 extended nDPI fields
+            confidence: s.confidence,
+            _pad_v6: [0; 3],
+            ja4_client: s.ja4_client,
+            _pad_v6b: [0; 3],
+            ssh_hassh_client: s.ssh_hassh_client,
+            ssh_hassh_server: s.ssh_hassh_server,
+            tls_alpn: s.tls_alpn,
+            tls_issuer_dn: s.tls_issuer_dn,
+            tls_subject_dn: s.tls_subject_dn,
+            http_url: s.http_url,
+            http_user_agent: s.http_user_agent,
+            http_content_type: s.http_content_type,
+            http_server: s.http_server,
         };
         // SAFETY: offset within buf.
         unsafe {

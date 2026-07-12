@@ -219,12 +219,14 @@ type Aggregator struct {
 	bwHead       int
 	bwMaxSamples int
 
-	// Current second accumulator
-	curSecond   int64
-	curBytesIn  uint64
-	curBytesOut uint64
-	curPktsIn   uint64
-	curPktsOut  uint64
+	// Windowed second-bucket accumulators. Multiple workers produce
+	// packets with slightly different capture timestamps; a single
+	// curSecond would flip-flop and produce partial flushes. Instead
+	// we keep a small map of recent seconds and flush only when they
+	// fall outside the window (bwMaxTs - bwWindow).
+	bwBuckets map[int64]*bwBucket
+	bwMaxTs   int64 // highest capture-second seen
+	bwWindow  int64 // seconds to keep open (default 3)
 
 	// Per-category rolling bandwidth (same ring buffer size as bwSamples).
 	// Each entry tracks bytes, packets, and connections for that second.
@@ -277,6 +279,8 @@ func NewAggregator() *Aggregator {
 		onlineUsers:    make(map[string]*OnlineUser),
 		bwSamples:      make([]BandwidthSample, maxSamples), // 5 minutes of 1-second samples
 		bwMaxSamples:   maxSamples,
+		bwBuckets:      make(map[int64]*bwBucket, 8),
+		bwWindow:       3,
 		catSamples:     make([]CategoryBandwidthSample, maxSamples),
 		curCatBytes:    make(map[string]uint64),
 		protoMetrics: map[string]*protoStats{
@@ -450,34 +454,83 @@ func (a *Aggregator) SnapshotMinute(minuteStart time.Time) MinuteMetric {
 	return m
 }
 
+// bwBucket is a per-second accumulator for bandwidth data.
+type bwBucket struct {
+	bytesIn, bytesOut uint64
+	pktsIn, pktsOut   uint64
+}
+
 // RecordBandwidth accumulates bytes/packets for bandwidth timeline.
-func (a *Aggregator) RecordBandwidth(bytesIn, bytesOut, pktsIn, pktsOut uint64) {
+// tsNs is the packet's capture timestamp in nanoseconds (from AF_PACKET).
+// Using the capture timestamp instead of time.Now() eliminates burst
+// artifacts caused by batch-processing jitter in the IPC pipeline.
+// Pass 0 to fall back to wall-clock (heartbeat path).
+//
+// Timestamps from parallel workers may arrive out of order (±1-2s).
+// We maintain a small window of open buckets and flush only when a
+// bucket's second falls behind (maxTs - window).
+func (a *Aggregator) RecordBandwidth(tsNs uint64, bytesIn, bytesOut, pktsIn, pktsOut uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	now := time.Now().Unix()
-	if now != a.curSecond {
-		// Flush previous second
-		if a.curSecond > 0 {
-			idx := a.bwHead % a.bwMaxSamples
-			a.bwSamples[idx] = BandwidthSample{
-				Timestamp: time.Unix(a.curSecond, 0),
-				BytesIn:   a.curBytesIn,
-				BytesOut:  a.curBytesOut,
-				PktsIn:    a.curPktsIn,
-				PktsOut:   a.curPktsOut,
-			}
-			a.bwHead++
-		}
-		a.curSecond = now
-		a.curBytesIn = 0
-		a.curBytesOut = 0
-		a.curPktsIn = 0
-		a.curPktsOut = 0
+	var sec int64
+	if tsNs > 0 {
+		sec = int64(tsNs / 1_000_000_000)
+	} else {
+		sec = time.Now().Unix()
 	}
-	a.curBytesIn += bytesIn
-	a.curBytesOut += bytesOut
-	a.curPktsIn += pktsIn
-	a.curPktsOut += pktsOut
+	// Discard very old timestamps (> 2× window behind max).
+	if a.bwMaxTs > 0 && sec < a.bwMaxTs-a.bwWindow*2 {
+		return
+	}
+	// Update max and find/create bucket.
+	if sec > a.bwMaxTs {
+		a.bwMaxTs = sec
+	}
+	b := a.bwBuckets[sec]
+	if b == nil {
+		b = &bwBucket{}
+		a.bwBuckets[sec] = b
+	}
+	b.bytesIn += bytesIn
+	b.bytesOut += bytesOut
+	b.pktsIn += pktsIn
+	b.pktsOut += pktsOut
+	// Flush buckets that have fallen out of the window.
+	a.flushOldBwBuckets()
+}
+
+// flushOldBwBuckets moves completed buckets (older than bwMaxTs-bwWindow)
+// into the ring buffer in sorted order. Must be called with mu held.
+func (a *Aggregator) flushOldBwBuckets() {
+	cutoff := a.bwMaxTs - a.bwWindow
+	if cutoff <= 0 {
+		return
+	}
+	// Collect seconds to flush.
+	var toFlush []int64
+	for sec := range a.bwBuckets {
+		if sec < cutoff {
+			toFlush = append(toFlush, sec)
+		}
+	}
+	if len(toFlush) == 0 {
+		return
+	}
+	// Sort so ring buffer entries are in chronological order.
+	sort.Slice(toFlush, func(i, j int) bool { return toFlush[i] < toFlush[j] })
+	for _, sec := range toFlush {
+		b := a.bwBuckets[sec]
+		idx := a.bwHead % a.bwMaxSamples
+		a.bwSamples[idx] = BandwidthSample{
+			Timestamp: time.Unix(sec, 0),
+			BytesIn:   b.bytesIn,
+			BytesOut:  b.bytesOut,
+			PktsIn:    b.pktsIn,
+			PktsOut:   b.pktsOut,
+		}
+		a.bwHead++
+		delete(a.bwBuckets, sec)
+	}
 }
 
 // TopDomains returns the top N domains by bytes.

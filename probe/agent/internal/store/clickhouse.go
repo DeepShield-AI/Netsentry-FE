@@ -57,7 +57,7 @@ type Config struct {
 	DialTimeout   time.Duration // initial connection timeout, default 5s
 
 	// Priority-based queue caps. If zero, falls back to QueueCap or defaults.
-	QueueCapHigh   int // alerts, dns_sessions — default 65536
+	QueueCapHigh   int // alerts, session_flows — default 65536
 	QueueCapNormal int // http/tls/icmp sessions, flows, transactions — default 16384
 	QueueCapLow    int // l2_frames, flow_features — default 4096
 
@@ -108,10 +108,7 @@ type ClickHouse struct {
 	cfg       Config
 	stats     Stats
 
-	dnsBatcher      *batcher[*model.Session]
-	httpBatcher     *batcher[*model.Session]
 	tlsBatcher      *batcher[*model.Session]
-	icmpBatcher     *batcher[*model.Session]
 	flowBatcher     *batcher[*model.Flow]
 	l2Batcher       *batcher[*model.Flow]
 	flowFeatBatcher *batcher[*model.FlowFeature]
@@ -120,8 +117,6 @@ type ClickHouse struct {
 	httpTxBatcher   *batcher[*model.HTTPTransaction]
 	segmentBatcher  *batcher[*model.PcapSegment]
 	sshBatcher      *batcher[*model.Session]
-	syslogBatcher   *batcher[*model.Session]
-	netbiosBatcher  *batcher[*model.Session]
 }
 
 // New opens a ClickHouse connection pool, verifies it with a Ping, and
@@ -275,11 +270,8 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 	// Create batchers with per-table priority. Each flush function is bound
 	// to a round-robin connection for parallel I/O.
 	_ = nextConn // suppress unused when FlushConns=1
-	ch.dnsBatcher = newBatcher(mkCfg("dns_sessions", PriorityHigh), ch.mkFlushDNS(nextConn(), prepareBatch), &ch.stats)
 	ch.alertBatcher = newBatcher(mkCfg("alert_logs", PriorityHigh), ch.mkFlushAlert(nextConn(), prepareBatch), &ch.stats)
-	ch.httpBatcher = newBatcher(mkCfg("http_sessions", PriorityNormal), ch.mkFlushHTTP(nextConn(), prepareBatch), &ch.stats)
 	ch.tlsBatcher = newBatcher(mkCfg("tls_sessions", PriorityNormal), ch.mkFlushTLS(nextConn(), prepareBatch), &ch.stats)
-	ch.icmpBatcher = newBatcher(mkCfg("icmp_sessions", PriorityNormal), ch.mkFlushICMP(nextConn(), prepareBatch), &ch.stats)
 	ch.flowBatcher = newBatcher(mkCfg("session_flows", PriorityHigh), ch.mkFlushFlow(nextConn(), prepareBatch), &ch.stats)
 	ch.dnsTxBatcher = newBatcher(mkCfg("dns_transactions", PriorityNormal), ch.mkFlushDNSTx(nextConn(), prepareBatch), &ch.stats)
 	ch.httpTxBatcher = newBatcher(mkCfg("http_transactions", PriorityNormal), ch.mkFlushHTTPTx(nextConn(), prepareBatch), &ch.stats)
@@ -287,16 +279,11 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 	ch.flowFeatBatcher = newBatcher(mkCfg("flow_features", PriorityLow), ch.mkFlushFlowFeature(nextConn(), prepareBatch), &ch.stats)
 	ch.segmentBatcher = newBatcher(mkCfg("pcap_segments", PriorityLow), ch.mkFlushSegment(nextConn(), prepareBatch), &ch.stats)
 	ch.sshBatcher = newBatcher(mkCfg("ssh_sessions", PriorityNormal), ch.mkFlushSSH(nextConn(), prepareBatch), &ch.stats)
-	ch.syslogBatcher = newBatcher(mkCfg("syslog_sessions", PriorityNormal), ch.mkFlushSyslog(nextConn(), prepareBatch), &ch.stats)
-	ch.netbiosBatcher = newBatcher(mkCfg("netbios_sessions", PriorityNormal), ch.mkFlushNetBIOS(nextConn(), prepareBatch), &ch.stats)
 
 	// Each batcher loop runs until Close(). We use a fresh background
 	// context so Close()'s ctx only governs shutdown deadlines.
 	bgCtx := context.Background()
-	go ch.dnsBatcher.run(bgCtx)
-	go ch.httpBatcher.run(bgCtx)
 	go ch.tlsBatcher.run(bgCtx)
-	go ch.icmpBatcher.run(bgCtx)
 	go ch.flowBatcher.run(bgCtx)
 	go ch.l2Batcher.run(bgCtx)
 	go ch.flowFeatBatcher.run(bgCtx)
@@ -305,8 +292,6 @@ func New(ctx context.Context, cfg Config) (*ClickHouse, error) {
 	go ch.httpTxBatcher.run(bgCtx)
 	go ch.segmentBatcher.run(bgCtx)
 	go ch.sshBatcher.run(bgCtx)
-	go ch.syslogBatcher.run(bgCtx)
-	go ch.netbiosBatcher.run(bgCtx)
 
 	slog.Info("store: initialized",
 		"flush_conns", len(allConns),
@@ -327,10 +312,7 @@ func (c *ClickHouse) Stats() *Stats { return &c.stats }
 // Used by handlers that need to run ad-hoc aggregation queries (e.g. session-index).
 func (c *ClickHouse) Conn() driver.Conn { return c.conn }
 
-func (c *ClickHouse) PushDNS(s *model.Session)            { c.dnsBatcher.push(s) }
-func (c *ClickHouse) PushHTTP(s *model.Session)           { c.httpBatcher.push(s) }
 func (c *ClickHouse) PushTLS(s *model.Session)            { c.tlsBatcher.push(s) }
-func (c *ClickHouse) PushICMP(s *model.Session)           { c.icmpBatcher.push(s) }
 func (c *ClickHouse) PushFlow(f *model.Flow)              { c.flowBatcher.push(f) }
 func (c *ClickHouse) PushL2Frame(f *model.Flow)           { c.l2Batcher.push(f) }
 func (c *ClickHouse) PushAlert(a *model.Alert)            { c.alertBatcher.push(a) }
@@ -338,8 +320,6 @@ func (c *ClickHouse) PushDNSTx(t *model.DNSTransaction)   { c.dnsTxBatcher.push(
 func (c *ClickHouse) PushHTTPTx(t *model.HTTPTransaction) { c.httpTxBatcher.push(t) }
 func (c *ClickHouse) PushSegment(s *model.PcapSegment)    { c.segmentBatcher.push(s) }
 func (c *ClickHouse) PushSSH(s *model.Session)            { c.sshBatcher.push(s) }
-func (c *ClickHouse) PushSyslog(s *model.Session)         { c.syslogBatcher.push(s) }
-func (c *ClickHouse) PushNetBIOS(s *model.Session)        { c.netbiosBatcher.push(s) }
 
 // Close drains and flushes all batchers, then closes the connection.
 // Best effort: if ctx expires, in-flight rows may be lost.
@@ -349,10 +329,7 @@ func (c *ClickHouse) PushNetBIOS(s *model.Session)        { c.netbiosBatcher.pus
 func (c *ClickHouse) Close(ctx context.Context) error {
 	var firstErr error
 	closers := []func(context.Context) error{
-		c.dnsBatcher.close,
-		c.httpBatcher.close,
 		c.tlsBatcher.close,
-		c.icmpBatcher.close,
 		c.flowBatcher.close,
 		c.l2Batcher.close,
 		c.flowFeatBatcher.close,
@@ -361,8 +338,6 @@ func (c *ClickHouse) Close(ctx context.Context) error {
 		c.httpTxBatcher.close,
 		c.segmentBatcher.close,
 		c.sshBatcher.close,
-		c.syslogBatcher.close,
-		c.netbiosBatcher.close,
 	}
 	for _, fn := range closers {
 		if err := fn(ctx); err != nil && firstErr == nil {
@@ -384,67 +359,6 @@ func (c *ClickHouse) Close(ctx context.Context) error {
 // ───── Per-table flush factory methods ────────────────────────────────────
 // Each mkFlush* captures a specific driver.Conn so batchers can flush to
 // different connections in parallel, avoiding single-conn contention.
-
-func (c *ClickHouse) mkFlushDNS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
-	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO netsentry.dns_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, domain, query_type, response_ip, process_pid, process_name, direction)")
-		if err != nil {
-			return fmt.Errorf("dns prepare: %w", err)
-		}
-		for _, s := range rows {
-			if err := batch.Append(
-				c.cfg.TenantID,
-				c.cfg.ProbeID,
-				s.Timestamp,
-				toIP(s.FiveTuple.SrcIP),
-				toIP(s.FiveTuple.DstIP),
-				s.FiveTuple.SrcPort,
-				s.FiveTuple.DstPort,
-				s.Domain,
-				s.QueryType,
-				toIP(s.ResponseIP),
-				s.ProcessPID,
-				s.ProcessName,
-				s.Direction,
-			); err != nil {
-				return fmt.Errorf("dns append: %w", err)
-			}
-		}
-		return batch.Send()
-	}
-}
-
-func (c *ClickHouse) mkFlushHTTP(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
-	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO netsentry.http_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, method, host, path, status_code, user_agent, content_type, process_pid, process_name, direction)")
-		if err != nil {
-			return fmt.Errorf("http prepare: %w", err)
-		}
-		for _, s := range rows {
-			if err := batch.Append(
-				c.cfg.TenantID,
-				c.cfg.ProbeID,
-				s.Timestamp,
-				toIP(s.FiveTuple.SrcIP),
-				toIP(s.FiveTuple.DstIP),
-				s.FiveTuple.SrcPort,
-				s.FiveTuple.DstPort,
-				s.Method,
-				s.Host,
-				s.Path,
-				uint16(s.StatusCode),
-				s.UserAgent,
-				s.ContentType,
-				s.ProcessPID,
-				s.ProcessName,
-				s.Direction,
-			); err != nil {
-				return fmt.Errorf("http append: %w", err)
-			}
-		}
-		return batch.Send()
-	}
-}
 
 func (c *ClickHouse) mkFlushTLS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
 	return func(ctx context.Context, rows []*model.Session) error {
@@ -486,39 +400,24 @@ func (c *ClickHouse) mkFlushTLS(conn driver.Conn, pb prepareBatchFn) flushFn[*mo
 	}
 }
 
-func (c *ClickHouse) mkFlushICMP(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
-	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO netsentry.icmp_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, icmp_type, icmp_code, icmp_seq, payload_size, process_pid, process_name, direction)")
-		if err != nil {
-			return fmt.Errorf("icmp prepare: %w", err)
-		}
-		for _, s := range rows {
-			if err := batch.Append(
-				c.cfg.TenantID,
-				c.cfg.ProbeID,
-				s.Timestamp,
-				toIP(s.FiveTuple.SrcIP),
-				toIP(s.FiveTuple.DstIP),
-				s.ICMPType,
-				s.ICMPCode,
-				s.ICMPSeq,
-				uint32(s.PayloadSize),
-				s.ProcessPID,
-				s.ProcessName,
-				s.Direction,
-			); err != nil {
-				return fmt.Errorf("icmp append: %w", err)
-			}
-		}
-		return batch.Send()
-	}
-}
-
 // mkFlushFlow creates a flush function for session_flows. Column
 // order MUST match the CREATE TABLE in schema/clickhouse.sql.
 func (c *ClickHouse) mkFlushFlow(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Flow] {
 	return func(ctx context.Context, rows []*model.Flow) error {
-		batch, err := pb(conn, ctx, "INSERT INTO netsentry.session_flows (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, protocol, packet_count, bytes_count, duration_ms, session_type, process_pid, process_name, direction, process_exe, flow_hash, master_proto, app_proto, category, ndpi_risk, ndpi_final, host_server_name, segment_ids)")
+		batch, err := pb(conn, ctx, `INSERT INTO netsentry.session_flows (
+			tenant_id, probe_id, timestamp,
+			src_ip, dst_ip, src_port, dst_port, protocol,
+			packet_count, bytes_count, duration_ms, session_type,
+			direction, flow_hash,
+			master_proto, app_proto, category, ndpi_risk, ndpi_final,
+			host_server_name, segment_ids,
+			ja3_hash, ja3s_hash, tls_version, tls_cert_sha1,
+			http_method, http_status, dns_answers, dns_answer_count,
+			confidence, ja4_client,
+			ssh_hassh_client, ssh_hassh_server,
+			tls_alpn, tls_issuer_dn, tls_subject_dn,
+			http_url, http_user_agent, http_content_type, http_server
+		)`)
 		if err != nil {
 			return fmt.Errorf("flow prepare: %w", err)
 		}
@@ -536,10 +435,7 @@ func (c *ClickHouse) mkFlushFlow(conn driver.Conn, pb prepareBatchFn) flushFn[*m
 				f.BytesCount,
 				f.DurationMs,
 				f.SessionType,
-				f.ProcessPID,
-				f.ProcessName,
 				f.Direction,
-				f.ProcessExe,
 				f.FlowHash,
 				f.MasterProto,
 				f.AppProto,
@@ -548,6 +444,27 @@ func (c *ClickHouse) mkFlushFlow(conn driver.Conn, pb prepareBatchFn) flushFn[*m
 				ndpiFinalInt(f.NdpiFinal),
 				f.Host,
 				f.SegmentIDs,
+				// v5 security fields
+				f.JA3Hash,
+				f.JA3SHash,
+				f.TLSVersion,
+				f.TLSCertSHA1,
+				f.HTTPMethod,
+				f.HTTPStatus,
+				f.DNSAnswers,
+				f.DNSAnswerCount,
+				// v6 extended fields
+				f.Confidence,
+				f.JA4Client,
+				f.SSHHasshClient,
+				f.SSHHasshServer,
+				f.TLSAlpn,
+				f.TLSIssuerDN,
+				f.TLSSubjectDN,
+				f.HTTPUrl,
+				f.HTTPUserAgent,
+				f.HTTPContentType,
+				f.HTTPServer,
 			); err != nil {
 				return fmt.Errorf("flow append: %w", err)
 			}
@@ -899,70 +816,6 @@ func (c *ClickHouse) mkFlushSSH(conn driver.Conn, pb prepareBatchFn) flushFn[*mo
 				s.Direction,
 			); err != nil {
 				return fmt.Errorf("ssh append: %w", err)
-			}
-		}
-		return batch.Send()
-	}
-}
-
-func (c *ClickHouse) mkFlushSyslog(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
-	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO netsentry.syslog_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, facility, severity, hostname, tag, message, process_pid, process_name, direction)")
-		if err != nil {
-			return fmt.Errorf("syslog prepare: %w", err)
-		}
-		for _, s := range rows {
-			if err := batch.Append(
-				c.cfg.TenantID,
-				c.cfg.ProbeID,
-				s.Timestamp,
-				toIP(s.FiveTuple.SrcIP),
-				toIP(s.FiveTuple.DstIP),
-				s.FiveTuple.SrcPort,
-				s.FiveTuple.DstPort,
-				s.SyslogFacility,
-				s.SyslogSeverity,
-				s.SyslogHostname,
-				s.SyslogTag,
-				s.SyslogMessage,
-				s.ProcessPID,
-				s.ProcessName,
-				s.Direction,
-			); err != nil {
-				return fmt.Errorf("syslog append: %w", err)
-			}
-		}
-		return batch.Send()
-	}
-}
-
-func (c *ClickHouse) mkFlushNetBIOS(conn driver.Conn, pb prepareBatchFn) flushFn[*model.Session] {
-	return func(ctx context.Context, rows []*model.Session) error {
-		batch, err := pb(conn, ctx, "INSERT INTO netsentry.netbios_sessions (tenant_id, probe_id, timestamp, src_ip, dst_ip, src_port, dst_port, protocol, nbns_name, nbns_type, service_type, operation, resource, status, process_pid, process_name, direction)")
-		if err != nil {
-			return fmt.Errorf("netbios prepare: %w", err)
-		}
-		for _, s := range rows {
-			if err := batch.Append(
-				c.cfg.TenantID,
-				c.cfg.ProbeID,
-				s.Timestamp,
-				toIP(s.FiveTuple.SrcIP),
-				toIP(s.FiveTuple.DstIP),
-				s.FiveTuple.SrcPort,
-				s.FiveTuple.DstPort,
-				s.FiveTuple.Protocol,
-				s.NBNSName,
-				s.NBNSType,
-				s.NBNSService,
-				s.NBNSOperation,
-				s.NBNSResource,
-				s.NBNSStatus,
-				s.ProcessPID,
-				s.ProcessName,
-				s.Direction,
-			); err != nil {
-				return fmt.Errorf("netbios append: %w", err)
 			}
 		}
 		return batch.Send()

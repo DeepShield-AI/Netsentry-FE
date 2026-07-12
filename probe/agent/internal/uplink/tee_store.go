@@ -72,32 +72,6 @@ func (t *TeeStore) push(table string, row map[string]any) {
 	}
 }
 
-func (t *TeeStore) PushDNS(s *model.Session) {
-	t.local.PushDNS(s)
-	t.push("dns_sessions", MarshalRow(s))
-	if t.batch != nil {
-		if f := feature.ExtractDNS(s); f != nil {
-			t.batch.Push("dns_features", MarshalRow(f))
-			if t.profiler != nil {
-				t.profiler.AddDNS(f)
-			}
-		}
-	}
-}
-
-func (t *TeeStore) PushHTTP(s *model.Session) {
-	t.local.PushHTTP(s)
-	t.push("http_sessions", MarshalRow(s))
-	if t.batch != nil {
-		if f := feature.ExtractHTTP(s); f != nil {
-			t.batch.Push("http_features", MarshalRow(f))
-			if t.profiler != nil {
-				t.profiler.AddHTTP(f)
-			}
-		}
-	}
-}
-
 func (t *TeeStore) PushTLS(s *model.Session) {
 	t.local.PushTLS(s)
 	t.push("tls_sessions", MarshalRow(s))
@@ -109,11 +83,6 @@ func (t *TeeStore) PushTLS(s *model.Session) {
 			}
 		}
 	}
-}
-
-func (t *TeeStore) PushICMP(s *model.Session) {
-	t.local.PushICMP(s)
-	t.push("icmp_sessions", MarshalRow(s))
 }
 
 func (t *TeeStore) PushFlow(f *model.Flow) {
@@ -146,10 +115,7 @@ type flowDirectStore struct {
 	tee *TeeStore
 }
 
-func (f *flowDirectStore) PushDNS(s *model.Session)             {}
-func (f *flowDirectStore) PushHTTP(s *model.Session)            {}
 func (f *flowDirectStore) PushTLS(s *model.Session)             {}
-func (f *flowDirectStore) PushICMP(s *model.Session)            {}
 func (f *flowDirectStore) PushFlow(fl *model.Flow)              { f.tee.pushFlowDirect(fl) }
 func (f *flowDirectStore) PushL2Frame(fl *model.Flow)           {}
 func (f *flowDirectStore) PushAlert(a *model.Alert)             {}
@@ -157,8 +123,6 @@ func (f *flowDirectStore) PushDNSTx(tx *model.DNSTransaction)   {}
 func (f *flowDirectStore) PushHTTPTx(tx *model.HTTPTransaction) {}
 func (f *flowDirectStore) PushSegment(s *model.PcapSegment)     {}
 func (f *flowDirectStore) PushSSH(s *model.Session)             {}
-func (f *flowDirectStore) PushSyslog(s *model.Session)          {}
-func (f *flowDirectStore) PushNetBIOS(s *model.Session)         {}
 func (f *flowDirectStore) Stats() *store.Stats                  { return f.tee.local.Stats() }
 func (f *flowDirectStore) Close(ctx context.Context) error      { return nil }
 
@@ -193,16 +157,6 @@ func (t *TeeStore) PushSegment(s *model.PcapSegment) {
 func (t *TeeStore) PushSSH(s *model.Session) {
 	t.local.PushSSH(s)
 	t.push("ssh_sessions", MarshalRow(s))
-}
-
-func (t *TeeStore) PushSyslog(s *model.Session) {
-	t.local.PushSyslog(s)
-	t.push("syslog_sessions", MarshalRow(s))
-}
-
-func (t *TeeStore) PushNetBIOS(s *model.Session) {
-	t.local.PushNetBIOS(s)
-	t.push("netbios_sessions", MarshalRow(s))
 }
 
 func (t *TeeStore) Stats() *store.Stats {

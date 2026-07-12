@@ -66,10 +66,7 @@ clickhouse:
       session_flows: 5000000
       flow_features: 5000000
       l2_frames: 2000000
-      dns_sessions: 2000000
-      http_sessions: 2000000
       tls_sessions: 1000000
-      icmp_sessions: 500000
       dns_transactions: 2000000
       http_transactions: 2000000
       alert_logs: 1000000
@@ -164,14 +161,11 @@ deepshield:
   gzip: true
   upload_policy:
     alert_logs: full
-    dns_sessions: full
-    http_sessions: full
     tls_sessions: full
     dns_transactions: full
     http_transactions: full
     session_flows: summary
     l2_frames: none
-    icmp_sessions: sample_10
   summary_window_s: 300
   pull:
     enabled: true

@@ -46,13 +46,8 @@ clickhouse-client --multiquery < schema/clickhouse.sql
 
 | 表名 | 用途 | TTL | 写入方 |
 |------|------|-----|--------|
-| `dns_sessions` | DNS 查询/响应基础会话 | 30 天 | Agent DNS parser |
-| `http_sessions` | HTTP 请求基础会话 | 30 天 | Agent HTTP parser |
 | `tls_sessions` | TLS 握手 + JA3/JA4 指纹 | 无 | Agent TLS parser |
-| `icmp_sessions` | ICMP echo/redirect 等 | 30 天 | Agent ICMP parser |
 | `ssh_sessions` | SSH 连接审计（版本/认证/banner） | 30 天 | Agent SSH parser |
-| `syslog_sessions` | Syslog 事件审计（facility/severity/message） | 30 天 | Agent Syslog parser |
-| `netbios_sessions` | NetBIOS 名称/服务审计 | 30 天 | Agent NetBIOS parser |
 
 ### 安全告警
 

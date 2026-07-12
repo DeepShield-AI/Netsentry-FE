@@ -26,7 +26,7 @@
 // Public surface:
 //
 //	type Store interface {
-//	    PushDNS / PushHTTP / PushTLS / PushICMP (*model.Session)  // hot path
+//	    PushTLS (*model.Session)              // hot path
 //	    Stats() Stats
 //	    Close(context.Context) error
 //	}
@@ -50,10 +50,7 @@ import (
 // many worker goroutines. They are best-effort: on overflow, the row is
 // dropped and Stats().Dropped is incremented.
 type Store interface {
-	PushDNS(s *model.Session)
-	PushHTTP(s *model.Session)
 	PushTLS(s *model.Session)
-	PushICMP(s *model.Session)
 	// PushFlow records a per-5-tuple aggregated flow (session_flows table).
 	// Source: capture's FlowSnapshot frames, decorated with nDPI fields.
 	PushFlow(f *model.Flow)
@@ -74,10 +71,6 @@ type Store interface {
 	PushSegment(s *model.PcapSegment)
 	// PushSSH records an SSH audit session (ssh_sessions table).
 	PushSSH(s *model.Session)
-	// PushSyslog records a Syslog audit session (syslog_sessions table).
-	PushSyslog(s *model.Session)
-	// PushNetBIOS records a NetBIOS audit session (netbios_sessions table).
-	PushNetBIOS(s *model.Session)
 
 	// Stats returns a pointer to the live atomic counters.
 	Stats() *Stats
@@ -109,10 +102,7 @@ type Noop struct {
 // and for running the agent without any database configured.
 func NewNoop() *Noop { return &Noop{} }
 
-func (n *Noop) PushDNS(*model.Session)            { n.stats.Pushed.Add(1) }
-func (n *Noop) PushHTTP(*model.Session)           { n.stats.Pushed.Add(1) }
 func (n *Noop) PushTLS(*model.Session)            { n.stats.Pushed.Add(1) }
-func (n *Noop) PushICMP(*model.Session)           { n.stats.Pushed.Add(1) }
 func (n *Noop) PushFlow(*model.Flow)              { n.stats.Pushed.Add(1) }
 func (n *Noop) PushL2Frame(*model.Flow)           { n.stats.Pushed.Add(1) }
 func (n *Noop) PushAlert(*model.Alert)            { n.stats.Pushed.Add(1) }
@@ -120,7 +110,5 @@ func (n *Noop) PushDNSTx(*model.DNSTransaction)   { n.stats.Pushed.Add(1) }
 func (n *Noop) PushHTTPTx(*model.HTTPTransaction) { n.stats.Pushed.Add(1) }
 func (n *Noop) PushSegment(*model.PcapSegment)    { n.stats.Pushed.Add(1) }
 func (n *Noop) PushSSH(*model.Session)            { n.stats.Pushed.Add(1) }
-func (n *Noop) PushSyslog(*model.Session)         { n.stats.Pushed.Add(1) }
-func (n *Noop) PushNetBIOS(*model.Session)        { n.stats.Pushed.Add(1) }
 func (n *Noop) Stats() *Stats                     { return &n.stats }
 func (n *Noop) Close(_ context.Context) error     { return nil }

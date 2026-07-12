@@ -104,11 +104,6 @@ func (a *FlowAggregator) Push(f *model.Flow) {
 		if len(latest.SegmentIDs) == 0 && len(f.SegmentIDs) > 0 {
 			latest.SegmentIDs = f.SegmentIDs
 		}
-		if latest.ProcessName == "" && f.ProcessName != "" {
-			latest.ProcessName = f.ProcessName
-			latest.ProcessPID = f.ProcessPID
-			latest.ProcessExe = f.ProcessExe
-		}
 		// Update accumulated counters on latest
 		latest.PacketCount = acc.pktSum
 		latest.BytesCount = acc.bytSum

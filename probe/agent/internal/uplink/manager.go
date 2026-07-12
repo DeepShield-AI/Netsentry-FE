@@ -159,10 +159,7 @@ func (m *Manager) SetConfigSync(cs *ConfigSync) {
 
 func (m *Manager) store() store.Store { return m.Store() }
 
-func (m *Manager) PushDNS(s *model.Session)            { m.store().PushDNS(s) }
-func (m *Manager) PushHTTP(s *model.Session)           { m.store().PushHTTP(s) }
 func (m *Manager) PushTLS(s *model.Session)            { m.store().PushTLS(s) }
-func (m *Manager) PushICMP(s *model.Session)           { m.store().PushICMP(s) }
 func (m *Manager) PushFlow(f *model.Flow)              { m.store().PushFlow(f) }
 func (m *Manager) PushL2Frame(f *model.Flow)           { m.store().PushL2Frame(f) }
 func (m *Manager) PushAlert(a *model.Alert)            { m.store().PushAlert(a) }
@@ -170,8 +167,6 @@ func (m *Manager) PushDNSTx(t *model.DNSTransaction)   { m.store().PushDNSTx(t) 
 func (m *Manager) PushHTTPTx(t *model.HTTPTransaction) { m.store().PushHTTPTx(t) }
 func (m *Manager) PushSegment(s *model.PcapSegment)    { m.store().PushSegment(s) }
 func (m *Manager) PushSSH(s *model.Session)            { m.store().PushSSH(s) }
-func (m *Manager) PushSyslog(s *model.Session)         { m.store().PushSyslog(s) }
-func (m *Manager) PushNetBIOS(s *model.Session)        { m.store().PushNetBIOS(s) }
 func (m *Manager) Stats() *store.Stats                 { return m.store().Stats() }
 func (m *Manager) Close(ctx context.Context) error     { return m.store().Close(ctx) }
 
@@ -631,10 +626,7 @@ type flowAggStore struct {
 	flowAgg *store.FlowAggregator
 }
 
-func (f *flowAggStore) PushDNS(s *model.Session)             { f.inner.PushDNS(s) }
-func (f *flowAggStore) PushHTTP(s *model.Session)            { f.inner.PushHTTP(s) }
 func (f *flowAggStore) PushTLS(s *model.Session)             { f.inner.PushTLS(s) }
-func (f *flowAggStore) PushICMP(s *model.Session)            { f.inner.PushICMP(s) }
 func (f *flowAggStore) PushFlow(fl *model.Flow)              { f.flowAgg.Push(fl) }
 func (f *flowAggStore) PushL2Frame(fl *model.Flow)           { f.inner.PushL2Frame(fl) }
 func (f *flowAggStore) PushAlert(a *model.Alert)             { f.inner.PushAlert(a) }
@@ -642,7 +634,5 @@ func (f *flowAggStore) PushDNSTx(tx *model.DNSTransaction)   { f.inner.PushDNSTx
 func (f *flowAggStore) PushHTTPTx(tx *model.HTTPTransaction) { f.inner.PushHTTPTx(tx) }
 func (f *flowAggStore) PushSegment(s *model.PcapSegment)     { f.inner.PushSegment(s) }
 func (f *flowAggStore) PushSSH(s *model.Session)             { f.inner.PushSSH(s) }
-func (f *flowAggStore) PushSyslog(s *model.Session)          { f.inner.PushSyslog(s) }
-func (f *flowAggStore) PushNetBIOS(s *model.Session)         { f.inner.PushNetBIOS(s) }
 func (f *flowAggStore) Stats() *store.Stats                  { return f.inner.Stats() }
 func (f *flowAggStore) Close(ctx context.Context) error      { return f.inner.Close(ctx) }

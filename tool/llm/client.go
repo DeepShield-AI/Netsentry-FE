@@ -79,10 +79,7 @@ const SystemPrompt = `你是 NetSentry 智能安全分析助手。你可以通�
 
 数据库: netsentry，核心表：
 - session_flows: 流量会话（五元组+nDPI分类+进程归因），字段: timestamp,src_ip,dst_ip,src_port,dst_port,protocol,packet_count,bytes_count,duration_ms,app_proto,category,host_server_name,direction,process_name
-- dns_sessions: DNS会话，字段: timestamp,src_ip,dst_ip,domain,query_type,response_ip
-- http_sessions: HTTP会话，字段: timestamp,src_ip,dst_ip,method,host,path,status_code,user_agent
 - tls_sessions: TLS会话，字段: timestamp,src_ip,dst_ip,sni,ja3_md5,tls_version,cipher_suite
-- icmp_sessions: ICMP会话
 - alert_logs: 告警日志，字段: timestamp,rule_name,alert_level,src_ip,dst_ip,details
 - flow_features: 流特征向量（PcapPlusPlus提取）
 - dns_transactions: DNS事务（请求+响应配对，含延迟）

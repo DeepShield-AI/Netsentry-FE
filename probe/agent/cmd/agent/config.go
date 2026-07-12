@@ -48,7 +48,7 @@ type AgentConfig struct {
 	// ParseLevel controls L7 protocol parsing depth on the hot path:
 	//   0 = none (rely solely on nDPI FlowSnapshot for all data)
 	//   1 = DNS + TLS/JA3 only (security-essential parsing)
-	//   2 = full (DNS + HTTP + TLS + QUIC + ICMP) — default
+	//   2 = full (DNS + HTTP + TLS + QUIC) — default
 	ParseLevel int `yaml:"parse_level"`
 
 	// PCAP is the full-traffic storage read side. The capture sidecar
@@ -97,7 +97,6 @@ type AgentConfig struct {
 	Cache struct {
 		DNS      int `yaml:"dns"`
 		HTTP     int `yaml:"http"`
-		ICMP     int `yaml:"icmp"`
 		TLS      int `yaml:"tls"`
 		Alerts   int `yaml:"alerts"`
 		Flows    int `yaml:"flows"`
@@ -267,7 +266,6 @@ func DefaultAgentConfig() AgentConfig {
 
 	c.Cache.DNS = 2048
 	c.Cache.HTTP = 2048
-	c.Cache.ICMP = 1024
 	c.Cache.TLS = 2048
 	c.Cache.Alerts = 1024
 	c.Cache.Flows = 4096
@@ -321,10 +319,7 @@ func DefaultAgentConfig() AgentConfig {
 	c.Store.Retention.MaxRows = map[string]int{
 		"session_flows":     5_000_000,
 		"l2_frames":         2_000_000,
-		"dns_sessions":      2_000_000,
-		"http_sessions":     2_000_000,
 		"tls_sessions":      1_000_000,
-		"icmp_sessions":     500_000,
 		"dns_transactions":  2_000_000,
 		"http_transactions": 2_000_000,
 		"alert_logs":        1_000_000,
@@ -463,7 +458,6 @@ func mergeAgentConfig(c, f *AgentConfig) {
 
 	pos(&c.Cache.DNS, f.Cache.DNS)
 	pos(&c.Cache.HTTP, f.Cache.HTTP)
-	pos(&c.Cache.ICMP, f.Cache.ICMP)
 	pos(&c.Cache.TLS, f.Cache.TLS)
 	pos(&c.Cache.Alerts, f.Cache.Alerts)
 	pos(&c.Cache.Flows, f.Cache.Flows)
@@ -630,7 +624,6 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			Cache struct {
 				DNS      int `yaml:"dns"`
 				HTTP     int `yaml:"http"`
-				ICMP     int `yaml:"icmp"`
 				TLS      int `yaml:"tls"`
 				Alerts   int `yaml:"alerts"`
 				Flows    int `yaml:"flows"`
@@ -784,9 +777,6 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.Agent.Cache.HTTP > 0 {
 		cfg.Cache.HTTP = u.Agent.Cache.HTTP
-	}
-	if u.Agent.Cache.ICMP > 0 {
-		cfg.Cache.ICMP = u.Agent.Cache.ICMP
 	}
 	if u.Agent.Cache.TLS > 0 {
 		cfg.Cache.TLS = u.Agent.Cache.TLS

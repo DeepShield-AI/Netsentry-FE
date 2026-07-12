@@ -64,6 +64,18 @@ pub struct FlowStats {
     pub http_status: u16,
     pub tls_cert_sha1: [u8; 20],
     pub tls_version: u16,
+    // ─── v6 extended nDPI fields ─────────────────────────────────────
+    pub confidence: u8,
+    pub ja4_client: [u8; 37],
+    pub ssh_hassh_client: [u8; 32],
+    pub ssh_hassh_server: [u8; 32],
+    pub tls_alpn: [u8; 16],
+    pub tls_issuer_dn: [u8; 64],
+    pub tls_subject_dn: [u8; 64],
+    pub http_url: [u8; 64],
+    pub http_user_agent: [u8; 64],
+    pub http_content_type: [u8; 32],
+    pub http_server: [u8; 32],
 }
 
 impl Default for FlowStats {
@@ -87,6 +99,17 @@ impl Default for FlowStats {
             http_status: 0,
             tls_cert_sha1: [0; 20],
             tls_version: 0,
+            confidence: 0,
+            ja4_client: [0; 37],
+            ssh_hassh_client: [0; 32],
+            ssh_hassh_server: [0; 32],
+            tls_alpn: [0; 16],
+            tls_issuer_dn: [0; 64],
+            tls_subject_dn: [0; 64],
+            http_url: [0; 64],
+            http_user_agent: [0; 64],
+            http_content_type: [0; 32],
+            http_server: [0; 32],
         }
     }
 }
@@ -120,6 +143,18 @@ pub struct FlowSnapshot {
     pub http_status: u16,
     pub tls_cert_sha1: [u8; 20],
     pub tls_version: u16,
+    // ─── v6 extended nDPI fields ─────────────────────────────────────
+    pub confidence: u8,
+    pub ja4_client: [u8; 37],
+    pub ssh_hassh_client: [u8; 32],
+    pub ssh_hassh_server: [u8; 32],
+    pub tls_alpn: [u8; 16],
+    pub tls_issuer_dn: [u8; 64],
+    pub tls_subject_dn: [u8; 64],
+    pub http_url: [u8; 64],
+    pub http_user_agent: [u8; 64],
+    pub http_content_type: [u8; 32],
+    pub http_server: [u8; 32],
 }
 
 pub struct FlowTable {
@@ -184,6 +219,12 @@ impl FlowTable {
         self.map.get(key).map(|s| (s.packets, s.ipc_sent)).unwrap_or((1, 0))
     }
 
+    /// Mutable access to a flow's stats (for writing security fields etc.).
+    #[inline]
+    pub fn flow_stats_mut(&mut self, key: &FiveTuple) -> Option<&mut FlowStats> {
+        self.map.get_mut(key)
+    }
+
     /// Increment the IPC sent counter for the given flow.
     #[inline]
     pub fn inc_ipc_sent(&mut self, key: &FiveTuple) {
@@ -244,6 +285,17 @@ impl FlowTable {
                 http_status: v.http_status,
                 tls_cert_sha1: v.tls_cert_sha1,
                 tls_version: v.tls_version,
+                confidence: v.confidence,
+                ja4_client: v.ja4_client,
+                ssh_hassh_client: v.ssh_hassh_client,
+                ssh_hassh_server: v.ssh_hassh_server,
+                tls_alpn: v.tls_alpn,
+                tls_issuer_dn: v.tls_issuer_dn,
+                tls_subject_dn: v.tls_subject_dn,
+                http_url: v.http_url,
+                http_user_agent: v.http_user_agent,
+                http_content_type: v.http_content_type,
+                http_server: v.http_server,
             });
             if v.last_seen_ns < cutoff {
                 to_remove.push(*k);

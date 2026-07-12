@@ -65,9 +65,6 @@ type Session struct {
 	UserAgent   string `json:"user_agent,omitempty"`   // For HTTP
 	ContentType string `json:"content_type,omitempty"` // For HTTP
 	PostData    string `json:"post_data,omitempty"`    // For HTTP POST
-	ICMPType    uint8  `json:"icmp_type,omitempty"`    // For ICMP
-	ICMPCode    uint8  `json:"icmp_code,omitempty"`    // For ICMP
-	ICMPSeq     uint16 `json:"icmp_seq,omitempty"`     // For ICMP
 	SNI         string `json:"sni,omitempty"`          // For TLS Client Hello
 	JA3         string `json:"ja3,omitempty"`          // For TLS Client Hello (MD5)
 	CertSHA1    string `json:"cert_sha1,omitempty"`    // For TLS Certificate (server-side)
@@ -146,21 +143,6 @@ type Session struct {
 	SSHClientVersion string `json:"ssh_client_version,omitempty"` // parsed product version
 	SSHServerVersion string `json:"ssh_server_version,omitempty"` // parsed product version
 
-	// ── Syslog audit fields ─────────────────────────────────────────
-	SyslogFacility string `json:"syslog_facility,omitempty"` // kern/user/mail/auth/...
-	SyslogSeverity string `json:"syslog_severity,omitempty"` // emergency/alert/critical/error/warning/notice/info/debug
-	SyslogHostname string `json:"syslog_hostname,omitempty"` // origin hostname
-	SyslogTag      string `json:"syslog_tag,omitempty"`      // program/tag
-	SyslogMessage  string `json:"syslog_message,omitempty"`  // message body
-
-	// ── NetBIOS audit fields ────────────────────────────────────────
-	NBNSName      string `json:"nbns_name,omitempty"`      // NetBIOS name
-	NBNSType      string `json:"nbns_type,omitempty"`      // NB/NBSTAT/NAME_QUERY/...
-	NBNSService   string `json:"nbns_service,omitempty"`   // Workstation/File Server/...
-	NBNSOperation string `json:"nbns_operation,omitempty"` // query/registration/response/...
-	NBNSResource  string `json:"nbns_resource,omitempty"`  // resource name
-	NBNSStatus    string `json:"nbns_status,omitempty"`    // success/conflict/unknown
-
 	// 进程关联信息（从Packet继承）
 	ProcessPID  int32  `json:"process_pid,omitempty"`
 	ProcessName string `json:"process_name,omitempty"`
@@ -199,9 +181,28 @@ type Flow struct {
 	// Direction (see model.Session.Direction).
 	Direction string `json:"direction,omitempty"`
 
-	ProcessPID  int32  `json:"process_pid,omitempty"`
-	ProcessName string `json:"process_name,omitempty"`
-	ProcessExe  string `json:"process_exe,omitempty"`
+	// ── v5 security fields ───────────────────────────────────────
+	JA3Hash        string `json:"ja3_hash,omitempty"`         // JA3 client fingerprint (hex)
+	JA3SHash       string `json:"ja3s_hash,omitempty"`        // JA3S server fingerprint (hex)
+	TLSVersion     uint16 `json:"tls_version,omitempty"`      // 0x0303=TLS1.2, 0x0304=TLS1.3
+	TLSCertSHA1    string `json:"tls_cert_sha1,omitempty"`    // first cert SHA1 (hex)
+	HTTPMethod     string `json:"http_method,omitempty"`      // GET/POST/...
+	HTTPStatus     uint16 `json:"http_status,omitempty"`      // 200/404/...
+	DNSAnswers     string `json:"dns_answers,omitempty"`      // comma-separated answer IPs
+	DNSAnswerCount uint8  `json:"dns_answer_count,omitempty"` // number of answers
+
+	// ── v6 extended nDPI fields ──────────────────────────────────
+	Confidence      uint8  `json:"confidence,omitempty"`        // ndpi_confidence_t
+	JA4Client       string `json:"ja4_client,omitempty"`        // JA4 fingerprint
+	SSHHasshClient  string `json:"ssh_hassh_client,omitempty"`  // SSH HASSH client
+	SSHHasshServer  string `json:"ssh_hassh_server,omitempty"`  // SSH HASSH server
+	TLSAlpn         string `json:"tls_alpn,omitempty"`          // negotiated ALPN
+	TLSIssuerDN     string `json:"tls_issuer_dn,omitempty"`     // cert issuer DN
+	TLSSubjectDN    string `json:"tls_subject_dn,omitempty"`    // cert subject DN
+	HTTPUrl         string `json:"http_url,omitempty"`          // HTTP request URL
+	HTTPUserAgent   string `json:"http_user_agent,omitempty"`   // HTTP User-Agent
+	HTTPContentType string `json:"http_content_type,omitempty"` // HTTP response Content-Type
+	HTTPServer      string `json:"http_server,omitempty"`       // HTTP response Server header
 
 	// SegmentIDs lists the PCAP segment IDs this flow spans, populated at
 	// write time by looking up the manifest for overlapping time ranges.
@@ -390,9 +391,6 @@ type DashboardStats struct {
 	OtherCount int64 `json:"other_count"`
 
 	// 会话统计（与协议统计相同，前端期望这些字段名）
-	DNSSessions       int64 `json:"dns_sessions"`
-	HTTPSessions      int64 `json:"http_sessions"`
-	ICMPSessions      int64 `json:"icmp_sessions"`
 	SessionFlowsCount int64 `json:"session_flows_count"` // 会话流总数
 
 	// Top 统计

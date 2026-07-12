@@ -26,10 +26,7 @@ CREATE TABLE IF NOT EXISTS netsentry.session_flows
     bytes_count    UInt64 CODEC(Delta, ZSTD(3)),
     duration_ms    UInt32,
     session_type   LowCardinality(String),  -- DNS / HTTP / TLS / ICMP / Other
-    process_pid    Int32,
-    process_name   LowCardinality(String),
     direction      LowCardinality(String),  -- inbound/outbound/internal/unknown
-    process_exe    String,
     flow_hash      UInt64,                  -- 五元组哈希，便于关联
     -- ── nDPI 分类（capture 端 nDPI engine 识别）────────────────────────────
     master_proto   LowCardinality(String) DEFAULT '',   -- e.g. "TLS"
@@ -37,7 +34,29 @@ CREATE TABLE IF NOT EXISTS netsentry.session_flows
     category       LowCardinality(String) DEFAULT '',   -- e.g. "MEDIA"/"VPN"/"MALWARE"
     ndpi_risk      UInt64                 DEFAULT 0,    -- NDPI_RISK_* bitmap
     ndpi_final     UInt8                  DEFAULT 0,    -- 1 = capture 已定型
-    host_server_name String               DEFAULT ''    -- nDPI 提取: DNS query / HTTP Host / TLS SNI / QUIC SNI
+    host_server_name String               DEFAULT '',   -- nDPI 提取: DNS query / HTTP Host / TLS SNI / QUIC SNI
+    segment_ids    Array(UInt32)          DEFAULT [],
+    -- ── v5 security fields ────────────────────────────────────────────────
+    ja3_hash       String                 DEFAULT '',   -- JA3 client fingerprint (hex)
+    ja3s_hash      String                 DEFAULT '',   -- JA3S server fingerprint (hex)
+    tls_version    UInt16                 DEFAULT 0,    -- 0x0303=TLS1.2, 0x0304=TLS1.3
+    tls_cert_sha1  String                 DEFAULT '',   -- first cert SHA1 (hex)
+    http_method    LowCardinality(String) DEFAULT '',   -- GET/POST/...
+    http_status    UInt16                 DEFAULT 0,    -- HTTP response status code
+    dns_answers    String                 DEFAULT '',   -- comma-separated answer IPs
+    dns_answer_count UInt8                DEFAULT 0,
+    -- ── v6 extended nDPI fields ───────────────────────────────────────────
+    confidence     UInt8                  DEFAULT 0,    -- ndpi_confidence_t
+    ja4_client     String                 DEFAULT '',   -- JA4 fingerprint
+    ssh_hassh_client String               DEFAULT '',   -- SSH HASSH client
+    ssh_hassh_server String               DEFAULT '',   -- SSH HASSH server
+    tls_alpn       LowCardinality(String) DEFAULT '',   -- negotiated ALPN
+    tls_issuer_dn  String                 DEFAULT '',   -- TLS cert issuer DN
+    tls_subject_dn String                 DEFAULT '',   -- TLS cert subject DN
+    http_url       String                 DEFAULT '',   -- HTTP request URL
+    http_user_agent String                DEFAULT '',   -- HTTP User-Agent
+    http_content_type LowCardinality(String) DEFAULT '', -- HTTP response Content-Type
+    http_server    LowCardinality(String) DEFAULT ''    -- HTTP response Server header
 )
 ENGINE = MergeTree
 PARTITION BY (tenant_id, toYYYYMM(timestamp))
@@ -51,12 +70,33 @@ SETTINGS index_granularity = 8192;
 -- some deployments were initialised) so /history/* and /history/hunt queries
 -- don't fail with "Unknown expression identifier".
 ALTER TABLE netsentry.session_flows
-    ADD COLUMN IF NOT EXISTS direction LowCardinality(String) DEFAULT '' AFTER process_name;
+    ADD COLUMN IF NOT EXISTS direction LowCardinality(String) DEFAULT '' AFTER session_type;
 ALTER TABLE netsentry.session_flows
     ADD COLUMN IF NOT EXISTS host_server_name String DEFAULT '' AFTER ndpi_final;
 ALTER TABLE netsentry.session_flows
     ADD COLUMN IF NOT EXISTS segment_ids Array(UInt32) DEFAULT [] AFTER host_server_name;
 ALTER TABLE netsentry.session_flows MODIFY TTL toDateTime(timestamp) + INTERVAL 7 DAY;
+-- v5 security field migrations
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS ja3_hash String DEFAULT '' AFTER segment_ids;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS ja3s_hash String DEFAULT '' AFTER ja3_hash;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS tls_version UInt16 DEFAULT 0 AFTER ja3s_hash;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS tls_cert_sha1 String DEFAULT '' AFTER tls_version;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS http_method LowCardinality(String) DEFAULT '' AFTER tls_cert_sha1;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS http_status UInt16 DEFAULT 0 AFTER http_method;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS dns_answers String DEFAULT '' AFTER http_status;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS dns_answer_count UInt8 DEFAULT 0 AFTER dns_answers;
+-- v6 extended nDPI field migrations
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS confidence UInt8 DEFAULT 0 AFTER dns_answer_count;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS ja4_client String DEFAULT '' AFTER confidence;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS ssh_hassh_client String DEFAULT '' AFTER ja4_client;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS ssh_hassh_server String DEFAULT '' AFTER ssh_hassh_client;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS tls_alpn LowCardinality(String) DEFAULT '' AFTER ssh_hassh_server;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS tls_issuer_dn String DEFAULT '' AFTER tls_alpn;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS tls_subject_dn String DEFAULT '' AFTER tls_issuer_dn;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS http_url String DEFAULT '' AFTER tls_subject_dn;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS http_user_agent String DEFAULT '' AFTER http_url;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS http_content_type LowCardinality(String) DEFAULT '' AFTER http_user_agent;
+ALTER TABLE netsentry.session_flows ADD COLUMN IF NOT EXISTS http_server LowCardinality(String) DEFAULT '' AFTER http_content_type;
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -155,57 +195,9 @@ SETTINGS index_granularity = 8192;
 ALTER TABLE netsentry.l2_frames ADD COLUMN IF NOT EXISTS media LowCardinality(String) AFTER session_type;
 
 
--- ─────────────────────────────────────────────────────────────────────────────
--- DNS 会话（包含查询/响应详情）
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS netsentry.dns_sessions
-(
-    tenant_id    LowCardinality(String),
-    probe_id     LowCardinality(String),
-    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip       String,
-    dst_ip       String,
-    src_port     UInt16,
-    dst_port     UInt16,
-    domain       String,
-    query_type   LowCardinality(String),
-    response_ip  String,
-    process_pid  Int32,
-    process_name LowCardinality(String),
-    direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
-)
-ENGINE = MergeTree
-PARTITION BY (tenant_id, toYYYYMM(timestamp))
-ORDER BY (tenant_id, probe_id, timestamp, domain)
-TTL toDateTime(timestamp) + INTERVAL 30 DAY;
-
-
--- ─────────────────────────────────────────────────────────────────────────────
--- HTTP 会话
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS netsentry.http_sessions
-(
-    tenant_id    LowCardinality(String),
-    probe_id     LowCardinality(String),
-    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip       String,
-    dst_ip       String,
-    src_port     UInt16,
-    dst_port     UInt16,
-    method       LowCardinality(String),
-    host         String,
-    path         String,
-    status_code  UInt16,
-    user_agent   String,
-    content_type LowCardinality(String),
-    process_pid  Int32,
-    process_name LowCardinality(String),
-    direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
-)
-ENGINE = MergeTree
-PARTITION BY (tenant_id, toYYYYMM(timestamp))
-ORDER BY (tenant_id, probe_id, timestamp, host)
-TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+-- dns_sessions and http_sessions tables have been removed.
+-- DNS data is in dns_transactions; HTTP data is in http_transactions.
+-- session_flows also carries nDPI-extracted DNS/HTTP fields.
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -323,27 +315,8 @@ ALTER TABLE netsentry.tls_sessions
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- ICMP 会话
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS netsentry.icmp_sessions
-(
-    tenant_id    LowCardinality(String),
-    probe_id     LowCardinality(String),
-    timestamp    DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip       String,
-    dst_ip       String,
-    icmp_type    UInt8,
-    icmp_code    UInt8,
-    icmp_seq     UInt16,
-    payload_size UInt32,
-    process_pid  Int32,
-    process_name LowCardinality(String),
-    direction    LowCardinality(String)  -- inbound/outbound/internal/unknown
-)
-ENGINE = MergeTree
-PARTITION BY (tenant_id, toYYYYMM(timestamp))
-ORDER BY (tenant_id, probe_id, timestamp)
-TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+-- icmp_sessions table has been removed.
+-- ICMP basic info (type/code) is available in session_flows via nDPI classification.
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -721,59 +694,9 @@ PARTITION BY (tenant_id, toYYYYMM(timestamp))
 ORDER BY (tenant_id, probe_id, timestamp, src_ip)
 TTL toDateTime(timestamp) + INTERVAL 30 DAY;
 
--- ─────────────────────────────────────────────────────────────────────────────
--- Syslog 审计会话（UDP 514）
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS netsentry.syslog_sessions
-(
-    tenant_id      LowCardinality(String),
-    probe_id       LowCardinality(String),
-    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip         String,
-    dst_ip         String,
-    src_port       UInt16,
-    dst_port       UInt16,
-    facility       LowCardinality(String),     -- kern/user/mail/auth/...
-    severity       LowCardinality(String),     -- emergency/alert/critical/error/warning/notice/info/debug
-    hostname       String,                     -- origin hostname
-    tag            String,                     -- program/tag
-    message        String,                     -- syslog message body
-    process_pid    Int32,
-    process_name   LowCardinality(String),
-    direction      LowCardinality(String)
-)
-ENGINE = MergeTree
-PARTITION BY (tenant_id, toYYYYMM(timestamp))
-ORDER BY (tenant_id, probe_id, timestamp, src_ip)
-TTL toDateTime(timestamp) + INTERVAL 30 DAY;
-
--- ─────────────────────────────────────────────────────────────────────────────
--- NetBIOS 审计会话（NBNS/NBSS, UDP/TCP 137-139）
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS netsentry.netbios_sessions
-(
-    tenant_id      LowCardinality(String),
-    probe_id       LowCardinality(String),
-    timestamp      DateTime64(3) CODEC(Delta, ZSTD(3)),
-    src_ip         String,
-    dst_ip         String,
-    src_port       UInt16,
-    dst_port       UInt16,
-    protocol       LowCardinality(String),     -- UDP/TCP
-    nbns_name      String,                     -- NetBIOS name queried/registered
-    nbns_type      LowCardinality(String),     -- NB/NBSTAT/NAME_QUERY/NAME_REG/...
-    service_type   LowCardinality(String),     -- Workstation/File Server/...
-    operation      LowCardinality(String),     -- query/registration/response/positive/negative
-    resource       String,                     -- resource name
-    status         LowCardinality(String),     -- success/conflict/unknown
-    process_pid    Int32,
-    process_name   LowCardinality(String),
-    direction      LowCardinality(String)
-)
-ENGINE = MergeTree
-PARTITION BY (tenant_id, toYYYYMM(timestamp))
-ORDER BY (tenant_id, probe_id, timestamp, src_ip)
-TTL toDateTime(timestamp) + INTERVAL 30 DAY;
+-- syslog_sessions and netbios_sessions tables have been removed.
+-- Syslog belongs in dedicated log management systems (rsyslog/Graylog/ELK).
+-- NetBIOS is a legacy protocol with minimal security value.
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -823,12 +746,6 @@ ALTER TABLE netsentry.flow_features     ADD COLUMN IF NOT EXISTS org_id UInt16 D
 ALTER TABLE netsentry.l2_frames         ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
 ALTER TABLE netsentry.l2_frames         ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
 ALTER TABLE netsentry.l2_frames         ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE netsentry.dns_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE netsentry.dns_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE netsentry.dns_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE netsentry.http_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE netsentry.http_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE netsentry.http_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
 ALTER TABLE netsentry.dns_transactions  ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
 ALTER TABLE netsentry.dns_transactions  ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
 ALTER TABLE netsentry.dns_transactions  ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
@@ -838,9 +755,6 @@ ALTER TABLE netsentry.http_transactions ADD COLUMN IF NOT EXISTS org_id UInt16 D
 ALTER TABLE netsentry.tls_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
 ALTER TABLE netsentry.tls_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
 ALTER TABLE netsentry.tls_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE netsentry.icmp_sessions     ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE netsentry.icmp_sessions     ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE netsentry.icmp_sessions     ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
 ALTER TABLE netsentry.alert_logs        ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
 ALTER TABLE netsentry.alert_logs        ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
 ALTER TABLE netsentry.alert_logs        ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
@@ -853,12 +767,6 @@ ALTER TABLE netsentry.causal_edges      ADD COLUMN IF NOT EXISTS org_id UInt16 D
 ALTER TABLE netsentry.ssh_sessions      ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
 ALTER TABLE netsentry.ssh_sessions      ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
 ALTER TABLE netsentry.ssh_sessions      ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE netsentry.syslog_sessions   ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE netsentry.syslog_sessions   ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE netsentry.syslog_sessions   ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
-ALTER TABLE netsentry.netbios_sessions  ADD COLUMN IF NOT EXISTS received_at DateTime DEFAULT now();
-ALTER TABLE netsentry.netbios_sessions  ADD COLUMN IF NOT EXISTS agent_id UInt32 DEFAULT 0;
-ALTER TABLE netsentry.netbios_sessions  ADD COLUMN IF NOT EXISTS org_id UInt16 DEFAULT 0;
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- 流量分钟级聚合（供 NetVisor 系统信息 / 流量概况 的 日/周/月 曲线）

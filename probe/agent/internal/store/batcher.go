@@ -34,7 +34,7 @@ import (
 type Priority int
 
 const (
-	// PriorityHigh — alerts, dns_sessions: large queue, never drop if possible.
+	// PriorityHigh — alerts, session_flows: large queue, never drop if possible.
 	PriorityHigh Priority = iota
 	// PriorityNormal — http/tls/icmp sessions, flows, transactions.
 	PriorityNormal
