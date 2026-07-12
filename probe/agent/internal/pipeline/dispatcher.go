@@ -1028,6 +1028,11 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	if master == "" && app == "" {
 		if ph := portHeuristic(ft.SrcPort, ft.DstPort); ph != "" {
 			app = ph
+			// Infer nDPI category from port heuristic so the bandwidth-by-
+			// category chart shows proper breakdowns instead of "unknown".
+			if cat == "" {
+				cat = protoCategoryHeuristic(ph)
+			}
 		}
 	}
 
@@ -1403,6 +1408,34 @@ func sessionTypeFromProto(master, app, l4 string, srcPort, dstPort uint16) strin
 	}
 }
 
+// protoCategoryHeuristic maps a port-heuristic protocol name to an nDPI
+// category string so the bandwidth-by-category chart shows proper breakdowns
+// when nDPI itself returned UNSPECIFIED.
+func protoCategoryHeuristic(proto string) string {
+	switch proto {
+	case "HTTP", "TLS":
+		return "WEB"
+	case "DNS", "NTP", "DHCP", "SNMP", "SYSLOG":
+		return "NETWORK"
+	case "SSH", "Telnet", "RDP", "VNC":
+		return "REMOTE_ACCESS"
+	case "SMTP", "POP3", "IMAP":
+		return "MAIL"
+	case "FTP":
+		return "DATA_TRANSFER"
+	case "MySQL", "PostgreSQL", "Redis", "MongoDB", "MSSQL", "CLICKHOUSE":
+		return "DATABASE"
+	case "SIP":
+		return "VOIP"
+	case "Kerberos", "LDAP", "RADIUS":
+		return "SYSTEM_OS"
+	case "MQTT", "AMQP":
+		return "IOT_SCADA"
+	default:
+		return ""
+	}
+}
+
 // portHeuristic maps well-known ports to protocol family names.
 // Returns "" if neither port matches a known service.
 func portHeuristic(srcPort, dstPort uint16) string {
@@ -1413,6 +1446,15 @@ func portHeuristic(srcPort, dstPort uint16) string {
 		p = srcPort
 	}
 	switch p {
+	// ── Core internet protocols ──
+	case 53:
+		return "DNS"
+	case 80, 8080:
+		return "HTTP"
+	case 443, 8443:
+		return "TLS"
+	case 123:
+		return "NTP"
 	case 22:
 		return "SSH"
 	case 23:
@@ -1425,8 +1467,25 @@ func portHeuristic(srcPort, dstPort uint16) string {
 		return "POP3"
 	case 143, 993:
 		return "IMAP"
+	// ── Infrastructure ──
+	case 67, 68:
+		return "DHCP"
+	case 161, 162:
+		return "SNMP"
+	case 514:
+		return "SYSLOG"
+	case 88:
+		return "Kerberos"
+	case 389, 636:
+		return "LDAP"
+	case 1812, 1813:
+		return "RADIUS"
+	// ── Remote access ──
 	case 3389:
 		return "RDP"
+	case 5900:
+		return "VNC"
+	// ── Databases ──
 	case 3306:
 		return "MySQL"
 	case 5432:
@@ -1437,14 +1496,9 @@ func portHeuristic(srcPort, dstPort uint16) string {
 		return "MongoDB"
 	case 1433:
 		return "MSSQL"
-	case 5900:
-		return "VNC"
-	case 88:
-		return "Kerberos"
-	case 389, 636:
-		return "LDAP"
-	case 1812, 1813:
-		return "RADIUS"
+	case 9000, 9440:
+		return "CLICKHOUSE"
+	// ── Messaging / VoIP ──
 	case 5060, 5061:
 		return "SIP"
 	case 1883, 8883:
@@ -1457,8 +1511,10 @@ func portHeuristic(srcPort, dstPort uint16) string {
 }
 
 func isWellKnownPort(p uint16) bool {
-	return p < 1024 || p == 1883 || p == 3306 || p == 3389 || p == 5432 ||
-		p == 5672 || p == 5900 || p == 6379 || p == 8883 || p == 27017
+	return p < 1024 || p == 1433 || p == 1812 || p == 1813 || p == 1883 ||
+		p == 3306 || p == 3389 || p == 5060 || p == 5061 || p == 5432 ||
+		p == 5672 || p == 5900 || p == 6379 || p == 8080 || p == 8443 ||
+		p == 8883 || p == 9000 || p == 9440 || p == 27017
 }
 
 // OnHeartbeat 记录最近一次 worker 心跳，用于健康监测。
