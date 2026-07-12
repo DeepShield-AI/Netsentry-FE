@@ -33,8 +33,10 @@ capture:
   control_socket: /var/run/netsentry/capture-ctl.sock
   ipc_backpressure_threshold: 10000
   max_worker_restarts: 5
-  capture_mode: af_xdp           # "af_xdp" (高速模式, 默认) or "af_packet" (普通模式, 兼容性好)
-  xdp_zero_copy: true            # request hardware zero-copy on AF_XDP (requires NIC driver support)
+  # capture_mode: "af_xdp" (高速模式, 默认) or "af_packet" (普通模式, 兼容性好)
+  capture_mode: af_xdp
+  # xdp_zero_copy: 请求硬件零拷贝 (需要网卡驱动支持, 不支持时自动降级为 copy 模式)
+  xdp_zero_copy: true
 ipc:
   shm_dir: /dev/shm/netsentry
   ring_capacity: 65536
