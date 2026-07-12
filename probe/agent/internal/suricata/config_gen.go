@@ -82,16 +82,7 @@ default-rule-path: /var/lib/suricata/rules
 rule-files:
   - suricata.rules
 
-af-packet:
-  - interface: %s
-    cluster-id: %d
-    cluster-type: cluster_flow
-    defrag: yes
-    use-mmap: yes
-    tpacket-v3: yes
-    ring-size: 2048
-    block-size: 32768
-
+%s
 detect:
   profile: medium
   sgh-mpm-context: auto
@@ -138,10 +129,28 @@ logging:
 
 coredump:
   max-dump: 0
-`, homeNet, eveDir, cfg.Iface, cfg.ClusterID)
+`, homeNet, eveDir, captureSection(cfg))
 
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, []byte(yaml), 0644)
+}
+
+// captureSection returns the af-packet YAML block for af_packet mode,
+// or an empty pcap stub for pcap mode (suricata -r ignores capture config).
+func captureSection(cfg Config) string {
+	if cfg.Mode == "pcap" {
+		return "# pcap offline mode — no live capture section needed\n"
+	}
+	return fmt.Sprintf(`af-packet:
+  - interface: %s
+    cluster-id: %d
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    ring-size: 2048
+    block-size: 32768
+`, cfg.Iface, cfg.ClusterID)
 }

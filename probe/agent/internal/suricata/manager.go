@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,15 +33,18 @@ import (
 
 // Config holds Suricata integration settings from agent.yaml / config.yaml.
 type Config struct {
-	Enabled          bool   `yaml:"enabled"`
-	BinPath          string `yaml:"bin_path"`           // /opt/suricata/bin/suricata
-	ConfigDir        string `yaml:"config_dir"`         // dir for generated suricata.yaml + eve output
-	Iface            string `yaml:"iface"`              // capture interface (same as NetSentry)
-	ClusterID        int    `yaml:"cluster_id"`         // AF_PACKET cluster-id (must differ from capture fanout_id)
-	RuleUpdateHours  int    `yaml:"rule_update_hours"`  // auto suricata-update interval (0=disable)
-	HomeNet          string `yaml:"home_net"`           // HOME_NET override; empty = default RFC1918
-	MaxRestarts      int    `yaml:"max_restarts"`       // max crash-restarts before giving up
-	RuleIDOffset     uint64 `yaml:"rule_id_offset"`     // offset added to Suricata SID to avoid collision
+	Enabled         bool   `yaml:"enabled"`
+	BinPath         string `yaml:"bin_path"`          // /opt/suricata/bin/suricata
+	ConfigDir       string `yaml:"config_dir"`        // dir for generated suricata.yaml + eve output
+	Mode            string `yaml:"mode"`              // "af_packet" (default) or "pcap" (offline segments)
+	Iface           string `yaml:"iface"`             // capture interface (af_packet mode)
+	ClusterID       int    `yaml:"cluster_id"`        // AF_PACKET cluster-id (af_packet mode)
+	RuleUpdateHours int    `yaml:"rule_update_hours"` // auto suricata-update interval (0=disable)
+	HomeNet         string `yaml:"home_net"`          // HOME_NET override; empty = default RFC1918
+	MaxRestarts     int    `yaml:"max_restarts"`      // max crash-restarts before giving up
+	RuleIDOffset    uint64 `yaml:"rule_id_offset"`    // offset added to Suricata SID to avoid collision
+	PcapDir         string // PCAP directory (set programmatically for pcap mode)
+	IntervalSeconds int    `yaml:"interval_seconds"` // pcap mode poll interval (default 15)
 }
 
 // AlertSink is the interface the agent must provide for emitting alerts.
@@ -57,10 +61,10 @@ type CacheRing interface {
 
 // Manager controls the Suricata subprocess lifecycle and eve ingestion.
 type Manager struct {
-	cfg      Config
-	sink     AlertSink
-	cache    CacheRing // may be nil
-	log      *slog.Logger
+	cfg   Config
+	sink  AlertSink
+	cache CacheRing // may be nil
+	log   *slog.Logger
 
 	cmd      *exec.Cmd
 	mu       sync.Mutex
@@ -124,7 +128,16 @@ func (m *Manager) Start(ctx context.Context) error {
 	ctx2, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 
-	go m.runLoop(ctx2, yamlPath)
+	mode := m.cfg.Mode
+	if mode == "" {
+		mode = "af_packet"
+	}
+
+	if mode == "pcap" {
+		go m.runPcapLoop(ctx2, yamlPath)
+	} else {
+		go m.runLoop(ctx2, yamlPath)
+	}
 
 	// Schedule periodic rule updates
 	if m.cfg.RuleUpdateHours > 0 {
@@ -133,6 +146,7 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	m.log.Info("suricata: started",
 		"bin", binPath,
+		"mode", mode,
 		"iface", m.cfg.Iface,
 		"cluster_id", m.cfg.ClusterID,
 		"version", m.version,
@@ -233,6 +247,150 @@ func (m *Manager) runOnce(ctx context.Context, yamlPath string) error {
 	return err
 }
 
+// ─── PCAP offline mode ───────────────────────────────────────────────────────
+// In pcap mode, Suricata processes sealed PCAP segments (like Zeek) instead of
+// running a live AF_PACKET capture. This is required when capture uses AF_XDP
+// because redirected packets don't reach the kernel AF_PACKET path.
+
+func (m *Manager) runPcapLoop(ctx context.Context, yamlPath string) {
+	interval := time.Duration(m.cfg.IntervalSeconds) * time.Second
+	if interval <= 0 {
+		interval = 15 * time.Second
+	}
+
+	m.running.Store(true)
+	m.startTime = time.Now()
+	m.log.Info("suricata: pcap mode started",
+		"pcap_dir", m.cfg.PcapDir,
+		"interval", interval,
+	)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	defer m.running.Store(false)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.processPcapTick(ctx, yamlPath)
+		}
+	}
+}
+
+// processPcapTick finds unprocessed PCAP segments and runs Suricata on each.
+func (m *Manager) processPcapTick(ctx context.Context, yamlPath string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	segments, err := m.findUnprocessedPcaps()
+	if err != nil {
+		m.log.Error("suricata: failed to find pcap segments", "err", err)
+		return
+	}
+	if len(segments) == 0 {
+		return
+	}
+
+	m.log.Info("suricata: processing pcap segments", "count", len(segments))
+	for _, seg := range segments {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+
+		if err := m.processPcapSegment(ctx, yamlPath, seg); err != nil {
+			m.log.Error("suricata: segment processing failed",
+				"segment", filepath.Base(seg), "err", err)
+			continue
+		}
+		// Mark as processed
+		_ = os.WriteFile(seg+".suricata-done",
+			[]byte(time.Now().Format(time.RFC3339)), 0644)
+	}
+}
+
+// findUnprocessedPcaps returns sealed PCAP files without a .suricata-done marker.
+func (m *Manager) findUnprocessedPcaps() ([]string, error) {
+	entries, err := os.ReadDir(m.cfg.PcapDir)
+	if err != nil {
+		return nil, err
+	}
+
+	var segments []string
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".pcap") {
+			continue
+		}
+		full := filepath.Join(m.cfg.PcapDir, name)
+		// Skip if already processed
+		if _, err := os.Stat(full + ".suricata-done"); err == nil {
+			continue
+		}
+		// Skip if still being written (active marker)
+		if _, err := os.Stat(full + ".active"); err == nil {
+			continue
+		}
+		segments = append(segments, full)
+	}
+
+	// Process in chronological order
+	sort.Strings(segments)
+	return segments, nil
+}
+
+// processPcapSegment runs Suricata on a single PCAP file and ingests alerts
+// from the resulting eve.json.
+func (m *Manager) processPcapSegment(ctx context.Context, yamlPath, pcapPath string) error {
+	segName := strings.TrimSuffix(filepath.Base(pcapPath), ".pcap")
+	workDir := filepath.Join(m.cfg.ConfigDir, "pcap-work", segName)
+	if err := os.MkdirAll(workDir, 0755); err != nil {
+		return fmt.Errorf("create work dir: %w", err)
+	}
+	defer os.RemoveAll(workDir) // clean up after processing
+
+	// Run: suricata -r <pcap> -c <yaml> -l <workdir>
+	cmd := exec.CommandContext(ctx, m.cfg.BinPath,
+		"-r", pcapPath,
+		"-c", yamlPath,
+		"-l", workDir,
+	)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("suricata -r: %w", err)
+	}
+
+	// Parse the eve.json from the work directory
+	evePath := filepath.Join(workDir, "eve.json")
+	m.ingestEveFile(evePath)
+
+	m.log.Debug("suricata: pcap segment done", "segment", segName)
+	return nil
+}
+
+// ingestEveFile reads and processes all events from an eve.json file.
+func (m *Manager) ingestEveFile(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return // no events produced for this segment
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 256*1024), 256*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) > 0 {
+			m.processEveLine(line)
+		}
+	}
+}
+
 // ─── Eve.json tail + parse ──────────────────────────────────────────────────
 
 func (m *Manager) tailEve(ctx context.Context, path string) {
@@ -295,13 +453,13 @@ type eveEvent struct {
 	DestPort  uint16 `json:"dest_port"`
 	Proto     string `json:"proto"`
 	Alert     *struct {
-		Action      string `json:"action"`
-		GID         int    `json:"gid"`
-		SignatureID uint64 `json:"signature_id"`
-		Rev         int    `json:"rev"`
-		Signature   string `json:"signature"`
-		Category    string `json:"category"`
-		Severity    int    `json:"severity"`
+		Action      string              `json:"action"`
+		GID         int                 `json:"gid"`
+		SignatureID uint64              `json:"signature_id"`
+		Rev         int                 `json:"rev"`
+		Signature   string              `json:"signature"`
+		Category    string              `json:"category"`
+		Severity    int                 `json:"severity"`
 		Metadata    map[string][]string `json:"metadata"`
 	} `json:"alert"`
 	Stats *json.RawMessage `json:"stats"`
@@ -430,6 +588,7 @@ func (m *Manager) updateRules() {
 type Status struct {
 	Enabled        bool   `json:"enabled"`
 	Running        bool   `json:"running"`
+	Mode           string `json:"mode"`
 	PID            int32  `json:"pid"`
 	Version        string `json:"version"`
 	UptimeSeconds  int64  `json:"uptime_seconds"`
@@ -438,15 +597,20 @@ type Status struct {
 	Restarts       int    `json:"restarts"`
 	LastRuleUpdate string `json:"last_rule_update,omitempty"`
 	BinPath        string `json:"bin_path"`
-	Iface          string `json:"iface"`
-	ClusterID      int    `json:"cluster_id"`
+	Iface          string `json:"iface,omitempty"`
+	ClusterID      int    `json:"cluster_id,omitempty"`
 }
 
 // GetStatus returns the current operational status.
 func (m *Manager) GetStatus() Status {
+	mode := m.cfg.Mode
+	if mode == "" {
+		mode = "af_packet"
+	}
 	s := Status{
 		Enabled:        m.cfg.Enabled,
 		Running:        m.running.Load(),
+		Mode:           mode,
 		PID:            m.pid.Load(),
 		Version:        m.version,
 		AlertsIngested: m.alertsIngested.Load(),

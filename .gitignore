@@ -56,3 +56,6 @@ site/
 probe/agent/agent
 probe/watchdog/watchdog
 probe/agent/agent
+
+# Suricata source build artifacts (keep build.sh + README.md only)
+tool/suricata/src/

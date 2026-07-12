@@ -403,7 +403,7 @@ fi
 
 # ─── 启动 agent ────────────────────────────────────────────────────────
 # agent 读取统一配置文件获取全部超参数。
-AGENT_ARGS=(--config "$CONFIG" --listen "$LISTEN" --shm-dir "$SHM_DIR" --iface "$IFACE" --pcap-dir "$PCAP_DIR")
+AGENT_ARGS=(--config "$CONFIG" --listen "$LISTEN" --shm-dir "$SHM_DIR" --iface "$IFACE" --pcap-dir "$PCAP_DIR" --capture-mode "$CAPTURE_MODE")
 if [ "$CH_AVAILABLE" != "1" ]; then
     AGENT_ARGS+=(--no-clickhouse)
 fi
@@ -463,7 +463,12 @@ echo "  Watchdog:   http://127.0.0.1:${WATCHDOG_LISTEN##*:}/status"
 echo
 echo "  引擎状态:"
 echo "    Zeek:       $([ -x /opt/zeek/bin/zeek ] && echo '✓ 已安装 (离线深度分析)' || echo '✗ 未安装')"
-echo "    Suricata:   $([ -x /opt/suricata/bin/suricata ] && echo '✓ 已安装 (IDS 签名检测)' || echo '✗ 未安装')"
+if [ -x /opt/suricata/bin/suricata ]; then
+    _suri_mode="af_packet"; [[ "$CAPTURE_MODE" == "af_xdp" ]] && _suri_mode="pcap"
+    echo "    Suricata:   ✓ 已安装 (IDS 签名检测, mode=$_suri_mode)"
+else
+    echo "    Suricata:   ✗ 未安装"
+fi
 echo "    FlowFeat:   $([ -x "$SCRIPT_DIR/probe/flowfeat/netsentry-flowfeat" ] && echo '✓ 已编译 (流特征提取)' || echo '✗ 未编译')"
 echo "    nDPI:       $(v=$(pkg-config --modversion libndpi 2>/dev/null) && echo "✓ $v" || echo '✗ 未安装')"
 echo "    ClickHouse: $([ "$CH_AVAILABLE" = "1" ] && echo '✓ 已连接' || echo '✗ 未连接 (Noop store)')"

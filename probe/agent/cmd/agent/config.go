@@ -145,20 +145,23 @@ type AgentConfig struct {
 		ScriptsDir string `yaml:"scripts_dir"`
 	} `yaml:"zeek"`
 
-	// Suricata drives real-time IDS signature detection via a managed
-	// Suricata subprocess. Suricata runs with its own AF_PACKET socket
-	// (independent cluster-id) and outputs eve.json alerts that the agent
-	// ingests into the unified alert pipeline.
+	// Suricata drives IDS signature detection.
+	// Two modes:
+	//   "af_packet" (default) — Suricata runs live with its own AF_PACKET socket.
+	//   "pcap"                — Suricata processes sealed PCAP segments offline
+	//                           (required when capture_mode is af_xdp).
 	Suricata struct {
 		Enabled         bool   `yaml:"enabled"`
 		BinPath         string `yaml:"bin_path"`
 		ConfigDir       string `yaml:"config_dir"`
+		Mode            string `yaml:"mode"` // "af_packet" or "pcap"
 		Iface           string `yaml:"iface"`
 		ClusterID       int    `yaml:"cluster_id"`
 		RuleUpdateHours int    `yaml:"rule_update_hours"`
 		HomeNet         string `yaml:"home_net"`
 		MaxRestarts     int    `yaml:"max_restarts"`
 		RuleIDOffset    uint64 `yaml:"rule_id_offset"`
+		IntervalSeconds int    `yaml:"interval_seconds"` // pcap mode poll interval (default 15)
 	} `yaml:"suricata"`
 
 	// LLM configures the large language model for AI chat analysis.

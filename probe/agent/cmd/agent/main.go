@@ -67,6 +67,7 @@ func main() {
 		tuneMode     = flag.Bool("tune", false, "detect hardware and print recommended config tuning (does not start agent)")
 		tuneApply    = flag.Bool("apply", false, "with --tune, write recommended values into config file")
 		tuneJSON     = flag.Bool("tune-json", false, "with --tune, output JSON instead of human-readable report")
+		captureMode  = flag.String("capture-mode", "", "capture mode hint from start.sh (af_packet|af_xdp); used for Suricata mode auto-detection")
 	)
 	flag.Parse()
 
@@ -868,16 +869,30 @@ func main() {
 	// ingests eve.json alerts into the unified alert pipeline.
 	var suricataMgr *suricata.Manager
 	if cfg.Suricata.Enabled {
+		// Auto-detect Suricata mode from config or --capture-mode flag:
+		// AF_XDP redirects packets to userspace, bypassing kernel AF_PACKET,
+		// so Suricata must use pcap offline mode in that case.
+		suricataMode := cfg.Suricata.Mode
+		if suricataMode == "" {
+			if *captureMode == "af_xdp" {
+				suricataMode = "pcap"
+			} else {
+				suricataMode = "af_packet"
+			}
+		}
 		suricataCfg := suricata.Config{
 			Enabled:         true,
 			BinPath:         cfg.Suricata.BinPath,
 			ConfigDir:       cfg.Suricata.ConfigDir,
+			Mode:            suricataMode,
 			Iface:           cfg.Suricata.Iface,
 			ClusterID:       cfg.Suricata.ClusterID,
 			RuleUpdateHours: cfg.Suricata.RuleUpdateHours,
 			HomeNet:         cfg.Suricata.HomeNet,
 			MaxRestarts:     cfg.Suricata.MaxRestarts,
 			RuleIDOffset:    cfg.Suricata.RuleIDOffset,
+			PcapDir:         cfg.PCAP.Dir,
+			IntervalSeconds: cfg.Suricata.IntervalSeconds,
 		}
 		suricataMgr = suricata.NewManager(suricataCfg, st, caches.Alerts, logger.With("component", "suricata"))
 		if err := suricataMgr.Start(ctx); err != nil {
