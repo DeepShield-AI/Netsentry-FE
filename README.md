@@ -13,13 +13,16 @@ NetSentry/
 │   ├── capture/               # Rust — AF_XDP/AF_PACKET 高速抓包，nDPI 协议识别，TAP 镜像，IPC 背压自适应
 │   ├── agent/                 # Go  — L7 解析、告警、NetSentry 网络智能哨兵、ClickHouse 入库、REST API、Dashboard 托管
 │   │   └── internal/
+│   │       ├── pipeline/      #   Shared-Nothing 数据管线（per-pump IsolatedHandler，批量 flush）
+│   │       ├── store/         #   WAL 分层存储（mmap 追加 → 异步批量 ClickHouse）
+│   │       ├── suricata/      #   Suricata IDS 托管（TAP/AF_PACKET 模式、eve.json 入库、规则更新）
 │   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
 │   │       ├── correlate/     #   事务关联（DNS/HTTP 配对、TCP 连接追踪、TLS 握手）
 │   │       ├── alert/         #   告警引擎（规则告警 + IP/MAC 异常）
 │   │       ├── uplink/        #   DeepShield 大模型对接（WAL 断线重传 + 配置同步 + LLM 推理代理）
 │   │       ├── causal/        #   因果链分析（攻击链路自动关联）
-│   │       ├── ipc/           #   POSIX SHM ring buffer 消费端
-│   │       └── ml/            #   ML 推理 (gRPC)
+│   │       ├── ipc/           #   POSIX SHM ring buffer 消费端（capture 重启自愈）
+│   │       └── ml/            #   ML 推理 (HTTP/JSON REST)
 │   ├── watchdog/              # Go  — 独立守护进程：进程监控、健康数据写入、自动重启、告警
 │   ├── shared/                # Go  — 公共库：统一配置加载、日志（每日轮转）
 │   ├── dashboard/             # Vue 3 + Element Plus + ECharts — 本地仪表盘 (agent 内置 /ui/ 路由)
@@ -364,7 +367,7 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | 组件 | 技术 | 说明 |
 |------|------|------|
 | **capture** | Rust + AF_XDP + AF_PACKET v3 | 零拷贝抓包，多线程 worker，TAP 镜像，IPC 背压自适应 |
-| **agent** | Go + net/http | L7 解析、告警引擎、REST API、自动调优 |
+| **agent** | Go + net/http + Shared-Nothing | L7 解析、告警引擎、WAL 存储、Suricata 托管、REST API、自动调优 |
 | **watchdog** | Go | 独立守护进程：进程监控、自动重启、资源采集、健康数据写入 ClickHouse、告警 |
 | **dashboard** | Vue 3 + Element Plus + Vite | SPA，agent 内置托管，130+ 视图组件（含 80 个 NetVisor 原生页面） |
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
@@ -488,6 +491,27 @@ capture 侧配置（start.sh 自动生成）：
 enabled = true
 device = "nstap0"
 ```
+
+## 性能
+
+| 维度 | 指标 | 说明 |
+|------|------|------|
+| capture 单核（无 nDPI） | ~7-8 Mpps | AF_XDP + 手写 L2-L4 解析 |
+| capture 单核（含 nDPI 均摊） | ~6 Mpps | 流表 upsert ~30 ns + nDPI 前 N 包 ~200 ns |
+| agent 混合流量 | ~25-40 Mpps (≈60-96 Gbps) | Shared-Nothing per-pump pipeline，典型 300B 均包 |
+| TAP 镜像吞吐 | 5-8 Gbps (8核) | 内核 TAP 队列写入 |
+| IPC 开销 | ~30 ns/pkt | mmap SHM SPSC ring |
+| 10G 小包线速 | 14.88 Mpps | 约 2-3 capture 核即可扛住 |
+| 端到端告警延迟 | < 1s | 告警引擎内存索引 |
+| Suricata IDS 延迟 | < 1ms | TAP 模式 vs PCAP 模式 15-30s |
+
+**关键优化技术**：
+
+- **Shared-Nothing Pipeline** — 每 SHM pump 独立 `IsolatedHandler`，本地缓冲 flow 快照后批量 flush，消除跨核锁争抢
+- **Wire v5 安全字段** — FlowSnapshot 直接携带 JA3/JA3S/DNS/HTTP/TLS 字段，`parse_level: 0` 仍具安全检测能力
+- **WAL Tiered Store** — mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse，ClickHouse 不可用时本地降级
+- **计数器批量刷新** — 每 pump 本地累加，每 4096 包刷一次 atomic（降 4096× 跨核争抢）
+- **零分配包解析** — 手写字节级 L4/L7 parser 替代 gopacket + bufio
 
 ## IPC 背压与高速网卡
 
