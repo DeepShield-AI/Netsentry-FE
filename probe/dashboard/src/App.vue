@@ -63,6 +63,23 @@
           <el-menu-item index="/nv/anomaly-detection">异常检测</el-menu-item>
         </el-sub-menu>
 
+        <!-- 4. 安全态势2 -->
+        <el-sub-menu index="nv-security2">
+          <template #title>
+            <el-icon><Lock /></el-icon>
+            <span>安全态势2</span>
+          </template>
+          <el-menu-item index="/sec2/threat-intel">威胁情报</el-menu-item>
+          <el-menu-item index="/sec2/certificate-analysis">证书分析</el-menu-item>
+          <el-menu-item index="/sec2/sensitive-apps">敏感应用</el-menu-item>
+          <el-menu-item index="/sec2/cross-border-monitoring">跨境监测</el-menu-item>
+          <el-menu-item index="/sec2/passive-domain">被动域名</el-menu-item>
+          <el-menu-item index="/sec2/dns-tunnel">DNS隧道</el-menu-item>
+          <el-menu-item index="/sec2/system-alerts">系统告警</el-menu-item>
+          <el-menu-item index="/sec2/anomaly-detection">异常检测</el-menu-item>
+          <el-menu-item index="/sec2/asset-monitor">资产监测</el-menu-item>
+        </el-sub-menu>
+
         <!-- 5. 行为审计 -->
         <el-sub-menu index="nv-audit">
           <template #title>

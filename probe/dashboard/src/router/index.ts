@@ -277,6 +277,17 @@ const router = createRouter({
     { path: '/nv/sm-task-mgmt', name: 'nv-sm-task-mgmt', component: () => import('@/views/netvisor/SmTaskMgmtView.vue'), meta: { title: 'NetVisor — 任务管理' } },
     { path: '/nv/sm-log-settings', name: 'nv-sm-log-settings', component: () => import('@/views/netvisor/SmLogSettingsView.vue'), meta: { title: 'NetVisor — 日志设置' } },
 
+    // ── 12. 安全态势2（from Netsentry-FE）─────────────────────────────
+    { path: '/sec2/threat-intel', name: 'sec2-threat-intel', component: () => import('@/views/security2/ThreatIntelView.vue'), meta: { title: '安全态势2 — 威胁情报' } },
+    { path: '/sec2/certificate-analysis', name: 'sec2-certificate-analysis', component: () => import('@/views/security2/CertificateAnalysisView.vue'), meta: { title: '安全态势2 — 证书分析' } },
+    { path: '/sec2/sensitive-apps', name: 'sec2-sensitive-apps', component: () => import('@/views/security2/SensitiveAppsView.vue'), meta: { title: '安全态势2 — 敏感应用' } },
+    { path: '/sec2/cross-border-monitoring', name: 'sec2-cross-border', component: () => import('@/views/security2/CrossBorderView.vue'), meta: { title: '安全态势2 — 跨境监测' } },
+    { path: '/sec2/passive-domain', name: 'sec2-passive-domain', component: () => import('@/views/security2/PassiveDomainView.vue'), meta: { title: '安全态势2 — 被动域名' } },
+    { path: '/sec2/dns-tunnel', name: 'sec2-dns-tunnel', component: () => import('@/views/security2/DnsTunnelView.vue'), meta: { title: '安全态势2 — DNS隧道' } },
+    { path: '/sec2/system-alerts', name: 'sec2-system-alerts', component: () => import('@/views/security2/SystemAlertsView.vue'), meta: { title: '安全态势2 — 系统告警' } },
+    { path: '/sec2/anomaly-detection', name: 'sec2-anomaly-detection', component: () => import('@/views/security2/AnomalyDetectionView.vue'), meta: { title: '安全态势2 — 异常检测' } },
+    { path: '/sec2/asset-monitor', name: 'sec2-asset-monitor', component: () => import('@/views/security2/AssetMonitorView.vue'), meta: { title: '安全态势2 — 资产监测' } },
+
     // ── legacy redirects ─────────────────────────────────────────────
     { path: '/sessions', redirect: '/traffic' },
     { path: '/transactions', redirect: '/tx/video' },
