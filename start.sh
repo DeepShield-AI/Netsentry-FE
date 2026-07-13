@@ -145,6 +145,8 @@ cleanup() {
     [ -n "$AGENT_PID"    ] && kill -KILL "$AGENT_PID"    2>/dev/null || true
     [ -n "$WATCHDOG_PID" ] && kill -KILL "$WATCHDOG_PID" 2>/dev/null || true
     # 安全网: 若 capture 被 SIGKILL, 其 Rust Drop 未执行, 这里兜底摘除 XDP 程序
+    # 需要同时尝试 native(xdpdrv) 和 generic(xdpgeneric) 模式
+    ip link set dev "$IFACE" xdpdrv off 2>/dev/null || true
     ip link set dev "$IFACE" xdpgeneric off 2>/dev/null || true
     ip link set dev "$IFACE" xdp off 2>/dev/null || true
     echo "✓ 已退出。日志：$LOG_TODAY/"
@@ -172,8 +174,12 @@ sleep 0.2
 
 # 摘除上一实例可能残留的 XDP 程序 (若上次被 SIGKILL, Rust Drop 未执行)。
 # 残留 XDP + 空 XSKMAP 会 fallback XDP_PASS 不会断网, 但清理后可干净重挂。
+ip link set dev "$IFACE" xdpdrv off 2>/dev/null || true
 ip link set dev "$IFACE" xdpgeneric off 2>/dev/null || true
 ip link set dev "$IFACE" xdp off 2>/dev/null || true
+
+# 清除 SHM ring 残留文件：旧 ring 的 magic/indices 可能导致 agent 误判满环 → 100% 丢包
+rm -rf "${SHM_DIR:?}"/* 2>/dev/null || true
 
 # 强制释放监听端口（防止旧实例仍占用 → bind: address already in use）
 _PORT="${LISTEN##*:}"

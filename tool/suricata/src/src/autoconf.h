@@ -23,10 +23,10 @@
 #define CLS 64
 
 /* Our CONFIG_DIR */
-#define CONFIG_DIR "/usr/local/etc/suricata/"
+#define CONFIG_DIR "/opt/suricata/etc/suricata/"
 
 /* Our DATA_DIR */
-#define DATA_DIR "/usr/local/var/lib/suricata/data"
+#define DATA_DIR "/opt/suricata/var/lib/suricata/data"
 
 /* Enable debug output */
 /* #undef DEBUG */
@@ -211,7 +211,7 @@
 /* #undef HAVE_LIBDAG */
 
 /* Define to 1 if you have the `elf' library (-lelf). */
-/* #undef HAVE_LIBELF */
+#define HAVE_LIBELF 1
 
 /* libevent available */
 /* #undef HAVE_LIBEVENT */
@@ -253,10 +253,10 @@
 /* #undef HAVE_LIBMAXMINDDB */
 
 /* Define to 1 if you have the `net' library (-lnet). */
-#define HAVE_LIBNET 1
+/* #undef HAVE_LIBNET */
 
 /* (libnet 1.1 available) */
-#define HAVE_LIBNET11 1
+/* #undef HAVE_LIBNET11 */
 
 /* Define to 1 if you have the `netfilter_log' library (-lnetfilter_log). */
 /* #undef HAVE_LIBNETFILTER_LOG */
@@ -266,13 +266,13 @@
 /* #undef HAVE_LIBNETFILTER_QUEUE */
 
 /* (libnet_have_capabilities_patch) */
-#define HAVE_LIBNET_CAPABILITIES 1
+/* #undef HAVE_LIBNET_CAPABILITIES */
 
 /* (libnet_build_icmpv6_unreach available) */
-#define HAVE_LIBNET_ICMPV6_UNREACH 1
+/* #undef HAVE_LIBNET_ICMPV6_UNREACH */
 
 /* libnet_init takes const argument */
-#define HAVE_LIBNET_INIT_CONST 1
+/* #undef HAVE_LIBNET_INIT_CONST */
 
 /* Define to 1 if you have the `nfnetlink' library (-lnfnetlink). */
 /* #undef HAVE_LIBNFNETLINK */
@@ -399,7 +399,7 @@
 /* #undef HAVE_NETMAP_V14 */
 
 /* (ethernet.h) */
-#define HAVE_NET_ETHERNET_H 1
+/* #undef HAVE_NET_ETHERNET_H */
 
 /* Define to 1 if you have the <net/if.h> header file. */
 #define HAVE_NET_IF_H 1
@@ -735,7 +735,7 @@
 /* #undef PROFILING */
 
 /* Git revision */
-#define REVISION 97e69ffb1 2024-12-12
+/* #undef REVISION */
 
 /* Define to 1 if all of the C90 standard headers exist (not just the ones
    required in a freestanding environment). This macro is provided for
@@ -761,10 +761,10 @@
 /* #undef WINDIVERT */
 
 /* (bsd source) */
-#define _BSD_SOURCE 1
+/* #undef _BSD_SOURCE */
 
 /* (default source) */
-#define _DEFAULT_SOURCE 1
+/* #undef _DEFAULT_SOURCE */
 
 /* Number of bits in a file offset, on hosts where this is settable. */
 /* #undef _FILE_OFFSET_BITS */
@@ -788,10 +788,10 @@
 /* #undef _UINT8_T */
 
 /* (bsd source) */
-#define __BSD_SOURCE 1
+/* #undef __BSD_SOURCE */
 
 /* (favor bsd) */
-#define __FAVOR_BSD 1
+/* #undef __FAVOR_BSD */
 
 /* Define to `__inline__' or `__inline' if that's what the C compiler
    calls it, or to nothing if 'inline' is not supported under any name.  */

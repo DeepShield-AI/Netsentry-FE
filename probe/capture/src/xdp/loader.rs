@@ -50,8 +50,9 @@ impl XdpLoader {
         // 2. Load the XDP program with the map fd wired in
         let prog_fd = load_xdp_redirect_prog(map_fd.as_raw_fd(), pass_ports)?;
 
-        // 3. Attach to the NIC using netlink XDP_FLAGS_SKB_MODE
-        //    (works on all drivers; zero-copy still works via XSK bind flags)
+        // 3. Attach to the NIC: try BPF_LINK (5.9+, auto native), else netlink DRV mode,
+        //    else netlink SKB mode as last resort. Native mode avoids kernel SKB allocation
+        //    overhead and eliminates the 65% drop at 1M pps SKB softirq bottleneck.
         attach_xdp(ifindex, prog_fd.as_raw_fd())?;
 
         tracing::info!(
@@ -187,12 +188,13 @@ fn create_xskmap(max_entries: u32) -> Result<OwnedFd> {
 /// Program logic (packets are consumed by AF_XDP redirect, so anything
 /// the host itself needs MUST be XDP_PASS'ed to stay reachable):
 ///
-///   - non-IPv4 (ARP, IPv6, VLAN...)          → XDP_PASS
-///   - IPv4 ICMP (ping)                        → XDP_PASS
-///   - IPv4 TCP/UDP src/dst port in whitelist  → XDP_PASS  (SSH, DNS, DHCP...)
-///   - malformed / truncated headers           → XDP_PASS  (stack drops them)
-///   - everything else                         → bpf_redirect_map(XSKMAP, rx_queue)
-///                                               (fallback XDP_PASS if queue not in map)
+///   - ARP, LLDP, other non-IP ethertypes      → XDP_PASS
+///   - IPv4 ICMP (ping)                         → XDP_PASS
+///   - IPv6 ICMPv6 (NDP, ping6)                 → XDP_PASS
+///   - IPv4/IPv6 TCP/UDP src/dst in whitelist   → XDP_PASS  (SSH, DNS, DHCP...)
+///   - malformed / truncated headers            → XDP_PASS  (stack drops them)
+///   - everything else (IPv4 + IPv6)            → bpf_redirect_map(XSKMAP, rx_queue)
+///                                                (fallback XDP_PASS if queue not in map)
 ///
 /// This is assembled at runtime so the whitelist is configurable without clang.
 fn load_xdp_redirect_prog(map_fd: RawFd, pass_ports: &[u16]) -> Result<OwnedFd> {
@@ -200,6 +202,7 @@ fn load_xdp_redirect_prog(map_fd: RawFd, pass_ports: &[u16]) -> Result<OwnedFd> 
     let mut insns: Vec<BpfInsn> = Vec::new();
     let mut jmp_to_pass: Vec<usize> = Vec::new(); // insn indexes needing off → PASS
     let mut jmp_to_redir: Vec<usize> = Vec::new(); // insn indexes needing off → REDIRECT
+    let mut jmp_to_v6: Vec<usize> = Vec::new(); // insn indexes needing off → IPv6 section
 
     // ── prologue: r6=ctx, r2=data, r3=data_end ──────────────────────────
     // r6 = r1
@@ -216,11 +219,19 @@ fn load_xdp_redirect_prog(map_fd: RawFd, pass_ports: &[u16]) -> Result<OwnedFd> 
     jmp_to_pass.push(insns.len());
     insns.push(BpfInsn { code: 0x2d, dst_src: 0x34, off: 0, imm: 0 }); // JGT r4,r3
 
-    // ── ethertype must be IPv4 (0x0800 BE = 0x0008 LE load) ─────────────
-    // r5 = *(u16 *)(r2 + 12) ; if r5 != 0x0008 goto PASS
+    // ── ethertype dispatch ───────────────────────────────────────────────
+    // r5 = *(u16 *)(r2 + 12)
     insns.push(BpfInsn { code: 0x69, dst_src: 0x25, off: 12, imm: 0 });
+    // if r5 == 0xDD86 (IPv6, 0x86DD BE as LE u16 load) goto IPV6_CHECK
+    jmp_to_v6.push(insns.len());
+    insns.push(BpfInsn { code: 0x15, dst_src: 0x05, off: 0, imm: 0xDD86_u32 as i32 });
+    // if r5 != 0x0008 (IPv4) goto PASS  — ARP, LLDP, etc. stay on kernel
     jmp_to_pass.push(insns.len());
     insns.push(BpfInsn { code: 0x55, dst_src: 0x05, off: 0, imm: 0x0008 });
+
+    // ════════════════════════════════════════════════════════════════════════
+    // ── IPv4 path ───────────────────────────────────────────────────────────
+    // ════════════════════════════════════════════════════════════════════════
 
     // ── IP protocol: ICMP → PASS; TCP/UDP → port check; other → REDIRECT ─
     // r5 = *(u8 *)(r2 + 23)
@@ -263,6 +274,46 @@ fn load_xdp_redirect_prog(map_fd: RawFd, pass_ports: &[u16]) -> Result<OwnedFd> 
         jmp_to_pass.push(insns.len());
         insns.push(BpfInsn { code: 0x15, dst_src: 0x08, off: 0, imm: be }); // dport
     }
+    // fall through to REDIRECT
+    jmp_to_redir.push(insns.len());
+    insns.push(BpfInsn { code: 0x05, dst_src: 0x00, off: 0, imm: 0 }); // JA → REDIRECT
+
+    // ════════════════════════════════════════════════════════════════════════
+    // ── IPv6 path ───────────────────────────────────────────────────────────
+    // ════════════════════════════════════════════════════════════════════════
+    let v6_idx = insns.len();
+
+    // bounds: need 14(eth) + 40(IPv6 fixed) + 4(L4 ports) = 58 bytes
+    // r4 = r2 ; r4 += 58 ; if r4 > r3 goto PASS
+    insns.push(BpfInsn { code: 0xbf, dst_src: 0x24, off: 0, imm: 0 });
+    insns.push(BpfInsn { code: 0x07, dst_src: 0x04, off: 0, imm: 58 });
+    jmp_to_pass.push(insns.len());
+    insns.push(BpfInsn { code: 0x2d, dst_src: 0x34, off: 0, imm: 0 }); // JGT r4,r3
+
+    // next_header = *(u8 *)(r2 + 20)  — offset 14(eth) + 6(nh field in IPv6)
+    insns.push(BpfInsn { code: 0x71, dst_src: 0x25, off: 20, imm: 0 });
+    // if r5 == 58 (ICMPv6) goto PASS — needed for NDP, ping6
+    jmp_to_pass.push(insns.len());
+    insns.push(BpfInsn { code: 0x15, dst_src: 0x05, off: 0, imm: 58 });
+    // if r5 == 6 (TCP) skip next insn
+    insns.push(BpfInsn { code: 0x15, dst_src: 0x05, off: 1, imm: 6 });
+    // if r5 != 17 (UDP) goto REDIRECT — extension headers, ESP, etc.
+    jmp_to_redir.push(insns.len());
+    insns.push(BpfInsn { code: 0x55, dst_src: 0x05, off: 0, imm: 17 });
+
+    // L4 ports at fixed offset 54 (14 + 40) — no extension header parsing
+    // (extension headers are rare; those packets get redirected above)
+    // r5 = *(u16 *)(r2 + 54) ; r8 = *(u16 *)(r2 + 56)
+    insns.push(BpfInsn { code: 0x69, dst_src: 0x25, off: 54, imm: 0 });
+    insns.push(BpfInsn { code: 0x69, dst_src: 0x28, off: 56, imm: 0 });
+    for &port in pass_ports {
+        let be = u32::from(port.to_be()) as i32;
+        jmp_to_pass.push(insns.len());
+        insns.push(BpfInsn { code: 0x15, dst_src: 0x05, off: 0, imm: be }); // sport
+        jmp_to_pass.push(insns.len());
+        insns.push(BpfInsn { code: 0x15, dst_src: 0x08, off: 0, imm: be }); // dport
+    }
+    // fall through to REDIRECT
 
     // ── REDIRECT block ───────────────────────────────────────────────────
     let redirect_idx = insns.len();
@@ -290,6 +341,9 @@ fn load_xdp_redirect_prog(map_fd: RawFd, pass_ports: &[u16]) -> Result<OwnedFd> 
     }
     for i in jmp_to_redir {
         insns[i].off = (redirect_idx - i - 1) as i16;
+    }
+    for i in jmp_to_v6 {
+        insns[i].off = (v6_idx - i - 1) as i16;
     }
 
     let license = b"GPL\0";
@@ -383,18 +437,30 @@ fn load_xdp_redirect_prog(map_fd: RawFd, pass_ports: &[u16]) -> Result<OwnedFd> 
 // ─── XDP attach/detach via NETLINK_ROUTE ────────────────────────────────────
 
 fn attach_xdp(ifindex: u32, prog_fd: RawFd) -> Result<()> {
-    // Try BPF_LINK_CREATE first (5.9+), then netlink IFLA_XDP as fallback.
+    // Try BPF_LINK_CREATE first (5.9+) — automatically uses native/driver mode.
     match try_bpf_link_attach(ifindex, prog_fd) {
         Ok(()) => {
-            tracing::debug!("XDP attached via BPF_LINK_CREATE");
+            tracing::info!("XDP attached via BPF_LINK_CREATE (native)");
             return Ok(());
         }
         Err(e) => {
-            tracing::debug!(error = %e, "BPF_LINK_CREATE failed, trying netlink");
+            tracing::debug!(error = %e, "BPF_LINK_CREATE failed, trying netlink DRV mode");
         }
     }
-    // Fallback: netlink IFLA_XDP (generic/SKB mode)
-    netlink_attach_xdp(ifindex, prog_fd)
+    // Fallback 1: netlink IFLA_XDP with DRV_MODE (native, no SKB allocation)
+    match netlink_attach_xdp_with_flags(ifindex, prog_fd, XDP_FLAGS_DRV_MODE) {
+        Ok(()) => {
+            tracing::info!("XDP attached via netlink (DRV/native mode)");
+            return Ok(());
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "netlink DRV_MODE failed, falling back to SKB mode");
+        }
+    }
+    // Fallback 2: netlink SKB (generic) mode — works on all drivers but slower
+    netlink_attach_xdp_with_flags(ifindex, prog_fd, XDP_FLAGS_SKB_MODE)?;
+    tracing::warn!("XDP attached via netlink (SKB/generic mode) — expect reduced performance");
+    Ok(())
 }
 
 fn try_bpf_link_attach(ifindex: u32, prog_fd: RawFd) -> Result<()> {
@@ -434,9 +500,8 @@ fn try_bpf_link_attach(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     Ok(())
 }
 
-fn netlink_attach_xdp(ifindex: u32, prog_fd: RawFd) -> Result<()> {
+fn netlink_attach_xdp_with_flags(ifindex: u32, prog_fd: RawFd, flags: u32) -> Result<()> {
     // RTM_SETLINK + IFLA_XDP + IFLA_XDP_FD
-    // This is the fallback for kernels < 5.9
 
     let nl_fd = unsafe {
         libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_ROUTE)
@@ -503,7 +568,7 @@ fn netlink_attach_xdp(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     // IFLA_XDP_FLAGS
     put_u16(&mut buf, &mut offset, 8);
     put_u16(&mut buf, &mut offset, IFLA_XDP_FLAGS);
-    put_u32(&mut buf, &mut offset, XDP_FLAGS_SKB_MODE);
+    put_u32(&mut buf, &mut offset, flags);
 
     // Fill nested length
     let xdp_nest_len = (offset - xdp_nest_start) as u16;
@@ -545,12 +610,15 @@ fn netlink_attach_xdp(ifindex: u32, prog_fd: RawFd) -> Result<()> {
 }
 
 fn detach_xdp(ifindex: u32) -> Result<()> {
-    // Attach fd=-1 to remove the XDP program
-    netlink_attach_xdp_fd(ifindex, -1)
+    // Try detaching DRV mode first, then SKB mode.
+    // Only one can be active, but we try both to be safe.
+    let _ = netlink_detach_xdp_with_flags(ifindex, XDP_FLAGS_DRV_MODE);
+    let _ = netlink_detach_xdp_with_flags(ifindex, XDP_FLAGS_SKB_MODE);
+    Ok(())
 }
 
-fn netlink_attach_xdp_fd(ifindex: u32, prog_fd: RawFd) -> Result<()> {
-    // Same as netlink_attach_xdp but with the given fd (or -1 for detach)
+fn netlink_detach_xdp_with_flags(ifindex: u32, flags: u32) -> Result<()> {
+    // Detach XDP program by setting fd=-1 with the specified mode flags.
     let nl_fd = unsafe {
         libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_ROUTE)
     };
@@ -601,13 +669,12 @@ fn netlink_attach_xdp_fd(ifindex: u32, prog_fd: RawFd) -> Result<()> {
     // IFLA_XDP_FD = -1 for detach
     put_u16(&mut buf, &mut offset, 8);
     put_u16(&mut buf, &mut offset, IFLA_XDP_FD);
-    put_i32(&mut buf, &mut offset, prog_fd as i32);
+    put_i32(&mut buf, &mut offset, -1_i32);
 
-    // IFLA_XDP_FLAGS: must specify SKB mode so the kernel removes the
-    // xdpgeneric program we attached (without it, detach is a no-op).
+    // IFLA_XDP_FLAGS: must match the mode used during attach
     put_u16(&mut buf, &mut offset, 8);
     put_u16(&mut buf, &mut offset, IFLA_XDP_FLAGS);
-    put_u32(&mut buf, &mut offset, XDP_FLAGS_SKB_MODE);
+    put_u32(&mut buf, &mut offset, flags);
 
     let nest_len = (offset - nest_start) as u16;
     buf[nest_start] = (nest_len & 0xff) as u8;
