@@ -22,6 +22,9 @@ const NDPI_FLAG_FINAL: u16 = 1 << 0;
 const NDPI_FLAG_FIRST_PKT: u16 = 1 << 1;
 
 /// 进入 worker 的 hot loop，直到 `stop` 被置位。
+///
+/// If `source_override` is `Some`, use that as the packet source instead of
+/// creating one from config. This is used for the management traffic worker.
 pub fn run(
     worker_id: u32,
     cpu: usize,
@@ -31,14 +34,17 @@ pub fn run(
     watchdog: Arc<WorkerWatchdog>,
     xdp_map_fd: Option<std::os::fd::RawFd>,
     tap_writer: Option<TapWriter>,
+    source_override: Option<Box<dyn PacketSource>>,
 ) -> Result<()> {
     pin_to_cpu(cpu);
 
     tracing::info!(worker = worker_id, cpu, iface = %cfg.capture.iface, mode = %cfg.capture.mode, "worker starting");
 
-    // ─── 初始化 PacketSource（AF_XDP 或 AF_PACKET）───────────────────────
-    // AF_XDP 优先；如果不可用或失败，回退到 AF_PACKET。
-    let mut src: Box<dyn PacketSource> = if cfg.capture.mode == "af_xdp" {
+    // ─── 初始化 PacketSource（AF_XDP 或 AF_PACKET 或 pre-built override）─
+    let mut src: Box<dyn PacketSource> = if let Some(s) = source_override {
+        tracing::info!(worker = worker_id, "using pre-built packet source (mgmt capture)");
+        s
+    } else if cfg.capture.mode == "af_xdp" {
         match open_xdp_source(&cfg, worker_id) {
             Ok(s) => {
                 // Register XSK socket in the XSKMAP so the XDP program

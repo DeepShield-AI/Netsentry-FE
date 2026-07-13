@@ -19,6 +19,8 @@ use tracing_subscriber::EnvFilter;
 use netsentry_capture::config::{Config, StorageCfg, WorkersCfg};
 use netsentry_capture::error::{Error, Result};
 use netsentry_capture::metrics::{Metrics, WorkerWatchdog};
+use netsentry_capture::mgmt_source::MgmtSource;
+use netsentry_capture::source::PacketSource;
 use netsentry_capture::tap::TapWriter;
 use netsentry_capture::worker;
 use netsentry_capture::xdp::loader::XdpLoader;
@@ -100,14 +102,44 @@ async fn main() -> Result<()> {
     };
 
     // ─── 起 worker OS 线程 ────────────────────────────────────────────────
-    let mut handles: Vec<Option<JoinHandle<()>>> = Vec::with_capacity(cpus.len());
-    let mut restart_counts: Vec<u32> = vec![0; cpus.len()];
+    let num_xdp_workers = cpus.len();
+    let mut handles: Vec<Option<JoinHandle<()>>> = Vec::with_capacity(cpus.len() + 1);
+    let mut restart_counts: Vec<u32> = vec![0; cpus.len() + 1];
     let max_restarts = cfg.resilience.max_worker_restarts;
 
     for (idx, &cpu) in cpus.iter().enumerate() {
         let tw = tap_master.as_ref().and_then(|t| t.try_clone().ok());
-        let h = spawn_worker(idx as u32, cpu, &cfg, &stop, &metrics, &watchdog, xdp_map_fd, tw);
+        let h = spawn_worker(idx as u32, cpu, &cfg, &stop, &metrics, &watchdog, xdp_map_fd, tw, None);
         handles.push(Some(h));
+    }
+
+    // ─── 管理流量 worker（AF_XDP 模式时补充采集 ICMP/ICMPv6/白名单端口流量）──
+    if cfg.capture.mode == "af_xdp" {
+        let mgmt_worker_id = num_xdp_workers as u32;
+        match MgmtSource::open(&cfg.capture.iface, &cfg.capture.xdp_pass_ports) {
+            Ok(mgmt_src) => {
+                let tw = tap_master.as_ref().and_then(|t| t.try_clone().ok());
+                // Pick a CPU for mgmt worker — use the last core or 0 if only one
+                let mgmt_cpu = cpus.last().copied().unwrap_or(0);
+                let src_box: Box<dyn PacketSource> = Box::new(mgmt_src);
+                let h = spawn_worker(
+                    mgmt_worker_id, mgmt_cpu, &cfg, &stop, &metrics, &watchdog,
+                    None, tw, Some(src_box),
+                );
+                handles.push(Some(h));
+                tracing::info!(
+                    worker = mgmt_worker_id,
+                    cpu = mgmt_cpu,
+                    "management traffic worker started (ICMP/ICMPv6/whitelisted ports)"
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "management capture source open failed — management traffic won't be captured"
+                );
+            }
+        }
     }
 
     // ─── tokio 控制面 ────────────────────────────────────────────────────
@@ -182,15 +214,31 @@ async fn main() -> Result<()> {
                                 "restarting crashed worker"
                             );
                             let tw = wd_tap.as_ref().and_then(|t| t.try_clone().ok());
+                            // Restart XDP/AF_PACKET workers with None source_override.
+                            // The mgmt worker (idx == num_xdp_workers) requires
+                            // re-opening MgmtSource if it crashes.
+                            let src_override: Option<Box<dyn PacketSource>> =
+                                if idx == num_xdp_workers && wd_cfg.capture.mode == "af_xdp" {
+                                    match MgmtSource::open(&wd_cfg.capture.iface, &wd_cfg.capture.xdp_pass_ports) {
+                                        Ok(s) => Some(Box::new(s)),
+                                        Err(e) => {
+                                            tracing::error!(error = %e, "mgmt source re-open failed on restart");
+                                            None
+                                        }
+                                    }
+                                } else {
+                                    None
+                                };
                             let new_h = spawn_worker(
                                 idx as u32,
-                                wd_cpus[idx],
+                                wd_cpus[idx % wd_cpus.len()],
                                 &wd_cfg,
                                 &wd_stop,
                                 &wd_metrics,
                                 &wd_watchdog,
                                 xdp_map_fd,
                                 tw,
+                                src_override,
                             );
                             *handle_slot = Some(new_h);
                         } else {
@@ -290,6 +338,7 @@ fn spawn_worker(
     watchdog: &Arc<WorkerWatchdog>,
     xdp_map_fd: Option<std::os::fd::RawFd>,
     tap_writer: Option<TapWriter>,
+    source_override: Option<Box<dyn PacketSource>>,
 ) -> JoinHandle<()> {
     let cfg = cfg.clone();
     let stop = Arc::clone(stop);
@@ -298,7 +347,7 @@ fn spawn_worker(
     std::thread::Builder::new()
         .name(format!("cap-w{id}"))
         .spawn(move || {
-            if let Err(e) = worker::run(id, cpu, cfg, stop, metrics, watchdog, xdp_map_fd, tap_writer) {
+            if let Err(e) = worker::run(id, cpu, cfg, stop, metrics, watchdog, xdp_map_fd, tap_writer, source_override) {
                 tracing::error!(worker = id, error = %e, "worker exited with error");
             }
         })

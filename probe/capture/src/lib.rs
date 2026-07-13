@@ -12,6 +12,7 @@ pub mod flow;
 pub mod index;
 pub mod ipc;
 pub mod metrics;
+pub mod mgmt_source;
 pub mod ndpi;
 pub mod parser;
 pub mod pcap;
