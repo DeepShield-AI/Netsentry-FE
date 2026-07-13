@@ -2,7 +2,7 @@
 
 **Rust 高性能抓包 sidecar，运行在每个探针节点。**
 
-> 状态：截至 2026-07-10，已完成 capture/agent 深度优化 Phase 1–5：Wire v5 安全字段、eBPF Pre-Filter、AF_XDP 零拷贝后端等。**默认抓包模式为 AF_XDP（零拷贝），不支持时自动降级到 AF_PACKET v3**，数据经 SHM SPSC ring → Go agent。
+> 状态：截至 2026-07-13，已完成 capture/agent 深度优化 Phase 1–5 + **TAP 镜像**：Wire v5 安全字段、eBPF Pre-Filter、AF_XDP 零拷贝后端、TAP mirror 实时 Suricata 喂包。**默认抓包模式为 AF_XDP（零拷贝），不支持时自动降级到 AF_PACKET v3**，数据经 SHM SPSC ring → Go agent，同时经 TAP 镜像 → Suricata AF_PACKET workers。
 
 ## 职责
 
@@ -12,6 +12,7 @@
 - **Wire v5 IPC**：FlowSnapshot 中直接携带 JA3/JA3S/DNS answers/HTTP method/status/TLS cert SHA1/TLS version 等安全字段
 - **eBPF (aya)** 预过滤占位代码：`flow_filter.bpf.c` + `FlowFilter` controller，支持 XDP/TC 挂载；默认未启用
 - 通过 **shared memory ring** 把结构化数据吐给 `netsentry-agent` (Go)
+- **TAP 镜像**：将原始以太网帧 write() 到 TAP 设备 (`nstap0`)，供 Suricata AF_PACKET workers 实时检测
 - 全流量 **PCAP 段文件 + `.idx` 偏移索引**落盘（`pcap.enabled` 开关）
 
 **不做**：完整 L7 会话重组、告警匹配、持久化——这些由 Go agent 承担（见 ADR-003）。
@@ -44,6 +45,7 @@ cargo build --release
 | nDPI 协议识别 | `src/ndpi/` | nDPI 4.12 FFI 调用，300+ 应用层协议分类 + 风险检测 |
 | IPC | `src/ipc/` | mmap SHM SPSC ring + frame（Packet/FlowSnapshot/Heartbeat/ColumnBatch）；Wire v5 |
 | eBPF 预过滤 | `src/ebpf/` | XDP/TC `flow_filter.bpf.c` + `FlowFilter` controller；graceful fallback |
+| TAP 镜像 | `src/tap.rs` | TAP 设备创建（ioctl TUNSETIFF）+ MTU 9000 + O_NONBLOCK write + dup() clone per-worker ||
 | 全流量 PCAP | `src/pcap.rs`、`src/index.rs` | PCAP 段文件写入 + `.idx` 偏移索引 + janitor 回收 |
 | Worker hot loop | `src/worker.rs` | OS 线程 + 钉核 + 单线程读 source + 写 IPC + v5 字段填充 + AF_XDP/AF_PACKET 兜底 |
 | 控制面 | `src/main.rs` | tokio runtime + signal + 周期日志 + Prometheus exporter |
@@ -90,6 +92,46 @@ sudo setcap cap_net_raw,cap_net_admin+ep ./target/release/netsentry-capture
 capture 写出的 PCAP 段文件（`pcap.dir`）会被两个下游引擎消费：
 - **flowfeat** — 提取数值流特征向量（ML 模型输入）
 - **Zeek** — 离线深度协议分析（conn/dns/http/ssl/files 结构化日志）
+
+同时，当 `[tap_mirror].enabled` 时，capture 在 hot loop 中将原始以太网帧写入 TAP 设备：
+- **Suricata** — 实时 IDS 签名检测（AF_PACKET workers 多线程读取 TAP 接口）
+
+## TAP 镜像架构
+
+AF_XDP 模式下内核不再走 AF_PACKET 路径，Suricata 无法直接从网卡抓包。
+采用 **TAP 镜像**方案：capture 将每包写入 Linux TAP 虚拟设备，Suricata 在 TAP 上以 AF_PACKET workers 模式运行。
+
+```
+NIC (eth0) → AF_XDP XSK/UMEM → capture worker hot loop
+  ├─→ nDPI 协议识别 → FlowSnapshot → SHM ring → agent
+  ├─→ PcapWriter → 段文件 + .idx
+  └─→ TapWriter::write_frame(raw_ethernet) → /dev/net/tun fd → nstap0
+                                                                  ↓
+                                            Suricata AF_PACKET workers (多线程)
+                                              → eve.json → agent → alert_logs
+```
+
+### 实现要点
+
+| 项 | 实现 |
+|---|---|
+| TAP 设备创建 | `ioctl(TUNSETIFF, IFF_TAP \| IFF_NO_PI)` → 返回 fd |
+| MTU | 9000 (jumbo frames)，避免大包截断 |
+| 接口激活 | `ioctl(SIOCSIFFLAGS, IFF_UP \| IFF_RUNNING)` |
+| 写入方式 | `O_NONBLOCK write()`，队列满时 `EAGAIN` 丢弃（不阻塞 hot loop） |
+| 多 worker | `dup(fd)` 克隆 fd 给每个 worker，各持有独立 OwnedFd |
+| worker 重启 | supervisor 持有 master fd，重启时 `dup()` 新 fd 传给新 worker |
+| 配置 | `[tap_mirror]` section in capture TOML，由 `start.sh` 根据 `config.yaml` 生成 |
+
+### 性能特征
+
+| 项 | 值 |
+|---|---|
+| 单次 write 开销 | ~50-100 ns (内核 TAP 队列拷贝) |
+| 吞吐上限 (8核) | 5-8 Gbps (受 TAP 内核队列限制) |
+| 丢包处理 | O_NONBLOCK，EAGAIN 时静默丢弃 |
+| Suricata 模式 | AF_PACKET workers (cluster_type: cluster_flow) |
+| 延迟 | < 1ms (vs PCAP 模式 15-30s) |
 
 ## 验证
 
@@ -175,6 +217,7 @@ Agent 端 `DecodeFlowSnapshot` 按 `FrameHeader.Version` 兼容解析 v1–v5。
 | **M1.5** ✅ | Wire v4（L2 字段）、全流量 PCAP 存储 + .idx 索引 | 10 Gbps + 全量取证 |
 | **Deep Opt P1–P5** ✅ | Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch | 10 Gbps 优化 |
 | **AF_XDP** ✅ | AF_XDP 零拷贝后端切主路径（默认），AF_PACKET 自动降级 | 10 Gbps + 更少 CPU |
+| **TAP Mirror** ✅ | 每包 write(TAP fd)，Suricata AF_PACKET workers 实时 IDS 检测 | 5-8 Gbps (8核) |
 | 后续 | eBPF socket trace 做 PID 归属；启用 ColumnBatch；SIMD 解析 + cache-line 优化 | 单机峰值 25 Gbps |
 
 更高速率：见 [路线图](../roadmap.md) 多探针横向扩展方案。

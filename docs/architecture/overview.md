@@ -1,13 +1,14 @@
 # NetSentry Architecture
 
-**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成 + Suricata IDS + SSH/Syslog/NetBIOS 审计；已完成 capture/agent 深度优化 Phase 1–5；M2 集中管控为目标态设计
-**Last updated**: 2026-07-10
+**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成 + Suricata IDS (TAP 镜像) + SSH/Syslog/NetBIOS 审计；已完成 capture/agent 深度优化 Phase 1–5 + TAP Mirror；M2 集中管控为目标态设计
+**Last updated**: 2026-07-13
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态；当前真实进度要点：
-> - ✅ **已实现可运行**：`probe/capture`(Rust, **AF_XDP 默认 / AF_PACKET v3 降级** + nDPI) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / Suricata IDS / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
+> - ✅ **已实现可运行**：`probe/capture`(Rust, **AF_XDP 默认 / AF_PACKET v3 降级** + nDPI + **TAP 镜像**) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / Suricata IDS / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。同时 capture 经 TAP 镜像 → Suricata AF_PACKET workers（实时 IDS）。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
 > - 🚧 **目标态、尚未实现**：Manager 控制面、Console 多租户前端、agent↔manager 的 gRPC、Kafka 告警总线、Redis 规则缓存。这些组件下文图中标注为「(M2+ 目标)」。
 > - ✅ **深度优化已落地（Phase 1–5）**：Shared-Nothing Pipeline / Wire v5 安全字段 / eBPF Pre-Filter 占位代码 / WAL 分层存储 / 列式批量 IPC 占位。生产路径为 SHM SPSC ring，Ring 消费者已增加 capture 重启自动恢复机制。
 > - ✅ **AF_XDP 已切主路径**：capture 默认 `capture_mode: af_xdp`（零拷贝 XSK/UMEM），网卡/内核不支持时由 `start.sh` 与 `worker.rs` 自动降级 AF_PACKET v3。eBPF Pre-Filter 代码就位但默认未挂载。
+> - ✅ **TAP 镜像已落地**：capture 将每包 write() 到 TAP 设备 `nstap0` (MTU 9000)，Suricata 以 AF_PACKET workers 模式多线程实时检测，延迟 < 1ms，吐量 5-8 Gbps。
 > - ℹ️ **ML 推理为 HTTP/JSON REST**（非 gRPC）：agent `internal/ml` 以 `POST /v1/infer` 调用可选的 netsentry-ml（Python FastAPI + ONNX Runtime），默认 `ml.enabled: false`。
 
 ---
@@ -54,6 +55,7 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - nDPI 协议分类：master / app / category / ndpi_risk     │    │
 │  │   - Wire v5 FlowSnapshot：JA3/JA3S/DNS/HTTP/TLS 字段       │    │
 │  │   - eBPF Pre-Filter 占位代码（XDP/TC + BPF map）           │    │
+│  │   - TAP 镜像：每包 write(nstap0) → Suricata AF_PACKET         │    │
 │  │   - 全流量 PCAP 段文件 + .idx 偏移索引（[storage] 开关）   │    │
 │  └───────┬───────────────────────────────────┬────────────────┘   │
 │          │ SHM ring（FlowSnapshot/Packet）    │ 写盘（storage on）  │
@@ -71,8 +73,8 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 │  │   - Uplink (WAL → Server)   │                                   │
 │  │   - SHM ring 消费者自动恢复（capture 重启后自愈）            │
 │  │   - HTTP API + 内置 /ui 托管 dashboard (130+ 组件)          │ │
-│  │   - Suricata IDS (托管子进程, AF_PACKET cluster 99)         │ │
-│  │     → eve.json 告警 → alert_logs 表 → /suricata/status API  │ │
+│  │   - Suricata IDS (托管子进程, TAP 镜像 + AF_PACKET workers)    │ │
+│  │     → nstap0 AF_PACKET → eve.json → alert_logs → API       │ │
 │  └───────┬─────────────────────────────┬────────────────────────┘ │
 │                                                                    │
 │  ┌────────────────────────────────────────────────────────────┐  │
@@ -138,8 +140,8 @@ dashboard 与全流量 PCAP 取证，Manager/Console 在其之上做跨探针的
 │  │   - 批量写 ClickHouse / /pcap/* 取证 / 内置 dashboard  │  │
 │  │   - Uplink: WAL 断线重传 + 配置/定价心跳              │  │
 │  │   - 特征聚合 → ml (M2+)；与 Manager 心跳/配置 (M2+)    │  │
-│  │   - Suricata IDS (托管子进程, AF_PACKET cluster 99)    │  │
-│  │     → eve.json 告警 → alert_logs 表 → /suricata/status │  │
+│  │   - Suricata IDS (托管子进程, TAP 镜像 + AF_PACKET workers) │  │
+│  │     → nstap0 → eve.json 告警 → alert_logs → /suricata/  │  │
 │  └─────────────────────┬──────────────────────────────────┘  │
 │                        │ HTTP (M2+)                           │
 │  ┌─────────────────────┴──────────────────────────────────┐  │
@@ -155,8 +157,8 @@ dashboard 与全流量 PCAP 取证，Manager/Console 在其之上做跨探针的
 
 | 组件 | 语言 | 职责 | 部署形态 |
 |---|---|---|---|
-| **probe/capture** | Rust | **AF_XDP（默认，零拷贝）/ AF_PACKET v3（降级）** 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、全流量 PCAP+`.idx` 落盘 | 探针节点单进程，绑核 |
-| **probe/agent** | Go | L7 解析（DNS/HTTP/TLS/SSH/Syslog/NetBIOS）、告警引擎、因果链分析（R1-R8）、ML 推理、Suricata IDS 托管、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络智能哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
+| **probe/capture** | Rust | **AF_XDP（默认，零拷贝）/ AF_PACKET v3（降级）** 抓包、流哈希、L2-L4 解析、nDPI 4.12 协议识别（300+ 协议）、**TAP 镜像**→ Suricata、全流量 PCAP+`.idx` 落盘 | 探针节点单进程，绑核 |
+| **probe/agent** | Go | L7 解析（DNS/HTTP/TLS/SSH/Syslog/NetBIOS）、告警引擎、因果链分析（R1-R8）、ML 推理、Suricata IDS 托管（TAP 模式）、批量入库、`/pcap/*` 取证提取、`/history/*` 检索、Uplink 上传、NetSentry 网络智能哨兵（16 工具 + Token 审计）、（M2）与 Manager 通信 | 探针节点单进程 |
 | **probe/watchdog** | Go | 进程存活监控、自动重启、系统资源采集、告警通知、健康持久化 | 探针节点单进程 (:7090) |
 | **probe/ml** | Python | 应用分类、异常检测推理（FastAPI + ONNX Runtime，`POST /v1/infer`） | 探针节点旁置 HTTP/JSON 服务（可选，默认关闭） |
 | **manager** | Go | 多探针纳管、配置中心、规则中心、用户体系、审计 | 控制节点（HA 双活） |
@@ -233,8 +235,8 @@ dashboard 与全流量 PCAP 取证，Manager/Console 在其之上做跨探针的
 NIC RX queue (RSS)
   → Rust capture per-core worker
   → 流哈希 + L4 解析 + nDPI 分类
-  → shared memory ring
-  → Go agent consumer pool
+  → shared memory ring → Go agent consumer pool
+  → TAP mirror (write → nstap0) → Suricata AF_PACKET workers → eve.json → agent
   → L7 解析 (DNS/HTTP/TLS/HTTP2/QUIC 元数据)
   → 告警引擎 (内存索引 + Hyperscan)
   → 因果链分析 (攻击链路关联)

@@ -6,13 +6,13 @@
 
 | 进程 | 语言 | 路径 | 端口 | 状态 |
 |---|---|---|---|---|
-| `netsentry-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（**AF_XDP 默认** / AF_PACKET v3 降级 + nDPI + Wire v5 + eBPF 占位） |
+| `netsentry-capture` | Rust | `capture/` | SHM IPC；Prometheus :9201 | ✅ 可运行（**AF_XDP 默认** / AF_PACKET v3 降级 + nDPI + Wire v5 + **TAP 镜像** + eBPF 占位） |
 | `netsentry-agent` | Go | `agent/` | :7080（HTTP + `/ui/`） | ✅ 可运行（Shared-Nothing Pipeline + WAL Store + SHM 自动恢复 + 130+ 视图组件） |
 | `netsentry-watchdog` | Go | `watchdog/` | :7090（HTTP `/status`） | ✅ 可运行（进程监控 + 健康持久化 + 自动重启） |
 | shared | Go | `shared/` | — | 公共库：统一配置加载 + 日志轮转 |
 | dashboard | Vue 3 | `dashboard/` | 由 agent 在 `/ui/` 托管 | ✅ 可运行 |
 | flowfeat | C++ | `flowfeat/` | CLI 工具 | ✅ 可运行 |
-| suricata | C/Rust | `tool/suricata/` | 子进程 (AF_PACKET cluster 99) | ✅ 可运行 (托管 IDS 签名检测) |
+| suricata | C/Rust | `tool/suricata/` | 子进程 (TAP + AF_PACKET workers) | ✅ 可运行 (实时 IDS，5-8 Gbps) |
 
 ## 配置
 
@@ -21,20 +21,22 @@
 ## 数据流
 
 ```
-NIC → capture (AF_XDP 默认 / AF_PACKET v3 降级 + nDPI 4.12, L2-L4 + Wire v5 安全字段) → SHM ring → agent
-        → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → WAL Store → ClickHouse（可选；不可用则本地降级）
-        → 全流量 PCAP 落盘（段轮转 + .idx 偏移索引）
-        → NetSentry 网络智能哨兵（16 工具）→ DeepShield 大模型（统一推理）
-        → Uplink（WAL 断线重传 + 配置同步 + Token 定价心跳）
-        → HTTP API (:7080) → dashboard (/ui/, 130+ 组件含 80 NetVisor 原生页面)
-
-封存 PCAP 段 → flowfeat（数值特征向量）→ ClickHouse flow_features 表
-            → Zeek 7.0.3（结构化协议日志）→ ClickHouse zeek_* 表 → Dashboard /traffic/zeek/
-
-eth0 → Suricata 7.0.8（独立 AF_PACKET cluster 99，实时 IDS 签名检测）
+NIC → capture (AF_XDP 默认 / AF_PACKET v3 降级 + nDPI 4.12, L2-L4 + Wire v5 安全字段)
+  ├─→ SHM ring → agent
+  │     → L7 解析 / 告警 / 异常检测 / 威胁情报 / 因果链 / ML 推理 → WAL Store → ClickHouse
+  │     → 全流量 PCAP 落盘（段轮转 + .idx 偏移索引）
+  │     → NetSentry 网络智能哨兵（16 工具）→ DeepShield 大模型（统一推理）
+  │     → Uplink（WAL 断线重传 + 配置同步 + Token 定价心跳）
+  │     → HTTP API (:7080) → dashboard (/ui/, 130+ 组件含 80 NetVisor 原生页面)
+  │
+  └─→ TAP 镜像 (write → nstap0, MTU 9000)
+        → Suricata 7.0.8 AF_PACKET workers (多线程实时 IDS, 5-8 Gbps)
         → eve.json 告警 → Go Agent eve ingestor → ClickHouse alert_logs 表
         → 规则自动更新 (suricata-update, 每 24h) + SIGUSR2 热重载
         → API: /suricata/status
+
+封存 PCAP 段 → flowfeat（数值特征向量）→ ClickHouse flow_features 表
+            → Zeek 7.0.3（结构化协议日志）→ ClickHouse zeek_* 表 → Dashboard /traffic/zeek/
 
 watchdog（独立进程）→ 监控 capture/agent 存活
         → 自动重启 + 告警
@@ -51,6 +53,7 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 | Phase 3 | eBPF Pre-Filter | XDP/TC + BPF map 内核态对已分类流计数，默认未启用 | ✅ 代码就位 |
 | Phase 4 | WAL Tiered Store | mmap 追加 WAL segment，异步批量 flush 到 ClickHouse | ✅ 已运行 |
 | Phase 5 | Column-Oriented Batch IPC | 列式 batch frame 类型定义，SIMD 友好 | ✅ 格式就位 |
+| **TAP Mirror** | Suricata TAP 高速检测 | 每包 write(TAP fd)，Suricata AF_PACKET workers 实时 IDS | ✅ 已运行 |
 | ~~Phase 6~~ | ~~Agent-Embedded Capture~~ | 10G 下不值得，已删除 | ❌ 已移除 |
 
 ## 运行期可靠性
