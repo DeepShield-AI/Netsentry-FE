@@ -1,5 +1,14 @@
 <template>
   <div class="chat-layout">
+    <!-- LLM not connected overlay -->
+    <div v-if="!llmReady" class="llm-not-ready">
+      <div class="llm-not-ready-card">
+        <div class="llm-not-ready-icon">🔌</div>
+        <h2>大模型未连接</h2>
+        <p>请先在「系统维护 → 大模型设置」中配置并连接 YoZu 大模型服务，连接成功后方可使用 AI 分析功能。</p>
+        <el-button type="primary" @click="$router.push('/nv/sm-llm-settings')">前往设置</el-button>
+      </div>
+    </div>
     <!-- Session sidebar -->
     <div class="session-sidebar" :class="{ collapsed: sidebarCollapsed }">
       <div class="sidebar-header">
@@ -187,6 +196,8 @@ interface Session {
   updated: number
 }
 
+const llmReady = ref(true) // optimistic, checked on mount
+
 const messages = ref<Message[]>([])
 const input = ref('')
 const loading = ref(false)
@@ -204,6 +215,15 @@ function generateId() {
 
 // Load all sessions from server
 onMounted(async () => {
+  // Check LLM connection status first
+  try {
+    const llmCfg = await api.llmGetConfig()
+    llmReady.value = !!(llmCfg && llmCfg.configured && llmCfg.uplink_connected)
+  } catch {
+    llmReady.value = false
+  }
+  if (!llmReady.value) return
+
   try {
     const resp = await api.chatHistoryLoad(username.value)
     if (resp && resp.sessions && resp.sessions.length > 0) {
@@ -529,6 +549,7 @@ async function onUsernameChange() {
 
 <style scoped>
 .chat-layout {
+  position: relative;
   display: flex;
   height: calc(100vh - 120px);
   gap: 0;
@@ -972,5 +993,36 @@ async function onUsernameChange() {
 .token-detail {
   color: #aaa;
   font-size: 11px;
+}
+
+/* LLM not connected overlay */
+.llm-not-ready {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.95);
+}
+.llm-not-ready-card {
+  text-align: center;
+  max-width: 420px;
+  padding: 48px 32px;
+}
+.llm-not-ready-icon {
+  font-size: 56px;
+  margin-bottom: 16px;
+}
+.llm-not-ready-card h2 {
+  font-size: 20px;
+  color: #303133;
+  margin-bottom: 12px;
+}
+.llm-not-ready-card p {
+  font-size: 14px;
+  color: #606266;
+  line-height: 1.7;
+  margin-bottom: 24px;
 }
 </style>

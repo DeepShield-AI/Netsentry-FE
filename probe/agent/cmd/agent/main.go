@@ -752,6 +752,19 @@ func main() {
 	mux.HandleFunc("/api/uplink/connect", handleUplinkConnect)
 	mux.HandleFunc("/api/uplink/disconnect", handleUplinkDisconnect)
 
+	// ─── LLM config (大模型设置) ─────────────────────────────────────────
+	mux.HandleFunc("/api/llm/test", handleLLMTest)
+	mux.HandleFunc("/api/llm/config", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			handleLLMGetConfig(w, r)
+		case http.MethodPost:
+			handleLLMSaveConfig(w, r)
+		default:
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		}
+	})
+
 	// ─── Config hot-update endpoints ──────────────────────────────────────
 	if globalConfigSync != nil {
 		mux.HandleFunc("/api/config/sync/status", configSyncStatusHandler(globalConfigSync))

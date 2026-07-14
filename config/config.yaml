@@ -1,568 +1,202 @@
-# =============================================================================
-# NetSentry 配置文件
-# 修改后需重启 start.sh 才能生效。
-# 运行时路径由 start.sh 自动填充, 此处的 bin_path/log_dir 等可按实际修改。
-# =============================================================================
-
-# ─── 全局 ─────────────────────────────────────────────────────────────────────
-global:
-  # 租户标识, 多探针接入同一平台时用于区分数据归属。
-  # 示例: tenant_id: acme-corp
-  tenant_id: default
-
-  # 探针唯一 ID, 留空则由平台自动分配。
-  # 示例: probe_id: probe-beijing-01
-  probe_id: ''
-
-  # 日志级别。可选: trace / debug / info / warn / error
-  # 排查问题时改为 debug 或 trace。
-  log_level: info
-
-  # 日志目录, 按日期分子目录存放。
-  log_dir: /root/NetSentry/log
-
-  # 持久化数据根目录 (PCAP、flowfeat 特征等)。
-  data_dir: /var/lib/netsentry
-
-# ─── 网络 ─────────────────────────────────────────────────────────────────────
-network:
-  # 抓包网卡名称。
-  # 示例: eth0 / ens3 / bond0 / enp2s0
-  # 查看方法: ip link show
-  iface: eth0
-
-  # Agent (Dashboard + API) 监听地址。格式: [IP]:端口
-  # ':7080' 表示监听所有网卡; '127.0.0.1:7080' 仅本机访问。
-  agent_listen: ':7080'
-
-  # Watchdog HTTP 监听地址 (健康检查 / 告警推送)。
-  watchdog_listen: ':7090'
-
-  # 内网网段定义, 用于区分上行(内→外)和下行(外→内)带宽统计。
-  # 按实际内网规划填写, 多个网段均可列出。
-  local_cidrs:
-    - 10.0.0.0/8
-    - 172.16.0.0/12
-    - 192.168.0.0/16
-
-# ─── 抓包引擎 ─────────────────────────────────────────────────────────────────
-capture:
-  # 单包最大截取字节数 (snaplen)。
-  # 1500 = 标准以太网 MTU, 适合流量分析; 65535 = 完整包体, 适合取证/PCAP 回放。
-  snaplen: 1500
-
-  # 工作线程数。
-  # auto = 自动匹配 CPU 核心数 (推荐)
-  # 手动示例: workers: 4  (固定 4 线程, 适合限制 CPU 占用)
-  workers: auto
-
-  # ── AF_PACKET 环形缓冲区 (仅 capture_mode: af_packet 时生效) ──────────────
-  # block_size: 每个内存块大小(字节), 必须是 PAGE_SIZE (4096) 的整数倍。
-  #   常用值: 1048576 (1 MB) / 2097152 (2 MB)
-  block_size: 1048576
-
-  # block_count: 环形缓冲区块数量, 决定总缓冲区大小 = block_size × block_count。
-  #   示例: 1 MB × 64 = 64 MB 缓冲区; 高流量环境可调到 128 或 256。
-  block_count: 64
-
-  # frame_size: 环形缓冲区中单帧槽大小(字节), 需 >= snaplen + 帧头开销(约 64B)。
-  #   常用值: 2048 (覆盖 1500B MTU) / 4096 (Jumbo Frame 场景)
-  frame_size: 2048
-
-  # block_timeout_ms: 内核填满一个 block 后等待超时 (毫秒), 超时后强制交给用户态。
-  #   低延迟场景调小 (1~5ms); 低流量场景调大 (50~100ms) 减少 CPU 唤醒。
-  block_timeout_ms: 10
-
-  # ── 流表 ──────────────────────────────────────────────────────────────────
-  # 每核心的流表槽位数。槽位不足时新连接会替换旧连接导致统计丢失。
-  # 内存占用约 = flow_table_size_per_core × 1.2 KB × workers。
-  # 示例: 65536 × 1.2 KB × 8 核 ≈ 630 MB
-  flow_table_size_per_core: 65536
-
-  # 流超时时间(秒): 超过此时间无新包的流视为结束并从流表中移除。
-  flow_expire_seconds: 300
-
-  # 向 Agent 推送流快照的间隔(毫秒)。越小实时性越高, 但 IPC 压力越大。
-  flow_snapshot_interval_ms: 1000
-
-  # ── 采样策略 ──────────────────────────────────────────────────────────────
-  # sample_strategy: 控制哪些流发送给 Agent 进行深度分析。
-  #   all        = 全量 (默认, 适合低/中流量, < 1 Gbps)
-  #   first_n    = 每条流只取前 N 个包 (sample_first_n 控制 N)
-  #   periodic   = 每隔 N 个包取一个 (sample_periodic_every 控制 N)
-  #   adaptive   = 根据流量自动切换 first_n / periodic (高流量自动降采样)
-  sample_strategy: all
-
-  # sample_first_n: sample_strategy=first_n 时每流采集的包数。
-  sample_first_n: 10
-
-  # sample_periodic_every: sample_strategy=periodic 时的采样间隔 (每 N 包取一个)。
-  sample_periodic_every: 100
-
-  # Prometheus 指标暴露端口。访问 http://IP:9201/metrics 查看实时指标。
-  # 设为 0 则不启动 Prometheus 端点。
-  prometheus_port: 9201
-
-  # capture 可执行文件路径 (由 start.sh 编译后自动填充, 通常无需修改)。
-  bin_path: /root/NetSentry/probe/capture/target/release/netsentry-capture
-
-  # AF_PACKET fanout group ID, 多进程/多线程共享网卡队列时用。
-  # 同一主机运行多个探针时, 各探针需设置不同值避免冲突。
-  fanout_id: 49374
-
-  # Unix socket 路径, 用于运行时控制指令 (暂停/恢复/动态调参)。
-  control_socket: /var/run/netsentry/capture-ctl.sock
-
-  # IPC 环形队列积压阈值: 队列中待处理包数超过此值时 capture 自动启动背压保护。
-  # 调小会更快触发背压(丢包); 调大会积压更多内存。
-  ipc_backpressure_threshold: 10000
-
-  # 单个 worker 崩溃后最多自动重启次数, 超过后整个 capture 退出由 watchdog 重拉。
-  max_worker_restarts: 5
-
-  # ── 抓包模式 ──────────────────────────────────────────────────────────────
-  # capture_mode: 选择底层抓包机制。
-  #
-  #   af_xdp    高速模式 (默认, 推荐生产环境)
-  #             原理: XDP BPF 程序在网卡驱动层拦截数据包, 通过零拷贝环形队列
-  #                   直接传递给用户态, 完全绕过内核协议栈, 大幅降低 CPU 占用。
-  #             要求: Linux 内核 >= 5.4, 内核开启 CONFIG_XDP_SOCKETS。
-  #                   start.sh 启动时自动检测, 不满足则自动降级为 af_packet。
-  #             注意: 数据包被 XDP 重定向后不再经过内核协议栈 (即该包内核"看不到"),
-  #                   因此必须配置 xdp_pass_ports 白名单保证管理流量可达。
-  #
-  #   af_packet  普通模式 (旁路复制, 兼容性最好)
-  #             原理: 内核将数据包"复制一份"给用户态, 原包仍正常经过协议栈。
-  #             要求: 任意 Linux 内核均支持, 无额外要求。
-  #             适用: 虚拟机 / 旧内核 / 仅用于观测不在意性能的场景。
-  #
-  # 示例 (强制使用普通模式):
-  #   capture_mode: af_packet
-  capture_mode: af_xdp
-
-  # xdp_zero_copy: 是否请求硬件零拷贝 (仅 capture_mode: af_xdp 时有效)。
-  #   true   请求零拷贝 (XDP_ZEROCOPY): 需要网卡驱动原生支持 (Intel i40e/ice/ixgbe 等)。
-  #          性能最佳, 内存带宽占用最低。
-  #   false  强制使用内核拷贝模式 (XDP_COPY): 所有网卡/虚拟机均支持, 性能略低。
-  #
-  # 虚拟机 (virtio_net / vmxnet3) 通常不支持零拷贝, 设 true 时会自动降级为 copy 模式。
-  xdp_zero_copy: true
-
-  # xdp_pass_ports: af_xdp 模式下走内核协议栈的端口白名单 (不参与抓包)。
-  #
-  # 背景: af_xdp 会把数据包从协议栈"劫走", 导致这些端口的服务收不到包。
-  #       白名单中的端口会被 BPF 程序放行 (XDP_PASS), 让内核正常处理。
-  #       ARP 和 ICMP 无论如何都会放行, 无需列出。
-  #
-  # 必须保留的端口:
-  #   22  = SSH (远程登录, 必须)
-  #   53  = DNS (系统名称解析, 必须)
-  #   68  = DHCP 客户端 (自动获取 IP, 必须)
-  #   443 = HTTPS (管理/更新, 建议保留)
-  #   7080, 7090 = NetSentry Dashboard / Watchdog (按实际端口填写)
-  #
-  # 专用抓包网卡 (镜像口, 无需本机访问) 可设为 [] 以抓取全部流量:
-  #   xdp_pass_ports: []
-  #
-  # 新增端口示例 (如主机还跑了 Web 服务):
-  #   xdp_pass_ports: [22, 53, 68, 443, 80, 8080, 7080, 7090]
-  xdp_pass_ports: [22, 53, 68, 443, 7080, 7090]
-
-# ─── IPC (capture → agent 内存队列) ──────────────────────────────────────────
-ipc:
-  # 共享内存目录, capture 和 agent 通过此目录下的 ring 文件交换数据包。
-  # /dev/shm 是内存文件系统, 读写速度最快; 也可改为磁盘路径 (性能会下降)。
-  shm_dir: /dev/shm/netsentry
-
-  # 每个 worker IPC 环形队列的槽位数。必须是 2 的整数次幂。
-  # 高流量时调大 (131072 / 262144) 减少丢包, 代价是内存占用增加。
-  # 内存占用 ≈ ring_capacity × ring_slot_size × workers
-  # 示例: 65536 × 2048 × 8 = 1 GB
-  ring_capacity: 65536
-
-  # 每个 IPC 槽位大小(字节), 需 >= snaplen + 元数据头(约 64B)。
-  # 通常与 capture.frame_size 保持一致。
-  ring_slot_size: 2048
-
-  # Agent 侧轮询空队列时的等待时间(微秒)。
-  # 调小: 降低延迟但增加 CPU 空转; 调大: 减少 CPU 但略增延迟。
-  poll_idle_us: 100
-
-  # Agent 定期重新扫描 shm_dir 的间隔(秒), 用于发现新 worker 的 ring 文件。
-  rescan_interval_s: 5
-
-# ─── PCAP 全流量存储 ──────────────────────────────────────────────────────────
-pcap:
-  # 是否开启原始包落盘 (完整 PCAP 文件, 可用 Wireshark 打开)。
-  # 注意: 高流量下磁盘写入压力大, 请确保 max_disk_mb 充足。
-  enabled: true
-
-  # PCAP 文件存储目录。
-  dir: /var/lib/netsentry/pcap
-
-  # 磁盘空间上限(MB)。超过后自动滚动删除最旧的文件。
-  # 示例: 10240 = 10 GB; 102400 = 100 GB
-  max_disk_mb: 4096
-
-  # PCAP 文件保留时长(秒)。0 = 不按时间删除, 只按 max_disk_mb 控制。
-  # 示例: 86400 = 保留 1 天; 604800 = 保留 7 天
-  retention_seconds: 0
-
-  # 单个 PCAP 文件的最大大小(MB), 超过后自动切分为新文件。
-  segment_mb: 256
-
-  # 单个 PCAP 文件的最大时长(秒), 超过后强制切分 (与 segment_mb 取先到者)。
-  segment_seconds: 300
-
-  # PCAP 落盘时的 snaplen, 建议保持 65535 以确保完整包体。
-  snaplen: 65535
-
-  # AI 分析时从 PCAP 中提取的最大数据量(MB), 防止单次分析拉取过多数据。
-  max_extract_mb: 200
-
-# ─── ClickHouse 数据库 ────────────────────────────────────────────────────────
-clickhouse:
-  # ClickHouse 连接地址。
-  # 本机部署: tcp://127.0.0.1:9000
-  # 远程部署: tcp://192.168.1.100:9000
-  endpoint: tcp://127.0.0.1:9000
-
-  # 数据库名称 (首次运行时自动创建)。
-  database: netsentry
-
-  # 连接用户名。ClickHouse 默认用户为 default。
-  username: default
-
-  # 连接密码。默认安装无密码则留空。
-  password: ''
-
-  # Agent 写入 ClickHouse 前的内存队列容量(行数)。队列满时新数据丢弃。
-  queue_cap: 16384
-
-  # 批量写入行数: 积累到此数量后触发一次写入。
-  # 调大提高吞吐量, 调小降低延迟; 高流量时建议 10000~50000。
-  batch_rows: 10000
-
-  # 定时刷新间隔(毫秒): 即使未达到 batch_rows 也强制写入。
-  flush_interval_ms: 500
-
-  # 并发写入连接数。ClickHouse 单连接写入已很快, 通常 2~4 即可。
-  flush_conns: 4
-
-  # 连接超时(秒)。ClickHouse 不可达时等待此时间后报错。
-  dial_timeout_s: 5
-
-  # 是否记录二层帧 (以太网帧级别数据, 含 MAC 地址、VLAN 标签等)。
-  # 开启会显著增加写入量, 仅在需要 MAC 级别审计时开启。
-  l2_frames: false
-
-  # ── 数据保留策略 ─────────────────────────────────────────────────────────
-  retention:
-    # 是否启用自动清理旧数据。
-    enabled: true
-
-    # 清理任务运行间隔(秒)。
-    interval_seconds: 300
-
-    # 各表最大保留行数, 超过后删除最旧的行。
-    # 根据磁盘空间和分析需求调整; 设为 0 表示不限制。
-    max_rows:
-      session_flows: 5000000       # 会话流记录 (~5 GB)
-      flow_features: 5000000       # 流特征 (ML 输入)
-      l2_frames: 2000000           # 二层帧 (需开启 l2_frames: true)
-      tls_sessions: 1000000        # TLS/SSL 握手记录
-      dns_transactions: 2000000    # DNS 查询/响应
-      http_transactions: 2000000   # HTTP 请求/响应
-      alert_logs: 1000000          # 告警日志
-      zeek_conn: 5000000           # Zeek 连接日志
-      zeek_dns: 3000000            # Zeek DNS 日志
-      zeek_http: 3000000           # Zeek HTTP 日志
-      zeek_ssl: 2000000            # Zeek SSL 日志
-      zeek_files: 2000000          # Zeek 文件提取日志
-
-# ─── Agent (API 服务 + 协议解析) ─────────────────────────────────────────────
 agent:
-  # 告警去重窗口(秒): 同一告警在此时间内不重复触发。
-  alert_ttl_seconds: 60
-
-  # 各协议的内存缓存容量(条数), 用于 /recent/* API 接口的实时查询。
-  # 调大可看到更多历史条目, 但内存占用增加。
-  cache:
-    dns: 2048       # DNS 查询记录缓存
-    http: 2048      # HTTP 请求缓存
-    icmp: 1024      # ICMP 包缓存
-    tls: 2048       # TLS 握手缓存
-    alerts: 1024    # 告警缓存
-    flows: 4096     # 会话流缓存
-    l2_events: 512  # 二层事件缓存
-    dns_tx: 2048    # DNS 事务缓存
-    http_tx: 2048   # HTTP 事务缓存
-
-  # 告警最低显示级别。可选: debug / info / warning / error / critical
-  # warning = 只显示 warning 及以上级别的告警。
-  alert_min_severity: warning
-
-  # 流过滤: 过滤掉噪声流量, 减少无意义的流记录。
-  flow_filter:
-    # 是否启用过滤。false = 记录所有流。
-    enabled: true
-
-    # TCP 流最少包数: 少于此数量的 TCP 流视为无效连接 (如端口扫描的 SYN 探测)。
-    tcp_min_packets: 3
-
-    # TCP 流最少字节数: 0 = 不限制。
-    tcp_min_bytes: 0
-
-    # 忽略的端口列表: 这些目标端口的流量不写入数据库 (如本机代理端口)。
-    # 示例: 忽略本机科学上网代理
-    ignore_ports:
-      - 7890
-
-# ─── FlowFeat (机器学习流特征提取) ───────────────────────────────────────────
-flowfeat:
-  # 是否启用。需要先编译: make flowfeat
-  enabled: false
-
-  bin_path: /root/NetSentry/probe/flowfeat/netsentry-flowfeat
-
-  # 特征提取任务运行间隔(秒)。
-  interval_seconds: 300
-
-  # 工作目录 (临时 PCAP 片段和特征文件存放位置)。
-  work_dir: /var/lib/netsentry/flowfeat
-
-  # 每次运行最多处理的 PCAP 分段数。0 = 不限制。
-  max_segments_per_tick: 0
-
-  # UDP 流超时(秒): 超过此时间无包的 UDP 流视为结束。
-  udp_timeout_s: 30
-
-  # TCP 流超时(秒): 长连接建议设大 (3600 = 1小时)。
-  conn_timeout_s: 3600
-
-  # FFT 分析时保留的前 N 个频率分量 (用于流量周期性分析)。
-  fft_top_n: 10
-
-# ─── Suricata IDS (入侵检测) ──────────────────────────────────────────────────
-suricata:
-  # 是否启用。需要先编译: bash tool/suricata/build.sh
-  # 编译后 start.sh 会自动下载/更新规则并启动。
-  enabled: true
-
-  bin_path: /opt/suricata/bin/suricata
-
-  # Suricata 配置和规则文件存放目录 (由 start.sh 自动生成)。
-  config_dir: /var/lib/netsentry/suricata
-
-  # ── 运行模式 ──
-  # 可选值:
-  #   af_packet  — Suricata 独立 AF_PACKET 抓包 (适用于 capture_mode: af_packet)
-  #   pcap       — 离线分析 PCAP 分段 (适用于 capture_mode: af_xdp, 延迟高)
-  #   tap        — 【推荐】capture 镜像包到 TAP 设备, Suricata AF_PACKET workers
-  #                多线程检测 (适用于 capture_mode: af_xdp, 实时, 高吞吐)
-  #
-  # TAP 模式数据路径:
-  #   NIC → AF_XDP → netsentry-capture → write(TAP fd) → Suricata AF_PACKET workers
-  # 优势: Suricata 以完整多线程 workers 模式运行, 吞吐 5-8 Gbps (8核)。
-  #
-  # 留空时 start.sh 会根据 capture_mode 自动选择:
-  #   capture_mode=af_xdp    → mode: tap
-  #   capture_mode=af_packet → mode: af_packet
-  mode: tap
-
-  # TAP 设备名 (mode: tap 时使用)。capture 进程创建此设备并镜像所有包。
-  tap_device: nstap0
-
-  # pcap 模式轮询间隔(秒): 多久检查一次新的 PCAP 分段。
-  # 实际告警延迟 ≈ pcap.segment_seconds + interval_seconds。
-  # 仅在 mode: pcap 时生效。
-  interval_seconds: 15
-
-  # ── AF_PACKET 模式参数 (mode: af_packet 时使用) ──
-  # 抓包网卡 (通常与 network.iface 一致)。
-  iface: eth0
-
-  # AF_PACKET cluster ID, 同一主机多个 Suricata 实例时需各不相同。
-  cluster_id: 99
-
-  # 规则自动更新间隔(小时)。0 = 不自动更新。
-  rule_update_hours: 24
-
-  # Suricata 崩溃后最大自动重启次数。
-  max_restarts: 5
-
-  # 自定义规则 ID 起始偏移 (避免与官方规则 ID 冲突)。
-  rule_id_offset: 10000000
-
-# ─── Zeek (深度协议分析) ──────────────────────────────────────────────────────
-zeek:
-  # 是否启用。需要先安装 Zeek: 参考 https://docs.zeek.org/en/master/install.html
-  enabled: false
-
-  bin_path: /opt/zeek/bin/zeek
-
-  # Zeek 自定义脚本目录。
-  scripts_dir: /root/NetSentry/tool/zeek/scripts
-
-  # Zeek 离线分析任务间隔(秒): 每隔此时间对积累的 PCAP 运行一次 Zeek 分析。
-  interval_seconds: 300
-
-  # Zeek 工作目录 (日志输出位置)。
-  work_dir: /var/lib/netsentry/zeek
-
-  # 每次分析任务最多处理的 PCAP 分段数。调小可控制单次分析时长。
-  max_segments_per_tick: 5
-
-  # Zeek 日志保留天数。
-  retain_logs_days: 7
-
-  # 日志格式。可选: json / tsv
-  # json 便于程序解析; tsv 与原生 Zeek 格式一致。
-  log_format: json
-
-# ─── Watchdog (进程守护) ──────────────────────────────────────────────────────
-watchdog:
-  # 健康检查间隔(秒)。
-  check_interval_s: 5
-
-  bin_path: /root/NetSentry/probe/watchdog/.run/watchdog
-
-  # 被守护的进程列表。check 字段支持三种检查方式:
-  #   process_name = 检查进程是否存在 (通过进程名)
-  #   http         = 发起 HTTP GET 请求, 非 2xx 视为失败
-  #   systemd      = 检查 systemd 单元状态
-  processes:
-    capture:
-      check: process_name
-      fail_threshold: 3     # 连续失败 N 次后触发重启
-      max_restarts: 10      # 最大重启次数, 超过后停止重试并告警
-      restart_delay_s: 2    # 重启前等待时间(秒)
-    agent:
-      check: http
-      http_url: http://127.0.0.1:7080/health
-      fail_threshold: 3
-      max_restarts: 10
-      restart_delay_s: 2
-    clickhouse:
-      check: systemd
-      systemd_unit: clickhouse-server
-      fail_threshold: 2
-      max_restarts: 5
-      restart_delay_s: 5
-
-  # 系统资源监控告警阈值。
-  sysmon:
-    disk_warn_gb: 2        # 磁盘剩余空间低于此值(GB)时产生警告告警
-    disk_critical_mb: 512  # 磁盘剩余空间低于此值(MB)时产生严重告警并停止写入
-
-  # 告警推送配置。
-  alerting:
-    # Webhook URL, 支持钉钉/飞书/企业微信/自定义 HTTP。留空则不推送。
-    # 钉钉示例: https://oapi.dingtalk.com/robot/send?access_token=xxx
-    webhook_url: ''
-
-    # 同一告警的最短推送间隔(秒), 防止告警风暴。
-    silence_duration_s: 60
-
-# ─── Dashboard ────────────────────────────────────────────────────────────────
+    alert_min_severity: warning
+    alert_ttl_seconds: 60
+    cache:
+        alerts: 1024
+        dns: 2048
+        dns_tx: 2048
+        flows: 4096
+        http: 2048
+        http_tx: 2048
+        icmp: 1024
+        l2_events: 512
+        tls: 2048
+    flow_filter:
+        enabled: true
+        ignore_ports:
+            - 7890
+        tcp_min_bytes: 0
+        tcp_min_packets: 3
+capture:
+    bin_path: /root/NetSentry/probe/capture/target/release/netsentry-capture
+    block_count: 64
+    block_size: 1048576
+    block_timeout_ms: 10
+    capture_mode: af_xdp
+    control_socket: /var/run/netsentry/capture-ctl.sock
+    fanout_id: 49374
+    flow_expire_seconds: 300
+    flow_snapshot_interval_ms: 1000
+    flow_table_size_per_core: 65536
+    frame_size: 2048
+    ipc_backpressure_threshold: 10000
+    max_worker_restarts: 5
+    prometheus_port: 9201
+    sample_first_n: 10
+    sample_periodic_every: 100
+    sample_strategy: all
+    snaplen: 1500
+    workers: auto
+    xdp_pass_ports:
+        - 22
+        - 53
+        - 68
+        - 443
+        - 7080
+        - 7090
+    xdp_zero_copy: true
+clickhouse:
+    batch_rows: 10000
+    database: netsentry
+    dial_timeout_s: 5
+    endpoint: tcp://127.0.0.1:9000
+    flush_conns: 4
+    flush_interval_ms: 500
+    l2_frames: false
+    password: ""
+    queue_cap: 16384
+    retention:
+        enabled: true
+        interval_seconds: 300
+        max_rows:
+            alert_logs: 1000000
+            dns_transactions: 2000000
+            flow_features: 5000000
+            http_transactions: 2000000
+            l2_frames: 2000000
+            session_flows: 5000000
+            tls_sessions: 1000000
+            zeek_conn: 5000000
+            zeek_dns: 3000000
+            zeek_files: 2000000
+            zeek_http: 3000000
+            zeek_ssl: 2000000
+    username: default
 dashboard:
-  # 前端静态文件目录 (由 start.sh 构建后自动填充, 通常无需修改)。
-  dist_dir: /root/NetSentry/probe/dashboard/dist
-
-# ─── DeepShield 云平台上传 ────────────────────────────────────────────────────
+    dist_dir: /root/NetSentry/probe/dashboard/dist
 deepshield:
-  # 是否启用云端数据上传 (联网功能, 需要 API Key)。
-  # false = 纯本地模式, 不向外发送任何数据。
-  enabled: true
-
-  # DeepShield 平台地址。
-  server_url: http://server-1.deepshields.com:30417
-
-  # API 鉴权密钥, 从 DeepShield 控制台获取。
-  api_key: sk-sg-probe-001
-
-  # 组织 ID。
-  org_id: 1
-
-  # 批量上传行数 (积累到此数量后触发一次上传)。
-  batch_rows: 500
-
-  # 定时上传间隔(秒)。
-  flush_interval_s: 5
-
-  # 心跳上报间隔(秒), 用于平台感知探针在线状态。
-  heartbeat_interval_s: 30
-
-  # 上传时是否启用 Gzip 压缩 (显著减少带宽占用, 建议保持 true)。
-  gzip: true
-
-  # 各数据表的上传策略。可选: full / summary / none
-  #   full    = 上传原始记录 (占用带宽多, 平台可查看详情)
-  #   summary = 只上传聚合统计 (省带宽)
-  #   none    = 不上传
-  upload_policy:
-    alert_logs: full
-    tls_sessions: full
-    dns_transactions: full
-    http_transactions: full
-    session_flows: summary
-    l2_frames: none
-
-  # 上传 summary 数据时的聚合窗口(秒)。
-  summary_window_s: 300
-
-  # 从云平台拉取数据 (供 AI 分析跨探针查询使用)。
-  pull:
+    api_key: sk-traffic-635077b6
+    batch_rows: 500
     enabled: true
-    max_time_range: 24h    # 单次查询最大时间范围
-    max_rows: 100000        # 单次查询最大返回行数
-
-# ─── Manager (集群管理, 可选) ─────────────────────────────────────────────────
-manager:
-  # 集群管理服务地址。单机部署无需修改, 多探针集群时填写管理节点地址。
-  endpoint: grpc://127.0.0.1:7100
-
-  # 鉴权 Token, 留空则不启用管理通道。
-  token: ''
-
-  # 心跳间隔(秒)。
-  heartbeat_interval_s: 10
-
-# ─── ML 推理服务 (可选) ───────────────────────────────────────────────────────
-ml:
-  # ML 推理服务地址 (本地部署的异常检测模型)。
-  endpoint: grpc://127.0.0.1:7200
-
-  # 是否启用。需要单独部署 ML 服务。
-  enabled: false
-
-# ─── LLM / AI 对话引擎 ───────────────────────────────────────────────────────
+    flush_interval_s: 5
+    gzip: true
+    heartbeat_interval_s: 30
+    org_id: 1
+    pull:
+        enabled: true
+        max_rows: 100000
+        max_time_range: 24h
+    server_url: http://127.0.0.1:30033
+    summary_window_s: 300
+    upload_policy:
+        alert_logs: none
+        host_profiles: full
+        dns_transactions: none
+        http_transactions: none
+        tls_sessions: none
+        session_flows: none
+        l2_frames: none
+flowfeat:
+    bin_path: /root/NetSentry/probe/flowfeat/netsentry-flowfeat
+    conn_timeout_s: 3600
+    enabled: false
+    fft_top_n: 10
+    interval_seconds: 300
+    max_segments_per_tick: 0
+    udp_timeout_s: 30
+    work_dir: /var/lib/netsentry/flowfeat
+global:
+    data_dir: /var/lib/netsentry
+    log_dir: /root/NetSentry/log
+    log_level: info
+    probe_id: ""
+    tenant_id: default
+ipc:
+    poll_idle_us: 100
+    rescan_interval_s: 5
+    ring_capacity: 65536
+    ring_slot_size: 2048
+    shm_dir: /dev/shm/netsentry
 llm:
-  # 是否通过 DeepShield 云端 LLM (true) 还是本地模型 (false)。
-  uplink_mode: true
-
-  # AI 对话最大工具调用轮次 (防止无限循环)。
-  max_rounds: 8
-
-  # 代码执行工具输出最大字节数, 超过后截断。
-  max_output_chars: 16384
-
-  # Python 代码执行超时(秒)。
-  code_timeout_s: 30
-
-  # ClickHouse SQL 查询超时(秒)。
-  sql_timeout_s: 10
-
-  # PCAP 分析工具 (tshark/flowfeat/zeek) 超时(秒)。
-  tool_timeout_s: 60
-
-  # 结构化查询工具超时(秒)。
-  query_timeout_s: 15
-
-  # SQL 查询最大返回行数, 防止大查询撑爆内存。
-  max_sql_rows: 200
-
-  # SSE 流式输出每块字符数。
-  stream_chunk_size: 80
-
-  # 注意: Token 计费由 DeepShield-Server 通过心跳下发, 请勿在此配置定价。
+    api_key: sk-traffic-635077b6
+    code_timeout_s: 30
+    max_output_chars: 16384
+    max_rounds: 8
+    max_sql_rows: 200
+    query_timeout_s: 15
+    sql_timeout_s: 10
+    stream_chunk_size: 80
+    tool_timeout_s: 60
+    uplink_mode: true
+manager:
+    endpoint: grpc://127.0.0.1:7100
+    heartbeat_interval_s: 10
+    token: ""
+ml:
+    enabled: false
+    endpoint: grpc://127.0.0.1:7200
+network:
+    agent_listen: :7080
+    iface: eth0
+    local_cidrs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+    watchdog_listen: :7090
+pcap:
+    dir: /var/lib/netsentry/pcap
+    enabled: true
+    max_disk_mb: 4096
+    max_extract_mb: 200
+    retention_seconds: 0
+    segment_mb: 256
+    segment_seconds: 300
+    snaplen: 65535
+suricata:
+    bin_path: /opt/suricata/bin/suricata
+    cluster_id: 99
+    config_dir: /var/lib/netsentry/suricata
+    enabled: true
+    iface: eth0
+    interval_seconds: 15
+    max_restarts: 5
+    mode: tap
+    rule_id_offset: 10000000
+    rule_update_hours: 24
+    tap_device: nstap0
+watchdog:
+    alerting:
+        silence_duration_s: 60
+        webhook_url: ""
+    bin_path: /root/NetSentry/probe/watchdog/.run/watchdog
+    check_interval_s: 5
+    processes:
+        agent:
+            check: http
+            fail_threshold: 3
+            http_url: http://127.0.0.1:7080/health
+            max_restarts: 10
+            restart_delay_s: 2
+        capture:
+            check: process_name
+            fail_threshold: 3
+            max_restarts: 10
+            restart_delay_s: 2
+        clickhouse:
+            check: systemd
+            fail_threshold: 2
+            max_restarts: 5
+            restart_delay_s: 5
+            systemd_unit: clickhouse-server
+    sysmon:
+        disk_critical_mb: 512
+        disk_warn_gb: 2
+zeek:
+    bin_path: /opt/zeek/bin/zeek
+    enabled: false
+    interval_seconds: 300
+    log_format: json
+    max_segments_per_tick: 5
+    retain_logs_days: 7
+    scripts_dir: /root/NetSentry/tool/zeek/scripts
+    work_dir: /var/lib/netsentry/zeek

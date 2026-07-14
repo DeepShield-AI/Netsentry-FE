@@ -276,6 +276,7 @@ const router = createRouter({
     { path: '/nv/sm-system-upgrade', name: 'nv-sm-system-upgrade', component: () => import('@/views/netvisor/SmSystemUpgradeView.vue'), meta: { title: 'NetVisor — 系统升级' } },
     { path: '/nv/sm-task-mgmt', name: 'nv-sm-task-mgmt', component: () => import('@/views/netvisor/SmTaskMgmtView.vue'), meta: { title: 'NetVisor — 任务管理' } },
     { path: '/nv/sm-log-settings', name: 'nv-sm-log-settings', component: () => import('@/views/netvisor/SmLogSettingsView.vue'), meta: { title: 'NetVisor — 日志设置' } },
+    { path: '/nv/sm-llm-settings', name: 'nv-sm-llm-settings', component: () => import('@/views/netvisor/SmLlmSettingsView.vue'), meta: { title: 'NetVisor — 大模型设置' } },
 
     // ── 12. 安全态势2（from Netsentry-FE）─────────────────────────────
     { path: '/sec2/threat-intel', name: 'sec2-threat-intel', component: () => import('@/views/security2/ThreatIntelView.vue'), meta: { title: '安全态势2 — 威胁情报' } },

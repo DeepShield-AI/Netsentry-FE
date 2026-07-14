@@ -25,10 +25,12 @@
           class="nav-menu"
         >
         <!-- 1. AI Bit -->
-        <el-menu-item index="/chat">
-          <el-icon><ChatDotRound /></el-icon>
-          <span>AI Bit</span>
-        </el-menu-item>
+        <router-link to="/chat" class="ai-bit-link">
+          <el-menu-item index="/chat">
+            <el-icon><ChatDotRound /></el-icon>
+            <span>AI Bit</span>
+          </el-menu-item>
+        </router-link>
 
         <!-- 2. 流量概况 -->
         <el-sub-menu index="nv-overview">
@@ -206,6 +208,7 @@
           <el-menu-item index="/nv/sm-system-upgrade">系统升级</el-menu-item>
           <el-menu-item index="/nv/sm-task-mgmt">任务管理</el-menu-item>
           <el-menu-item index="/nv/sm-log-settings">日志设置</el-menu-item>
+          <el-menu-item index="/nv/sm-llm-settings">大模型设置</el-menu-item>
         </el-sub-menu>
 
         <!-- 16. 运维管理 -->
@@ -248,11 +251,12 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Document, VideoCamera, SetUp, Files, Cpu } from '@element-plus/icons-vue'
 import ConnectionBadge from '@/components/ConnectionBadge.vue'
 
 const route = useRoute()
+const router = useRouter()
 
 const activeRoute = computed(() => route.path)
 const pageTitle = computed(() => (route.meta?.title as string) ?? '')
@@ -445,6 +449,12 @@ const openDocs = () => {
 .nav-menu :deep(.el-sub-menu__icon-arrow) {
   color: var(--sg-sidebar-fg-muted) !important;
   font-size: 11px;
+}
+
+.ai-bit-link {
+  text-decoration: none;
+  color: inherit;
+  display: block;
 }
 
 .sidebar-foot {

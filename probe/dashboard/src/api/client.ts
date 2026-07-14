@@ -430,6 +430,22 @@ export const api = {
   chatAudit: () =>
     getJSON<{ total_requests: number; total_prompt_tokens: number; total_completion_tokens: number; total_tokens: number; total_cost_yuan: number; api_key_display: string; pricing: { input_price_per_million: number; output_price_per_million: number; currency: string; multiplier_vs_deepseek: number } | null; by_user: any[]; entries: any[] }>('/api/chat/audit'),
 
+  // ── LLM Config API (大模型设置) ─────────────────────────────────
+  llmGetConfig: () =>
+    getJSON<{ url: string; model: string; api_key_masked: string; configured: boolean; uplink_connected?: boolean; uplink_url?: string }>('/api/llm/config'),
+  llmTestConnection: (params: { url: string; api_key: string; model?: string }) =>
+    getJSON<{ success: boolean; error?: string; message?: string; model?: string }>('/api/llm/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(params),
+    }),
+  llmSaveConfig: (params: { url: string; model?: string; api_key: string }) =>
+    getJSON<{ status: string; message: string }>('/api/llm/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(params),
+    }),
+
   chatStream: (messages: { role: string; content: string }[], onEvent: (ev: ChatStreamEvent) => void): Promise<void> => {
     return fetch(`${BASE}/api/chat`, {
       method: 'POST',

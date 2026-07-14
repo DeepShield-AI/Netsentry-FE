@@ -98,7 +98,7 @@ while [ $# -gt 0 ]; do
         --iface)         IFACE="$2"; shift 2 ;;
         --iface=*)       IFACE="${1#*=}"; shift ;;
         --no-clickhouse) USE_CH=0; shift ;;
-        yaml-config-change) shift ;;  # sentinel restart — no-op arg
+        yaml-config-change|llm-config-change) shift ;;  # sentinel restart — no-op arg
         -h|--help)       sed -n '2,27p' "$0"; exit 0 ;;
         *)               echo "unknown arg: $1" >&2; exit 2 ;;
     esac

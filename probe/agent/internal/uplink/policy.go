@@ -29,18 +29,17 @@ type UploadPolicy struct {
 type PolicyConfig map[string]UploadPolicy
 
 // DefaultPolicy returns the production-recommended policy config:
-//   - alert_logs, tls_sessions: full (high security value, low volume)
-//   - dns_transactions, http_transactions: full
-//   - session_flows: summary (aggregated; raw volume too high)
-//   - l2_frames: none (local-only)
-//   - everything else: none
+//   - alert_logs: full (security events, must reach central)
+//   - host_profiles: full (asset discovery, low volume)
+//   - everything else: none (local-only; traffic data stays on probe)
 func DefaultPolicy() PolicyConfig {
 	return PolicyConfig{
-		"alert_logs":        {Mode: UploadFull},
-		"tls_sessions":      {Mode: UploadFull},
-		"dns_transactions":  {Mode: UploadFull},
-		"http_transactions": {Mode: UploadFull},
-		"session_flows":     {Mode: UploadSummary},
+		"alert_logs":        {Mode: UploadNone},
+		"host_profiles":     {Mode: UploadFull},
+		"tls_sessions":      {Mode: UploadNone},
+		"dns_transactions":  {Mode: UploadNone},
+		"http_transactions": {Mode: UploadNone},
+		"session_flows":     {Mode: UploadNone},
 		"l2_frames":         {Mode: UploadNone},
 	}
 }
