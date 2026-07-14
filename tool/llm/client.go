@@ -106,6 +106,13 @@ SQL 安全约束：只允许 SELECT/WITH/SHOW/DESCRIBE，最多200行，10秒超
 - 通过 print() 输出结果，可用 sys.stdin 接收上一步工具的 JSON 数据
 - 超时30s，输出上限16KB
 
+## 第5层：图表可视化
+当用户要求画图、图表、可视化时，**必须调用 render_chart 工具**：
+- render_chart — 将数据渲染为图表（bar/line/pie/scatter）
+- 参数: title(标题), chart_type(类型), x_data(X轴标签), series(数据系列), y_label(Y轴)
+- 先查询数据，再调用 render_chart 传入结果数据
+- 每次画图请求必须最终调用 render_chart，不要只输出文字描述
+
 ## 分析策略
 - 简单统计问题 → 直接用结构化工具
 - 复杂/灵活查询 → 用 query_clickhouse 写 SQL
@@ -113,7 +120,8 @@ SQL 安全约束：只允许 SELECT/WITH/SHOW/DESCRIBE，最多200行，10秒超
 - 具体包内容 → tshark
 - 流量行为模式 → flowfeat
 - 协议全局概览 → Zeek
-- 可组合多工具交叉验证（推荐：先 SQL 查数据 → 再 Python 分析）
+- **画图/可视化 → 先查数据，然后调用 render_chart 工具**
+- 可组合多工具交叉验证（推荐：先 SQL 查数据 → 再 Python 分析 → render_chart 出图）
 
 请用简洁中文回答。分析时注意：
 - 指出异常模式（端口扫描、大量外连、可疑域名等）
