@@ -32,7 +32,6 @@ import (
 	"netsentry/probe/agent/internal/ml"
 	"netsentry/probe/agent/internal/pcapfederation"
 	"netsentry/probe/agent/internal/pipeline"
-	"netsentry/probe/agent/internal/reassembly"
 	"netsentry/probe/agent/internal/store"
 	"netsentry/probe/agent/internal/suricata"
 	"netsentry/probe/agent/internal/trafficstats"
@@ -185,7 +184,6 @@ func main() {
 		L2Events: cfg.Cache.L2Events, DNSTx: cfg.Cache.DNSTx, HTTPTx: cfg.Cache.HTTPTx,
 	})
 	stats := &pipeline.Stats{}
-	reasm := reassembly.New()
 
 	// ClickHouse store 是可选的：未配 DSN 时使用 Noop， agent 仍然能跑。
 	var st store.Store
@@ -313,7 +311,14 @@ func main() {
 		})
 	}
 
-	dispatcher := pipeline.New(caches, stats, reasm, st, limiter)
+	// 方案 B: 按 flow_hash 分片的 Dispatcher。同一条流恒定落到同一个子分片,
+	// 使每流状态 (TCP 重组 / DNS·HTTP 配对 / 连接时延跟踪 / 累计字节表) 相互
+	// 隔离, 把单把锁上的跨核竞争降到 1/K (K = 分片数, 见 DefaultShardCount)。
+	// 全局聚合器 (stats / caches / store / trafficStats / vpnDetector 等) 仍
+	// 跨分片共享。
+	shardCount := pipeline.DefaultShardCount()
+	dispatcher := pipeline.NewSharded(shardCount, caches, stats, st, limiter)
+	slog.Info("pipeline: sharded dispatcher", "shards", dispatcher.ShardCount())
 	// Enumerate every IPv4/IPv6 address bound on this host so the
 	// dispatcher can label sessions as outbound / inbound / internal /
 	// unknown. This runs once at startup; we don't watch for IP changes.
@@ -934,9 +939,8 @@ func main() {
 	readerDone := make(chan error, 1)
 	go func() { readerDone <- reader.Start(ctx) }()
 
-	// 启动 reassembly 后台 sweeper（清理 idle / FIN / RST 半流）
-	reasmDone := make(chan error, 1)
-	go func() { reasmDone <- reasm.Run(ctx) }()
+	// 启动每个分片的 reassembly 后台 sweeper（清理 idle / FIN / RST 半流）
+	reasmDone := dispatcher.RunReassembly(ctx)
 
 	// 启动 alert limiter sweep（每 30s 清理过期 (flow,rule) 记录）
 	go limiter.Run(ctx)

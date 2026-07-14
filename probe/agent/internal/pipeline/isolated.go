@@ -28,7 +28,9 @@ import (
 // mutexes (connMaxMu) and cache ring locks.
 type IsolatedHandler struct {
 	// shared is the parent dispatcher for flushing (caches, store, etc).
-	shared *Dispatcher
+	// Typed as flowSink so a *Dispatcher OR a *ShardedDispatcher can drive
+	// the pump layer transparently.
+	shared flowSink
 
 	// ── Per-pump local state (zero contention) ────────────────────────
 	ipIntern   map[string]string
@@ -64,7 +66,7 @@ const (
 
 // NewIsolatedHandler creates a per-pump isolated handler that buffers
 // work locally and flushes to the shared dispatcher periodically.
-func NewIsolatedHandler(shared *Dispatcher) *IsolatedHandler {
+func NewIsolatedHandler(shared flowSink) *IsolatedHandler {
 	return &IsolatedHandler{
 		shared:     shared,
 		ipIntern:   make(map[string]string, 4096),
@@ -167,7 +169,7 @@ type HandlerFactory func() ipc.Handler
 
 // handlerPool manages a set of IsolatedHandlers and exposes a factory.
 type handlerPool struct {
-	shared   *Dispatcher
+	shared   flowSink
 	mu       sync.Mutex
 	handlers []*IsolatedHandler
 	closed   atomic.Bool
@@ -175,7 +177,7 @@ type handlerPool struct {
 
 // NewHandlerPool creates a factory that produces per-pump IsolatedHandlers.
 // Call Close() to flush all remaining buffers on shutdown.
-func NewHandlerPool(shared *Dispatcher) *handlerPool {
+func NewHandlerPool(shared flowSink) *handlerPool {
 	return &handlerPool{shared: shared}
 }
 
