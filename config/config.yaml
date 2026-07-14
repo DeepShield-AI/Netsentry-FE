@@ -90,12 +90,12 @@ deepshield:
     summary_window_s: 300
     upload_policy:
         alert_logs: none
-        host_profiles: full
         dns_transactions: none
+        host_profiles: full
         http_transactions: none
-        tls_sessions: none
-        session_flows: none
         l2_frames: none
+        session_flows: none
+        tls_sessions: none
 flowfeat:
     bin_path: /root/NetSentry/probe/flowfeat/netsentry-flowfeat
     conn_timeout_s: 3600

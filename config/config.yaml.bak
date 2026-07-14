@@ -75,9 +75,9 @@ clickhouse:
 dashboard:
     dist_dir: /root/NetSentry/probe/dashboard/dist
 deepshield:
-    api_key: sk-traffic-635077b6
+    api_key: ""
     batch_rows: 500
-    enabled: true
+    enabled: false
     flush_interval_s: 5
     gzip: true
     heartbeat_interval_s: 30
@@ -89,12 +89,13 @@ deepshield:
     server_url: http://127.0.0.1:30033
     summary_window_s: 300
     upload_policy:
-        alert_logs: full
-        dns_transactions: full
-        http_transactions: full
+        alert_logs: none
+        host_profiles: full
+        dns_transactions: none
+        http_transactions: none
+        tls_sessions: none
+        session_flows: none
         l2_frames: none
-        session_flows: summary
-        tls_sessions: full
 flowfeat:
     bin_path: /root/NetSentry/probe/flowfeat/netsentry-flowfeat
     conn_timeout_s: 3600
@@ -117,7 +118,7 @@ ipc:
     ring_slot_size: 2048
     shm_dir: /dev/shm/netsentry
 llm:
-    api_key: sk-traffic-635077b6
+    api_key: ""
     code_timeout_s: 30
     max_output_chars: 16384
     max_rounds: 8
@@ -126,7 +127,7 @@ llm:
     sql_timeout_s: 10
     stream_chunk_size: 80
     tool_timeout_s: 60
-    uplink_mode: true
+    uplink_mode: false
 manager:
     endpoint: grpc://127.0.0.1:7100
     heartbeat_interval_s: 10

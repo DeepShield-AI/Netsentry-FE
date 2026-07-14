@@ -148,12 +148,9 @@
 import { ref, nextTick, watch, onMounted } from 'vue'
 import { ChatDotRound, User, Monitor, Promotion } from '@element-plus/icons-vue'
 import { api, type ChatStreamEvent } from '@/api/client'
-import * as echarts from 'echarts/core'
-import { BarChart, LineChart, PieChart, ScatterChart } from 'echarts/charts'
-import { TitleComponent, TooltipComponent, GridComponent, LegendComponent } from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
+import { Chart, registerables } from 'chart.js'
 
-echarts.use([BarChart, LineChart, PieChart, ScatterChart, TitleComponent, TooltipComponent, GridComponent, LegendComponent, CanvasRenderer])
+Chart.register(...registerables)
 
 interface ThinkingStep {
   text: string
@@ -365,35 +362,85 @@ function scrollToBottom() {
   })
 }
 
+// Color palette for chart series
+const chartColors = [
+  'rgba(54, 162, 235, 0.8)',
+  'rgba(255, 99, 132, 0.8)',
+  'rgba(75, 192, 192, 0.8)',
+  'rgba(255, 206, 86, 0.8)',
+  'rgba(153, 102, 255, 0.8)',
+  'rgba(255, 159, 64, 0.8)',
+  'rgba(46, 204, 113, 0.8)',
+  'rgba(142, 68, 173, 0.8)',
+]
+const chartBorderColors = chartColors.map(c => c.replace('0.8)', '1)'))
+
 function mountChart(el: HTMLElement | null, cfg: ChartConfig) {
   if (!el || el.dataset.rendered) return
   el.dataset.rendered = '1'
   nextTick(() => {
-    const chart = echarts.init(el)
-    const option: any = {
-      title: { text: cfg.title, left: 'center', textStyle: { fontSize: 14 } },
-      tooltip: { trigger: cfg.chart_type === 'pie' ? 'item' : 'axis' },
-      grid: { left: 60, right: 20, bottom: 40, top: 50 },
-    }
-    if (cfg.chart_type === 'pie') {
-      option.series = cfg.series.map(s => ({
+    // Create canvas element for Chart.js
+    const canvas = document.createElement('canvas')
+    el.appendChild(canvas)
+
+    const isPie = cfg.chart_type === 'pie'
+
+    if (isPie) {
+      // Pie chart
+      const labels = cfg.x_data || cfg.series[0]?.data.map((_, i) => `${i}`) || []
+      const data = cfg.series[0]?.data || []
+      new Chart(canvas, {
         type: 'pie',
-        radius: '60%',
-        data: s.data.map((v, i) => ({ value: v, name: cfg.x_data?.[i] || `${i}` })),
-      }))
-      option.legend = { bottom: 0 }
+        data: {
+          labels,
+          datasets: [{
+            data,
+            backgroundColor: chartColors.slice(0, data.length),
+            borderColor: chartBorderColors.slice(0, data.length),
+            borderWidth: 1,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            title: { display: true, text: cfg.title, font: { size: 14 } },
+            legend: { position: 'bottom' },
+          },
+        },
+      })
     } else {
-      option.xAxis = { type: 'category', data: cfg.x_data || [], axisLabel: { rotate: cfg.x_data && cfg.x_data.length > 8 ? 30 : 0 } }
-      option.yAxis = { type: 'value', name: cfg.y_label || '' }
-      option.series = cfg.series.map(s => ({
-        name: s.name,
-        type: cfg.chart_type,
+      // Bar, Line, Scatter
+      const chartType = cfg.chart_type === 'scatter' ? 'scatter' : cfg.chart_type
+      const datasets = cfg.series.map((s, i) => ({
+        label: s.name,
         data: s.data,
-        smooth: cfg.chart_type === 'line',
+        backgroundColor: chartColors[i % chartColors.length],
+        borderColor: chartBorderColors[i % chartBorderColors.length],
+        borderWidth: cfg.chart_type === 'line' ? 2 : 1,
+        fill: false,
+        tension: cfg.chart_type === 'line' ? 0.3 : 0,
       }))
-      if (cfg.series.length > 1) option.legend = { top: 25 }
+      new Chart(canvas, {
+        type: chartType as any,
+        data: {
+          labels: cfg.x_data || [],
+          datasets,
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            title: { display: true, text: cfg.title, font: { size: 14 } },
+            legend: { display: cfg.series.length > 1, position: 'top' },
+          },
+          scales: chartType !== 'scatter' ? {
+            x: { ticks: { maxRotation: (cfg.x_data?.length || 0) > 8 ? 30 : 0 } },
+            y: { title: { display: !!cfg.y_label, text: cfg.y_label || '' } },
+          } : undefined,
+        },
+      })
     }
-    chart.setOption(option)
   })
 }
 

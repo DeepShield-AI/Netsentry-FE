@@ -18,7 +18,10 @@
 #         - agent     (Go, L7 解析 + 告警 + ClickHouse)
 #         - watchdog  (Go, 进程存活监控 + 自动重启)
 #         - flowfeat  (C++, lzprobe 流特征抽取) [可选]
-#         - dashboard (Vue3 + Vite SPA)
+#         - dashboard (Vue3 + Vite + Chart.js + ECharts)
+#
+#   AI 大模型 (LLM): 安装后需手动在 Dashboard 中连接 DeepShield Server。
+#         进入「AI Bit」→ 系统维护 → 大模型设置 → 填写 API-KEY → 连接
 #
 # Usage:
 #   sudo bash install.sh                  # 一键全量安装+部署
@@ -730,9 +733,9 @@ else
         info "PcapPlusPlus not found — skipping flowfeat extractor (optional; set flowfeat.enabled=false or install PcapPlusPlus and re-run)"
     fi
 
-    say "▶ Building dashboard (Vite SPA)"
+    say "▶ Building dashboard (Vite SPA + Chart.js)"
     ( cd probe/dashboard && \
-        { [ -d node_modules ] || npm install --no-audit --no-fund --loglevel=error; } && \
+        npm install --no-audit --no-fund --loglevel=error && \
         npm run build ) \
         >"$LOG_DIR/build-dashboard.log" 2>&1 || {
         fail "dashboard build failed — see $LOG_DIR/build-dashboard.log"; exit 1; }
@@ -831,6 +834,12 @@ ${BOLD}Watchdog:${RESET}
 
 ${BOLD}配置文件:${RESET}
     统一配置: $SCRIPT_DIR/config/config.yaml
+
+${BOLD}AI 大模型 (LLM):${RESET}
+    安装后默认未连接 DeepShield Server。
+    请在 Dashboard 左侧菜单打开「AI Bit」，系统会引导你进入:
+      系统维护 → 大模型设置 → 填写 Server 地址和 API-KEY → 点击「连接」
+    连接成功后即可使用 AI 智能分析功能。
 
 ${BOLD}文档:${RESET}
     离线浏览: $SCRIPT_DIR/site/index.html
