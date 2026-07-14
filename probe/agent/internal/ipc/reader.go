@@ -38,6 +38,18 @@ type PacketBatchSink interface {
 	FlushPacketBatch(pkts, bytes uint64)
 }
 
+// ProtoCountBatchSink is an OPTIONAL interface a Handler can implement to
+// receive batched per-protocol packet counts from the pump. When present,
+// the pump classifies each decoded packet's Protocol/nDPI fields into local
+// accumulators and flushes them once per ring-batch (same cadence as
+// PacketBatchSink). This eliminates per-packet atomic.Add on shared Stats
+// counters (TCPPackets, UDPPackets, ICMPPackets, NdpiClassified, NdpiFinal,
+// NdpiRiskFlagged) — a ~Batchsize× reduction in cross-core cache-line
+// contention for these 6 counters.
+type ProtoCountBatchSink interface {
+	FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk uint64)
+}
+
 // NopHandler discards all frames. Useful for tests or initial wiring.
 type NopHandler struct{}
 
@@ -225,6 +237,10 @@ type pump struct {
 	// them via FlushPacketBatch instead of the Handler.OnPacket doing
 	// per-packet atomic increments (see PacketBatchSink comment).
 	batchSink PacketBatchSink
+	// protoSink is non-nil when the Handler implements ProtoCountBatchSink.
+	// The pump accumulates per-protocol counters locally and flushes them
+	// alongside the packet batch.
+	protoSink ProtoCountBatchSink
 	logger    *slog.Logger
 	idle      time.Duration
 
@@ -251,6 +267,9 @@ func newPump(path string, ring *Ring, h Handler, log *slog.Logger, idle time.Dur
 	}
 	if bs, ok := h.(PacketBatchSink); ok {
 		p.batchSink = bs
+	}
+	if ps, ok := h.(ProtoCountBatchSink); ok {
+		p.protoSink = ps
 	}
 	return p
 }
@@ -293,6 +312,9 @@ func (p *pump) run() {
 	// steady state). Zero atomic writes on the hot path for these counters.
 	// When batchSink is nil (Handler doesn't opt in) these are simply unused.
 	var localPkts, localBytes uint64
+	// Per-protocol counters (flushed via ProtoCountBatchSink).
+	var localTCP, localUDP, localICMP uint64
+	var localNdpiC, localNdpiF, localNdpiR uint64
 
 	for {
 		// Cheap stop check: reserved to the miss/backoff path so the hot
@@ -305,6 +327,11 @@ func (p *pump) run() {
 				p.batchSink.FlushPacketBatch(localPkts, localBytes)
 				localPkts = 0
 				localBytes = 0
+			}
+			if p.protoSink != nil && (localTCP|localUDP|localICMP|localNdpiC|localNdpiF|localNdpiR) != 0 {
+				p.protoSink.FlushProtoCountBatch(localTCP, localUDP, localICMP, localNdpiC, localNdpiF, localNdpiR)
+				localTCP, localUDP, localICMP = 0, 0, 0
+				localNdpiC, localNdpiF, localNdpiR = 0, 0, 0
 			}
 			select {
 			case <-p.stopCh:
@@ -330,7 +357,7 @@ func (p *pump) run() {
 			// dispatch() decodes the frame header and, for FrameTypePacket,
 			// records the packet's OrigLen into localBytes before invoking
 			// the Handler. See dispatch().
-			p.dispatch(buf[i], &localPkts, &localBytes)
+			p.dispatch(buf[i], &localPkts, &localBytes, &localTCP, &localUDP, &localICMP, &localNdpiC, &localNdpiF, &localNdpiR)
 			buf[i] = nil // drop slice reference so a paused GC doesn't retain the mmap
 		}
 		p.ring.CommitBatch(n)
@@ -339,10 +366,15 @@ func (p *pump) run() {
 			localPkts = 0
 			localBytes = 0
 		}
+		if p.protoSink != nil && (localTCP|localUDP|localICMP|localNdpiC|localNdpiF|localNdpiR) != 0 {
+			p.protoSink.FlushProtoCountBatch(localTCP, localUDP, localICMP, localNdpiC, localNdpiF, localNdpiR)
+			localTCP, localUDP, localICMP = 0, 0, 0
+			localNdpiC, localNdpiF, localNdpiR = 0, 0, 0
+		}
 	}
 }
 
-func (p *pump) dispatch(slot []byte, localPkts, localBytes *uint64) {
+func (p *pump) dispatch(slot []byte, localPkts, localBytes *uint64, localTCP, localUDP, localICMP, localNdpiC, localNdpiF, localNdpiR *uint64) {
 	hdr, err := DecodeHeader(slot)
 	if err != nil {
 		p.logger.Warn("ipc: header decode failed", "path", p.path, "err", err)
@@ -371,6 +403,26 @@ func (p *pump) dispatch(slot []byte, localPkts, localBytes *uint64) {
 		if p.batchSink != nil {
 			*localPkts++
 			*localBytes += uint64(pf.OrigLen)
+		}
+		// Per-protocol classification into local accumulators.
+		if p.protoSink != nil {
+			switch pf.Protocol {
+			case 6:
+				*localTCP++
+			case 17:
+				*localUDP++
+			case 1, 58:
+				*localICMP++
+			}
+			if pf.AppProto != 0 || pf.MasterProto != 0 {
+				*localNdpiC++
+			}
+			if pf.NdpiFlags&NdpiFlagFinal != 0 {
+				*localNdpiF++
+			}
+			if pf.NdpiRisk != 0 {
+				*localNdpiR++
+			}
 		}
 		p.handler.OnPacket(pf)
 	case FrameTypeFlowSnapshot:

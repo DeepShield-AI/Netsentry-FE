@@ -154,6 +154,12 @@ func (h *IsolatedHandler) FlushPacketBatch(pkts, bytes uint64) {
 	h.shared.FlushPacketBatch(pkts, bytes)
 }
 
+// FlushProtoCountBatch satisfies ipc.ProtoCountBatchSink for pump-level
+// batching of per-protocol packet counters and bandwidth drain.
+func (h *IsolatedHandler) FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk uint64) {
+	h.shared.FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk)
+}
+
 // Drain flushes all remaining buffered data. Called on shutdown.
 func (h *IsolatedHandler) Drain() {
 	if len(h.flowBuf) > 0 {

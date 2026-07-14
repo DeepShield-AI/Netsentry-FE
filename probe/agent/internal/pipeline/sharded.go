@@ -60,6 +60,7 @@ type flowSink interface {
 	OnFlowSnapshot(ipc.FlowSnapshotFrame)
 	OnHeartbeat(ipc.HeartbeatFrame)
 	FlushPacketBatch(pkts, bytes uint64)
+	FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk uint64)
 }
 
 // Compile-time assertions that both dispatchers satisfy flowSink.
@@ -167,6 +168,18 @@ func (s *ShardedDispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
 // stats via shard 0 (all shards share the same *Stats).
 func (s *ShardedDispatcher) FlushPacketBatch(pkts, bytes uint64) {
 	s.shards[0].FlushPacketBatch(pkts, bytes)
+}
+
+// FlushProtoCountBatch publishes pump-local per-protocol counters to the
+// shared stats via shard 0, and drains all shards' bandwidth buffers.
+func (s *ShardedDispatcher) FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk uint64) {
+	s.shards[0].FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk)
+	// Drain bandwidth buffers on other shards too (shard 0 already drained
+	// inside its FlushProtoCountBatch). Packets routed to shard N accumulate
+	// bandwidth there; this periodic drain ensures they reach trafficStats.
+	for i := 1; i < len(s.shards); i++ {
+		s.shards[i].flushBandwidthBuf()
+	}
 }
 
 // ───── Reassembly lifecycle ────────────────────────────────────────────────

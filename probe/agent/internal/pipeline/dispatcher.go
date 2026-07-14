@@ -350,6 +350,15 @@ type Dispatcher struct {
 	// from flow-snapshot L7 fields. Key = (FlowHash, kindHash).
 	synthMu      sync.Mutex
 	synthSeenMap map[[2]uint64]struct{}
+
+	// bwBuf accumulates per-packet bandwidth deltas locally (atomics, per-
+	// shard). Flushed to trafficStats.RecordBandwidth on ProtoCountBatch
+	// boundaries (~every 64-512 packets) instead of acquiring the shared
+	// Aggregator mutex per packet.
+	bwBufIn  atomic.Uint64 // accumulated bytes_in
+	bwBufOut atomic.Uint64 // accumulated bytes_out
+	bwPktIn  atomic.Uint64 // accumulated pkts_in
+	bwPktOut atomic.Uint64 // accumulated pkts_out
 }
 
 // SetStoreL2Frames toggles persistence of link-layer frames into the
@@ -616,23 +625,24 @@ func (d *Dispatcher) isLocalRawIP(ip [16]byte, isV6 bool) bool {
 	return false
 }
 
-// recordPacketBandwidth classifies direction and records per-packet bandwidth.
-// Only called when localCIDRs is configured; otherwise heartbeat path is used.
-// tsNs is the packet's capture timestamp from AF_PACKET (nanoseconds).
-func (d *Dispatcher) recordPacketBandwidth(tsNs uint64, srcIP, dstIP [16]byte, isV6 bool, origLen uint32) {
+// recordPacketBandwidth classifies direction and accumulates into the per-
+// shard bandwidth buffer (bwBuf*). The buffer is drained to trafficStats
+// by FlushProtoCountBatch at batch boundaries (~64-512 packets), replacing
+// the previous per-packet trafficStats.RecordBandwidth() mutex acquisition.
+func (d *Dispatcher) recordPacketBandwidth(srcIP, dstIP [16]byte, isV6 bool, origLen uint32) {
 	srcLocal := d.isLocalRawIP(srcIP, isV6)
 	dstLocal := d.isLocalRawIP(dstIP, isV6)
 	bytes := uint64(origLen)
 	switch {
 	case srcLocal && !dstLocal:
-		// outbound: local → external = upstream (bytes_out)
-		d.trafficStats.RecordBandwidth(tsNs, 0, bytes, 0, 1)
+		d.bwBufOut.Add(bytes)
+		d.bwPktOut.Add(1)
 	case !srcLocal && dstLocal:
-		// inbound: external → local = downstream (bytes_in)
-		d.trafficStats.RecordBandwidth(tsNs, bytes, 0, 1, 0)
+		d.bwBufIn.Add(bytes)
+		d.bwPktIn.Add(1)
 	default:
-		// internal or unknown: count as inbound (observed)
-		d.trafficStats.RecordBandwidth(tsNs, bytes, 0, 1, 0)
+		d.bwBufIn.Add(bytes)
+		d.bwPktIn.Add(1)
 	}
 }
 
@@ -724,6 +734,58 @@ func (d *Dispatcher) FlushPacketBatch(pkts, bytes uint64) {
 	d.stats.Bytes.Add(bytes)
 }
 
+// FlushProtoCountBatch implements ipc.ProtoCountBatchSink. The IPC pump
+// accumulates per-protocol packet classifications locally (goroutine-local,
+// zero contention) and flushes them here once per ring-batch. This replaces
+// 6 per-packet atomic.Add calls on shared Stats with one batched add per
+// ~64-512 packets — eliminating cross-core cache-line bouncing on the
+// TCPPackets/UDPPackets/ICMPPackets/NdpiClassified/NdpiFinal/NdpiRiskFlagged
+// counters.
+//
+// Additionally, drains the per-shard bandwidth buffer to trafficStats
+// (RecordBandwidth) so the shared Aggregator mutex is acquired at batch
+// frequency instead of per-packet.
+func (d *Dispatcher) FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk uint64) {
+	if tcp > 0 {
+		d.stats.TCPPackets.Add(tcp)
+	}
+	if udp > 0 {
+		d.stats.UDPPackets.Add(udp)
+	}
+	if icmp > 0 {
+		d.stats.ICMPPackets.Add(icmp)
+	}
+	if ndpiClassified > 0 {
+		d.stats.NdpiClassified.Add(ndpiClassified)
+	}
+	if ndpiFinal > 0 {
+		d.stats.NdpiFinal.Add(ndpiFinal)
+	}
+	if ndpiRisk > 0 {
+		d.stats.NdpiRiskFlagged.Add(ndpiRisk)
+	}
+	// Drain per-shard bandwidth buffer while we're here (same cadence).
+	d.flushBandwidthBuf()
+}
+
+// flushBandwidthBuf drains the local bandwidth accumulators into the shared
+// trafficStats.Aggregator. Called from FlushProtoCountBatch (batch cadence)
+// and OnHeartbeat (periodic). The Aggregator mutex is now acquired at most
+// once per batch instead of per packet.
+func (d *Dispatcher) flushBandwidthBuf() {
+	if d.trafficStats == nil {
+		return
+	}
+	bIn := d.bwBufIn.Swap(0)
+	bOut := d.bwBufOut.Swap(0)
+	pIn := d.bwPktIn.Swap(0)
+	pOut := d.bwPktOut.Swap(0)
+	if bIn|bOut|pIn|pOut == 0 {
+		return
+	}
+	d.trafficStats.RecordBandwidth(0, bIn, bOut, pIn, pOut)
+}
+
 // SweepCorrelators is meant to be called periodically (e.g. once a
 // second from a goroutine in main) so DNS queries that never get a
 // response are still emitted as Timeout transactions on idle hosts.
@@ -813,34 +875,25 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 	}
 
 	// ── Per-protocol packet counters ─────────────────────────────────
-	switch p.Protocol {
-	case 6: // TCP
-		d.stats.TCPPackets.Add(1)
-	case 17: // UDP
-		d.stats.UDPPackets.Add(1)
-	case 1, 58: // ICMP / ICMPv6
-		d.stats.ICMPPackets.Add(1)
-	}
+	// NOTE: TCP/UDP/ICMP/NdpiClassified/NdpiFinal/NdpiRiskFlagged counters
+	// are now batched at the IPC pump level via ProtoCountBatchSink.
+	// The pump accumulates locally and calls FlushProtoCountBatch every
+	// ~64-512 packets, eliminating per-packet cross-core atomic contention.
+	// IncNdpiProto stays per-packet (sync.Map load + atomic add, negligible).
 
 	// ── Per-packet bandwidth direction classification ────────────────
 	// When localCIDRs is configured, classify each IP packet's direction
-	// (upstream/downstream) and record into the bandwidth timeline.
-	// This replaces the heartbeat-based recording which has no direction info.
-	// Uses capture timestamp (p.TsNs) to eliminate batch-processing jitter.
+	// (upstream/downstream) and accumulate into per-shard bwBuf* atomics.
+	// Drained to trafficStats by FlushProtoCountBatch (batch cadence).
 	if d.trafficStats != nil && len(d.localCIDRs) > 0 {
-		d.recordPacketBandwidth(p.TsNs, p.SrcIP, p.DstIP, p.IsV6, p.OrigLen)
+		d.recordPacketBandwidth(p.SrcIP, p.DstIP, p.IsV6, p.OrigLen)
 	}
 
-	// ── nDPI metrics (wire v2; zero on v1 frames) ────────────────────
+	// ── nDPI per-proto map (wire v2; zero on v1 frames) ──────────────
+	// NdpiProtoCounts stays per-packet: sync.Map read (hot after warmup)
+	// + atomic add = no mutex, negligible contention.
 	if p.AppProto != 0 || p.MasterProto != 0 {
-		d.stats.NdpiClassified.Add(1)
 		d.stats.IncNdpiProto(p.MasterProto, p.AppProto)
-	}
-	if p.NdpiFinal() {
-		d.stats.NdpiFinal.Add(1)
-	}
-	if p.NdpiRisk != 0 {
-		d.stats.NdpiRiskFlagged.Add(1)
 	}
 
 	// 没有 payload 字节则跳过解析（capture 端通常会带，理论上可能为 nil）
@@ -1851,10 +1904,14 @@ func (d *Dispatcher) OnHeartbeat(hb ipc.HeartbeatFrame) {
 	// Feed deltas into the rolling bandwidth timeline — but only when
 	// localCIDRs is NOT configured. When CIDRs are set, per-packet
 	// direction classification in OnPacket drives the bandwidth timeline
-	// with proper upstream/downstream split.
+	// with proper upstream/downstream split (buffered in bwBuf*, drained
+	// by FlushProtoCountBatch).
 	if d.trafficStats != nil && len(d.localCIDRs) == 0 && (dBytes > 0 || dPkts > 0) {
 		d.trafficStats.RecordBandwidth(0, dBytes, 0, dPkts, 0)
 	}
+	// Periodic fallback: drain bwBuf even if no ProtoCountBatch recently
+	// fired (e.g. very low packet rate). Heartbeats arrive ~1/s.
+	d.flushBandwidthBuf()
 	if hb.IPCPushed > prev.IpcPushed {
 		d.stats.CaptureIpcPushed.Add(hb.IPCPushed - prev.IpcPushed)
 	}
