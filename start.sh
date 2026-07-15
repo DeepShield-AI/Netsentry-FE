@@ -14,6 +14,7 @@
 #   sudo bash start.sh --iface ens33         # 临时覆盖网卡
 #   sudo bash start.sh --listen :8080        # 临时覆盖监听地址
 #   sudo bash start.sh --no-clickhouse       # 强制不持久化
+#   sudo bash start.sh --auto-tune           # 检测硬件, 自动计算最优参数写入配置
 #   CONFIG=/path/to/custom.yaml sudo -E bash start.sh   # 指定配置文件
 #
 # 前置:
@@ -77,6 +78,10 @@ PCAP_ENABLED="${PCAP_ENABLED:-true}"
 CH_DB="${CH_DB:-netsentry}"
 CH_USER="${CH_USER:-default}"
 LOG_DIR="${LOG_DIR:-$REPO_ROOT/log}"
+
+# ─── 相对路径解析: 非 / 开头的路径自动拼接项目根目录 ───────────────────
+[[ "$LOG_DIR" != /* ]] && LOG_DIR="$REPO_ROOT/$LOG_DIR"
+[[ -n "$CAPTURE_BIN" && "$CAPTURE_BIN" != /* ]] && CAPTURE_BIN="$REPO_ROOT/$CAPTURE_BIN"
 LOG_LEVEL="${LOG_LEVEL:-info}"
 TENANT_ID="${TENANT_ID:-default}"
 
@@ -98,6 +103,7 @@ while [ $# -gt 0 ]; do
         --iface)         IFACE="$2"; shift 2 ;;
         --iface=*)       IFACE="${1#*=}"; shift ;;
         --no-clickhouse) USE_CH=0; shift ;;
+        --auto-tune)     echo "▶ 执行硬件自动调优..."; bash "$SCRIPT_DIR/auto-tune.sh" --config "$CONFIG"; shift ;;
         yaml-config-change|llm-config-change) shift ;;  # sentinel restart — no-op arg
         -h|--help)       sed -n '2,27p' "$0"; exit 0 ;;
         *)               echo "unknown arg: $1" >&2; exit 2 ;;
@@ -363,7 +369,7 @@ block_count = ${BLOCK_COUNT:-128}
 frame_size = ${FRAME_SIZE:-2048}
 block_timeout_ms = ${BLOCK_TIMEOUT:-10}
 snaplen = ${CAP_SNAPLEN:-256}
-workers = $(if [[ "${WORKERS:-auto}" == \[* ]]; then echo "${WORKERS}"; else echo "\"${WORKERS:-auto}\""; fi)
+workers = $(W="${WORKERS:-auto}"; if [[ "$W" == \[* ]]; then echo "$W"; elif [[ "$W" =~ ^[0-9]+$ ]]; then python3 -c "print(list(range($W)))"; else echo "\"$W\""; fi)
 mode = "${CAPTURE_MODE}"
 xdp_zero_copy = ${XDP_ZERO_COPY:-true}
 xdp_pass_ports = ${XDP_PASS_PORTS}

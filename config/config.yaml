@@ -18,7 +18,7 @@ agent:
         tcp_min_bytes: 0
         tcp_min_packets: 3
 capture:
-    bin_path: /root/NetSentry/probe/capture/target/release/netsentry-capture
+    bin_path: probe/capture/target/release/netsentry-capture
     block_count: 64
     block_size: 1048576
     block_timeout_ms: 10
@@ -26,15 +26,15 @@ capture:
     control_socket: /var/run/netsentry/capture-ctl.sock
     fanout_id: 49374
     flow_expire_seconds: 300
-    flow_snapshot_interval_ms: 1000
+    flow_snapshot_interval_ms: 3000
     flow_table_size_per_core: 65536
     frame_size: 2048
     ipc_backpressure_threshold: 10000
     max_worker_restarts: 5
     prometheus_port: 9201
-    sample_first_n: 10
+    sample_first_n: 3
     sample_periodic_every: 100
-    sample_strategy: all
+    sample_strategy: first_n_per_flow
     snaplen: 1500
     workers: auto
     xdp_pass_ports:
@@ -73,7 +73,7 @@ clickhouse:
             zeek_ssl: 2000000
     username: default
 dashboard:
-    dist_dir: /root/NetSentry/probe/dashboard/dist
+    dist_dir: probe/dashboard/dist
 deepshield:
     api_key: sk-traffic-635077b6
     batch_rows: 500
@@ -97,7 +97,7 @@ deepshield:
         session_flows: none
         tls_sessions: none
 flowfeat:
-    bin_path: /root/NetSentry/probe/flowfeat/netsentry-flowfeat
+    bin_path: probe/flowfeat/netsentry-flowfeat
     conn_timeout_s: 3600
     enabled: false
     fft_top_n: 10
@@ -107,7 +107,7 @@ flowfeat:
     work_dir: /var/lib/netsentry/flowfeat
 global:
     data_dir: /var/lib/netsentry
-    log_dir: /root/NetSentry/log
+    log_dir: log
     log_level: info
     probe_id: ""
     tenant_id: default
@@ -145,17 +145,18 @@ network:
     watchdog_listen: :7090
 pcap:
     dir: /var/lib/netsentry/pcap
-    enabled: true
-    max_disk_mb: 4096
+    enabled: false
+    max_disk_mb: 102400
     max_extract_mb: 200
     retention_seconds: 0
     segment_mb: 256
     segment_seconds: 300
-    snaplen: 65535
+    snaplen: 256
 suricata:
     bin_path: /opt/suricata/bin/suricata
     cluster_id: 99
     config_dir: /var/lib/netsentry/suricata
+    rule_path: /opt/suricata/var/lib/suricata/rules
     enabled: true
     iface: eth0
     interval_seconds: 15
@@ -168,7 +169,7 @@ watchdog:
     alerting:
         silence_duration_s: 60
         webhook_url: ""
-    bin_path: /root/NetSentry/probe/watchdog/.run/watchdog
+    bin_path: probe/watchdog/.run/watchdog
     check_interval_s: 5
     processes:
         agent:
@@ -198,5 +199,5 @@ zeek:
     log_format: json
     max_segments_per_tick: 5
     retain_logs_days: 7
-    scripts_dir: /root/NetSentry/tool/zeek/scripts
+    scripts_dir: tool/zeek/scripts
     work_dir: /var/lib/netsentry/zeek
