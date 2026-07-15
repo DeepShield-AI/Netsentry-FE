@@ -103,7 +103,19 @@ while [ $# -gt 0 ]; do
         --iface)         IFACE="$2"; shift 2 ;;
         --iface=*)       IFACE="${1#*=}"; shift ;;
         --no-clickhouse) USE_CH=0; shift ;;
-        --auto-tune)     echo "▶ 执行硬件自动调优..."; bash "$SCRIPT_DIR/auto-tune.sh" --config "$CONFIG"; shift ;;
+        --auto-tune)
+            echo "▶ 执行硬件自动调优..."
+            bash "$SCRIPT_DIR/auto-tune.sh" --config "$CONFIG"
+            # auto-tune 修改了配置文件, 需要重新加载 — 去掉 --auto-tune 重新执行自身
+            REMAINING_ARGS=()
+            shift
+            while [ $# -gt 0 ]; do
+                [[ "$1" != "--auto-tune" ]] && REMAINING_ARGS+=("$1")
+                shift
+            done
+            echo "▶ 重新加载配置..."
+            exec bash "$0" "${REMAINING_ARGS[@]}"
+            ;;
         yaml-config-change|llm-config-change) shift ;;  # sentinel restart — no-op arg
         -h|--help)       sed -n '2,27p' "$0"; exit 0 ;;
         *)               echo "unknown arg: $1" >&2; exit 2 ;;
