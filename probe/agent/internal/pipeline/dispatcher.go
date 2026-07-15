@@ -324,9 +324,8 @@ type Dispatcher struct {
 	// connMaxBytes tracks the maximum cumulative bytes seen per connection
 	// key (5-tuple). Delta = newMax − oldMax. This handles capture re-hashing
 	// the same 5-tuple across snapshot cycles.
-	connMaxMu    sync.Mutex
-	connMaxBytes map[string]uint64
-	connMaxPkts  map[string]uint64
+	connMaxBytes sync.Map
+	connMaxPkts  sync.Map
 
 	// prevRetx tracks last-seen reassembly retransmission count to compute deltas.
 	prevRetx uint64
@@ -651,7 +650,7 @@ func (d *Dispatcher) recordPacketBandwidth(srcIP, dstIP [16]byte, isV6 bool, ori
 // 未配置 ClickHouse 时传 store.NewNoop()。
 // limiter 可为 nil（测试中用）；生产路径必须传一个真 limiter 以避免 alert 风暴。
 func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store, lim *alert.RateLimiter) *Dispatcher {
-	d := &Dispatcher{caches: caches, stats: stats, reasm: reasm, store: st, limiter: lim, parseLevel: 2, connMaxBytes: make(map[string]uint64), connMaxPkts: make(map[string]uint64)}
+	d := &Dispatcher{caches: caches, stats: stats, reasm: reasm, store: st, limiter: lim, parseLevel: 2, }
 	// Wire the DNS correlator: emit-callback writes into the in-memory
 	// ring (and stats counter); persistence is the caller's job via
 	// store.PushDNSTx if/when implemented.
@@ -1211,16 +1210,20 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		// Delta = max(rawBytes, oldMax) - oldMax.
 		// When capture re-hashes the same 5-tuple, rawBytes may be less
 		// than oldMax (new hash starts from 0); we ignore those snapshots.
-		d.connMaxMu.Lock()
-		oldMaxB := d.connMaxBytes[connKey]
-		oldMaxP := d.connMaxPkts[connKey]
+		oldMaxB := uint64(0)
+		if v, ok := d.connMaxBytes.Load(connKey); ok {
+			oldMaxB = v.(uint64)
+		}
+		oldMaxP := uint64(0)
+		if v, ok := d.connMaxPkts.Load(connKey); ok {
+			oldMaxP = v.(uint64)
+		}
 		if rawBytes > oldMaxB {
-			d.connMaxBytes[connKey] = rawBytes
+			d.connMaxBytes.Store(connKey, rawBytes)
 		}
 		if rawPkts > oldMaxP {
-			d.connMaxPkts[connKey] = rawPkts
+			d.connMaxPkts.Store(connKey, rawPkts)
 		}
-		d.connMaxMu.Unlock()
 		deltaB := uint64(0)
 		deltaP := uint64(0)
 		if rawBytes > oldMaxB {

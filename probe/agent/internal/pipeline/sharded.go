@@ -87,7 +87,7 @@ type ShardedDispatcher struct {
 }
 
 // DefaultShardCount returns a sensible shard count for this host: the
-// largest power of two ≤ GOMAXPROCS, clamped to [1, 16]. Powers of two
+// largest power of two ≤ GOMAXPROCS, clamped to [1, 64]. Powers of two
 // let the hot-path router use a mask instead of a modulo.
 func DefaultShardCount() int {
 	n := runtime.GOMAXPROCS(0)
@@ -98,8 +98,8 @@ func DefaultShardCount() int {
 	for k*2 <= n {
 		k *= 2
 	}
-	if k > 16 {
-		k = 16
+	if k > 64 {
+		k = 64
 	}
 	return k
 }
