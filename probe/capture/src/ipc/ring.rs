@@ -200,8 +200,9 @@ impl IpcWriter {
     /// Returns the number of frames successfully pushed (may be < payloads.len()
     /// if the ring fills up mid-batch).
     ///
-    /// This amortises the cost of the Release store and allows the CPU to
-    /// pipeline multiple memcpy operations without store-buffer stalls.
+    /// When the initial `avail` is insufficient, re-reads `read_idx` once to
+    /// reclaim slots freed by the consumer since the first check. This
+    /// eliminates drops caused by stale read_idx in the hot path.
     #[inline]
     pub fn try_push_batch(&self, payloads: &[&[u8]]) -> usize {
         if payloads.is_empty() {
@@ -212,26 +213,32 @@ impl IpcWriter {
         let mask = self.capacity - 1;
 
         // SAFETY: header is valid; SPSC — sole writer.
-        let (w, r) = unsafe {
-            let w = (*self.header).write_idx.load(Ordering::Relaxed);
-            let r = (*self.header).read_idx.load(Ordering::Acquire);
-            (w, r)
-        };
+        let w = unsafe { (*self.header).write_idx.load(Ordering::Relaxed) };
+        let r = unsafe { (*self.header).read_idx.load(Ordering::Acquire) };
+        let mut avail = self.normal_limit.saturating_sub(w.wrapping_sub(r)) as usize;
 
-        let avail = self.normal_limit.saturating_sub(w.wrapping_sub(r)) as usize;
+        // If no space, re-read read_idx — consumer may have drained slots.
         if avail == 0 {
-            unsafe { (*self.header).drop_count.fetch_add(payloads.len() as u64, Ordering::Relaxed); }
-            return 0;
+            std::hint::spin_loop();
+            let r2 = unsafe { (*self.header).read_idx.load(Ordering::Acquire) };
+            avail = self.normal_limit.saturating_sub(w.wrapping_sub(r2)) as usize;
+            if avail == 0 {
+                unsafe { (*self.header).drop_count.fetch_add(payloads.len() as u64, Ordering::Relaxed); }
+                return 0;
+            }
         }
 
         let mut pushed = 0usize;
-        for payload in payloads.iter().take(avail) {
+        let mut oversize = 0usize;
+        let mut idx = 0usize;
+        while idx < payloads.len() && pushed < avail {
+            let payload = payloads[idx];
+            idx += 1;
             if payload.len() > max_payload {
-                unsafe { (*self.header).drop_count.fetch_add(1, Ordering::Relaxed); }
+                oversize += 1;
                 continue;
             }
             let slot_idx = ((w + pushed as u64) & mask) as usize;
-            // SAFETY: slot within mapped region.
             unsafe {
                 let slot_ptr = self.slots_base.add(slot_idx * self.slot_size as usize);
                 std::ptr::write_unaligned(slot_ptr as *mut u32, payload.len() as u32);
@@ -241,15 +248,48 @@ impl IpcWriter {
         }
 
         if pushed > 0 {
-            // Single Release store publishes all slots to consumer.
             unsafe {
                 (*self.header).write_idx.store(w + pushed as u64, Ordering::Release);
             }
         }
 
-        let dropped = payloads.len() - pushed;
-        if dropped > 0 {
-            unsafe { (*self.header).drop_count.fetch_add(dropped as u64, Ordering::Relaxed); }
+        // Remaining frames that couldn't fit: re-read read_idx to
+        // reclaim slots freed by the consumer during the first pass.
+        let remaining = &payloads[idx..];
+        if !remaining.is_empty() {
+            let r3 = unsafe { (*self.header).read_idx.load(Ordering::Acquire) };
+            let w2 = w + pushed as u64;
+            let avail2 = self.normal_limit.saturating_sub(w2.wrapping_sub(r3)) as usize;
+            let mut pushed2 = 0usize;
+            for payload in remaining.iter() {
+                if payload.len() > max_payload {
+                    oversize += 1;
+                    continue;
+                }
+                if pushed2 >= avail2 {
+                    break;
+                }
+                let slot_idx = ((w2 + pushed2 as u64) & mask) as usize;
+                unsafe {
+                    let slot_ptr = self.slots_base.add(slot_idx * self.slot_size as usize);
+                    std::ptr::write_unaligned(slot_ptr as *mut u32, payload.len() as u32);
+                    std::ptr::copy_nonoverlapping(payload.as_ptr(), slot_ptr.add(4), payload.len());
+                }
+                pushed2 += 1;
+            }
+            if pushed2 > 0 {
+                unsafe {
+                    (*self.header).write_idx.store(w2 + pushed2 as u64, Ordering::Release);
+                }
+                pushed += pushed2;
+            }
+        }
+
+        // Count drops: oversize + ring-full (no double counting).
+        let ring_full_drops = payloads.len() - pushed - oversize;
+        let total_drops = ring_full_drops + oversize;
+        if total_drops > 0 {
+            unsafe { (*self.header).drop_count.fetch_add(total_drops as u64, Ordering::Relaxed); }
         }
 
         pushed
