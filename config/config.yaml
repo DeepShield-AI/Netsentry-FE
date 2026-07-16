@@ -32,9 +32,9 @@ capture:
     ipc_backpressure_threshold: 26214
     max_worker_restarts: 5
     prometheus_port: 9201
-    sample_first_n: 2
+    sample_first_n: 3
     sample_periodic_every: 100
-    sample_strategy: first_n_per_flow
+    sample_strategy: all
     snaplen: 1500
     workers: auto
     xdp_pass_ports:

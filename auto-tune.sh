@@ -117,14 +117,10 @@ OPT_BLOCK_COUNT=$(( MAX_UMEM_TOTAL_MB / OPT_WORKERS ))
 POW2=16; while (( POW2 * 2 <= OPT_BLOCK_COUNT )); do POW2=$((POW2 * 2)); done
 OPT_BLOCK_COUNT=$POW2
 
-# 3. 采样策略: 根据 PPS 决定
-if (( CURRENT_PPS < 100000 )); then
+# 3. 采样策略: 默认全量, 仅极高PPS(>1M)时降级采样
+if (( CURRENT_PPS < 1000000 )); then
     OPT_SAMPLE="all"
-    OPT_FIRST_N=10
-    OPT_PERIODIC=100
-elif (( CURRENT_PPS < 1000000 )); then
-    OPT_SAMPLE="first_n_per_flow"
-    OPT_FIRST_N=2
+    OPT_FIRST_N=3
     OPT_PERIODIC=100
 else
     OPT_SAMPLE="first_n_per_flow"

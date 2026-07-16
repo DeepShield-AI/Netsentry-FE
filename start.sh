@@ -461,7 +461,10 @@ fi
 
 AGENT_LOG="$LOG_TODAY/agent-${LOG_TS}.log"
 echo "▶ 启动 agent ${AGENT_ARGS[*]}"
-"$RUN_DIR/agent" "${AGENT_ARGS[@]}" >"$AGENT_LOG" 2>&1 &
+# 降低 GC 频率避免 STW 暂停导致 IPC ring 堆满
+# GOGC=400: GC 阈值放宽到 4× (默认100=1×), 减少 GC 次数
+# GOMEMLIMIT=4GiB: 软上限, 超过时触发 GC (兜底)
+GOGC=400 GOMEMLIMIT=4GiB "$RUN_DIR/agent" "${AGENT_ARGS[@]}" >"$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 sleep 1
 if ! kill -0 "$AGENT_PID" 2>/dev/null; then
