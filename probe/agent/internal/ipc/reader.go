@@ -96,7 +96,10 @@ func New(cfg Config, h Handler) *Reader {
 	if cfg.Pattern == "" {
 		cfg.Pattern = "cap-w*.ring"
 	}
-	if cfg.PollIdle == 0 {
+	// PollIdle == 0 is a VALID value meaning "pure spin-wait" (never sleep,
+	// drain the ring instantly). Do NOT override it. Only a negative value
+	// requests the conservative default.
+	if cfg.PollIdle < 0 {
 		cfg.PollIdle = 100 * time.Microsecond
 	}
 	if cfg.RescanInterval == 0 {
