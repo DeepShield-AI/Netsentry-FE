@@ -40,6 +40,30 @@
 
     <!-- Main chat area -->
     <div class="chat-view">
+    <!-- Model status bar -->
+    <div class="model-status-bar">
+      <div class="model-status-left">
+        <span class="model-status-dot" :class="llmReady ? 'online' : 'offline'"></span>
+        <span class="model-status-label">{{ llmReady ? 'YoZu 大模型已连接' : '未连接' }}</span>
+        <span v-if="llmReady && llmServerUrl" class="model-status-url">{{ llmServerUrl }}</span>
+      </div>
+      <div class="model-status-right">
+        <span class="model-selector-label">模型：</span>
+        <el-select v-model="selectedModel" size="small" placeholder="选择模型" style="width: 180px" :disabled="!llmReady">
+          <el-option
+            v-for="m in availableModels"
+            :key="m.id"
+            :label="m.name"
+            :value="m.id"
+          >
+            <div style="display:flex;justify-content:space-between;align-items:center;width:100%">
+              <span>{{ m.name }}</span>
+              <span style="font-size:11px;color:#999;margin-left:8px">{{ m.description }}</span>
+            </div>
+          </el-option>
+        </el-select>
+      </div>
+    </div>
     <!-- Messages area -->
     <div ref="messagesContainer" class="messages-container">
       <div v-if="messages.length === 0" class="empty-state">
@@ -194,6 +218,9 @@ interface Session {
 }
 
 const llmReady = ref(true) // optimistic, checked on mount
+const llmServerUrl = ref('')
+const selectedModel = ref('')
+const availableModels = ref<{ id: string; name: string; description: string; is_default: boolean }[]>([])
 
 const messages = ref<Message[]>([])
 const input = ref('')
@@ -206,6 +233,10 @@ const currentSessionId = ref('')
 const sidebarCollapsed = ref(false)
 let syncTimer: ReturnType<typeof setTimeout> | null = null
 
+watch(selectedModel, (v) => {
+  localStorage.setItem('chat-selected-model', v)
+})
+
 function generateId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 }
@@ -216,9 +247,26 @@ onMounted(async () => {
   try {
     const llmCfg = await api.llmGetConfig()
     llmReady.value = !!(llmCfg && llmCfg.configured && llmCfg.uplink_connected)
+    if (llmCfg && llmCfg.uplink_url) llmServerUrl.value = llmCfg.uplink_url
   } catch {
     llmReady.value = false
   }
+
+  // Load available models
+  try {
+    const modelsResp = await api.llmGetModels()
+    if (modelsResp && modelsResp.models) {
+      availableModels.value = modelsResp.models
+      const saved = localStorage.getItem('chat-selected-model')
+      if (saved && modelsResp.models.some(m => m.id === saved)) {
+        selectedModel.value = saved
+      } else {
+        const def = modelsResp.models.find(m => m.is_default)
+        selectedModel.value = def ? def.id : ''
+      }
+    }
+  } catch { /* models endpoint optional */ }
+
   if (!llmReady.value) return
 
   try {
@@ -534,7 +582,7 @@ async function send() {
           msg.toolStatus = ''
           break
       }
-    })
+    }, selectedModel.value || undefined)
 
     // If still empty after stream ends
     if (!messages.value[assistantIdx].content) {
@@ -677,6 +725,57 @@ async function onUsernameChange() {
   flex: 1;
   min-width: 0;
   color: var(--sg-text, #1e293b);
+}
+
+.model-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 20px;
+  background: linear-gradient(135deg, #f0f7ff 0%, #f8fafc 100%);
+  border-bottom: 1px solid #e2e8f0;
+  min-height: 40px;
+  flex-shrink: 0;
+}
+.model-status-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.model-status-dot.online {
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.5);
+}
+.model-status-dot.offline {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.4);
+}
+.model-status-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1e293b;
+}
+.model-status-url {
+  font-size: 11px;
+  color: #94a3b8;
+  padding: 2px 8px;
+  background: rgba(0,0,0,0.04);
+  border-radius: 4px;
+}
+.model-status-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.model-selector-label {
+  font-size: 12px;
+  color: #64748b;
 }
 
 .messages-container {

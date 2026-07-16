@@ -689,11 +689,10 @@ func main() {
 			return rows
 		}
 		getLLMConfig := func() llm.Config {
-			// When uplink_mode is enabled, route LLM calls through the server proxy.
-			// The endpoint is auto-discovered via heartbeat; the agent does NOT
-			// set the model — the server injects the model alias before forwarding
-			// to the gateway.
-			if cfg.LLM.UplinkMode {
+			// Uplink mode: deepshield.enabled or legacy llm.uplink_mode.
+			// Route LLM calls through the server proxy; the server
+			// injects the model alias before forwarding to the gateway.
+			if cfg.DeepShield.Enabled || cfg.LLM.UplinkMode {
 				endpoint := ""
 				if uplinkManager != nil {
 					endpoint = uplinkManager.LLMEndpoint()
@@ -728,14 +727,14 @@ func main() {
 			ZeekScripts: cfg.Zeek.ScriptsDir,
 		}
 		chatP := chatParams{
-			MaxRounds:       cfg.LLM.MaxRounds,
-			MaxOutputChars:  cfg.LLM.MaxOutputChars,
-			CodeTimeoutS:    cfg.LLM.CodeTimeoutS,
-			SQLTimeoutS:     cfg.LLM.SQLTimeoutS,
-			ToolTimeoutS:    cfg.LLM.ToolTimeoutS,
-			QueryTimeoutS:   cfg.LLM.QueryTimeoutS,
-			MaxSQLRows:      cfg.LLM.MaxSQLRows,
-			StreamChunkSize: cfg.LLM.StreamChunkSize,
+			MaxRounds:       cfg.DeepShield.Chat.MaxRounds,
+			MaxOutputChars:  cfg.DeepShield.Chat.MaxOutputChars,
+			CodeTimeoutS:    cfg.DeepShield.Chat.CodeTimeoutS,
+			SQLTimeoutS:     cfg.DeepShield.Chat.SQLTimeoutS,
+			ToolTimeoutS:    cfg.DeepShield.Chat.ToolTimeoutS,
+			QueryTimeoutS:   cfg.DeepShield.Chat.QueryTimeoutS,
+			MaxSQLRows:      cfg.DeepShield.Chat.MaxSQLRows,
+			StreamChunkSize: cfg.DeepShield.Chat.StreamChunkSize,
 		}
 		mux.HandleFunc("/api/chat", chatHandler(chQuery, func() statsSnap { return snapshotStats(stats) }, ndpiSnapper, getLLMConfig, pcapCfg, chatP))
 		mux.HandleFunc("/api/chat/history", handleChatHistory)
@@ -754,6 +753,7 @@ func main() {
 
 	// ─── LLM config (大模型设置) ─────────────────────────────────────────
 	mux.HandleFunc("/api/llm/test", handleLLMTest)
+	mux.HandleFunc("/api/llm/models", handleLLMModels)
 	mux.HandleFunc("/api/llm/config", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:

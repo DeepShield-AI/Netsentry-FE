@@ -446,11 +446,14 @@ export const api = {
       body: JSON.stringify(params),
     }),
 
-  chatStream: (messages: { role: string; content: string }[], onEvent: (ev: ChatStreamEvent) => void): Promise<void> => {
+  llmGetModels: () =>
+    getJSON<{ models: { id: string; name: string; description: string; is_default: boolean }[] }>('/api/llm/models'),
+
+  chatStream: (messages: { role: string; content: string }[], onEvent: (ev: ChatStreamEvent) => void, model?: string): Promise<void> => {
     return fetch(`${BASE}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages, stream: true }),
+      body: JSON.stringify({ messages, stream: true, ...(model ? { model } : {}) }),
     }).then(async (res) => {
       if (!res.ok) {
         const text = await res.text()

@@ -77,6 +77,15 @@ dashboard:
 deepshield:
     api_key: sk-traffic-635077b6
     batch_rows: 500
+    chat:
+        code_timeout_s: 30
+        max_output_chars: 16384
+        max_rounds: 8
+        max_sql_rows: 200
+        query_timeout_s: 15
+        sql_timeout_s: 10
+        stream_chunk_size: 80
+        tool_timeout_s: 60
     enabled: true
     flush_interval_s: 5
     gzip: true
@@ -112,21 +121,11 @@ global:
     probe_id: ""
     tenant_id: default
 ipc:
-    poll_idle_us: 0
+    poll_idle_us: 50
     rescan_interval_s: 5
     ring_capacity: 131072
-    ring_slot_size: 4096
+    ring_slot_size: 2048
     shm_dir: /dev/shm/netsentry
-llm:
-    code_timeout_s: 30
-    max_output_chars: 16384
-    max_rounds: 8
-    max_sql_rows: 200
-    query_timeout_s: 15
-    sql_timeout_s: 10
-    stream_chunk_size: 80
-    tool_timeout_s: 60
-    uplink_mode: true
 network:
     agent_listen: :7080
     iface: eth0

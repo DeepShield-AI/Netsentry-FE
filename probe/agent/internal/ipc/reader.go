@@ -298,14 +298,23 @@ func (p *pump) run() {
 
 	// Adaptive backoff: start with no sleep, grow to `idle` after misses.
 	misses := 0
-	const maxMisses = 64
+	const maxMisses = 8 // transition to sleep quickly to avoid CPU contention
 	// Batch size: drain up to N frames per ring-poll to amortize the atomic
-	// read_idx store (1 store per N packets instead of 1 per packet). 512
+	// read_idx store (1 store per N packets instead of 1 per packet). 2048
 	// slots max — at wire rate the ring is usually deep, so large batches
 	// slash cache-line contention with the producer by ~N×. At low load
 	// the batch is naturally smaller (only avail slots returned).
-	const batchSize = 512
+	const batchSize = 2048
 	buf := make([][]byte, batchSize)
+
+	// Enforce minimum idle to prevent spin-wait from starving capture workers.
+	// On a 96-core machine with 63 capture + 63 pump threads, spin-wait
+	// causes severe CPU contention. 50µs idle gives instant wakeup when data
+	// arrives while using <1% CPU per pump when idle.
+	idle := p.idle
+	if idle == 0 {
+		idle = 50 * time.Microsecond
+	}
 
 	// Goroutine-local packet/byte accumulators, flushed to the Handler's
 	// PacketBatchSink after every ring-batch (once per 64 packets in
@@ -343,9 +352,13 @@ func (p *pump) run() {
 				if p.eventfd != nil {
 					// Efficient kernel wait: blocks until producer signals
 					// or timeout expires. Zero CPU while idle.
-					p.eventfd.Wait(int(p.idle.Milliseconds()))
+					ms := int(idle.Milliseconds())
+					if ms == 0 {
+						ms = 1 // eventfd needs ≥1ms granularity
+					}
+					p.eventfd.Wait(ms)
 				} else {
-					time.Sleep(p.idle)
+					time.Sleep(idle)
 				}
 				misses = maxMisses // saturate
 			}

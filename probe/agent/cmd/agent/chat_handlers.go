@@ -855,6 +855,7 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 		var req struct {
 			Messages []llm.Message `json:"messages"`
 			Stream   bool          `json:"stream"`
+			Model    string        `json:"model,omitempty"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
@@ -862,6 +863,9 @@ func chatHandler(chQuery *store.ClickHouse, statsSnapper func() statsSnap, ndpiS
 		}
 
 		cfg := getLLMConfig()
+		if req.Model != "" {
+			cfg.Model = req.Model
+		}
 		if cfg.Endpoint == "" {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 				"error": "LLM 未配置。请在 config.yaml 中设置 llm.endpoint",

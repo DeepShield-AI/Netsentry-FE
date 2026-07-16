@@ -129,7 +129,14 @@ async function loadCurrentConfig() {
         const u = new URL(currentConfig.value.url)
         form.value.host = u.hostname
       } catch { /* ignore */ }
-      // Do NOT auto-show connected. User must click "连接" to verify.
+      // If already connected (uplink active), auto-show connected state
+      if ((currentConfig.value as any).uplink_connected) {
+        connected.value = true
+        connectResult.value = { success: true, message: '已连接' }
+        statusMsg.value = 'YoZu 大模型服务已就绪'
+        connectTime.value = '（启动时已连接）'
+        startHeartbeat()
+      }
     }
   } catch { /* endpoint not ready */ }
 }

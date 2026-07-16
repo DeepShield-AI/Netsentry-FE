@@ -36,6 +36,7 @@ type Config struct {
 	Enabled         bool   `yaml:"enabled"`
 	BinPath         string `yaml:"bin_path"`          // /opt/suricata/bin/suricata
 	ConfigDir       string `yaml:"config_dir"`        // dir for generated suricata.yaml + eve output
+	RulePath        string `yaml:"rule_path"`         // directory containing suricata.rules
 	Mode            string `yaml:"mode"`              // "af_packet" (default) or "pcap" (offline segments)
 	Iface           string `yaml:"iface"`             // capture interface (af_packet mode)
 	ClusterID       int    `yaml:"cluster_id"`        // AF_PACKET cluster-id (af_packet mode)

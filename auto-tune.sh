@@ -149,8 +149,13 @@ OPT_RING_CAP=$(( IPC_PER_WORKER * 5 ))  # 5 秒缓冲
 # 向上取 2 的幂
 POW=1; while (( POW < OPT_RING_CAP )); do POW=$((POW * 2)); done
 OPT_RING_CAP=$POW
-(( OPT_RING_CAP < 65536 )) && OPT_RING_CAP=65536
+(( OPT_RING_CAP < 131072 )) && OPT_RING_CAP=131072
 (( OPT_RING_CAP > 262144 )) && OPT_RING_CAP=262144
+
+# Ring slot size: 2048 bytes fits all frame types (max packet=1632, max flow=808)
+OPT_SLOT_SIZE=2048
+# Poll idle: 50µs prevents spin-wait from starving capture workers
+OPT_POLL_IDLE=50
 
 # 6. PCAP: HDD 不启用; SSD 启用但 snaplen 按带宽调整
 OPT_PCAP_ENABLED="false"
@@ -179,6 +184,8 @@ echo "  │ sample_first_n:         $OPT_FIRST_N"
 echo "  │ sample_periodic_every:  $OPT_PERIODIC"
 echo "  │ flow_snapshot_interval: ${OPT_SNAP_INTERVAL}ms"
 echo "  │ ring_capacity:          $OPT_RING_CAP (缓冲 ~5s)"
+echo "  │ ring_slot_size:         $OPT_SLOT_SIZE"
+echo "  │ poll_idle_us:           $OPT_POLL_IDLE"
 echo "  │ backpressure_threshold: $OPT_BACKPRESSURE"
 echo "  │ pcap.enabled:           $OPT_PCAP_ENABLED ($([ $IS_SSD -eq 1 ] && echo 'SSD' || echo 'HDD不可用'))"
 echo "  │ pcap.snaplen:           $OPT_PCAP_SNAPLEN"
@@ -197,6 +204,8 @@ sed -i "s/^    sample_first_n: .*/    sample_first_n: $OPT_FIRST_N/" "$CONFIG"
 sed -i "s/^    sample_periodic_every: .*/    sample_periodic_every: $OPT_PERIODIC/" "$CONFIG"
 sed -i "s/^    flow_snapshot_interval_ms: .*/    flow_snapshot_interval_ms: $OPT_SNAP_INTERVAL/" "$CONFIG"
 sed -i "s/^    ring_capacity: .*/    ring_capacity: $OPT_RING_CAP/" "$CONFIG"
+sed -i "s/^    ring_slot_size: .*/    ring_slot_size: $OPT_SLOT_SIZE/" "$CONFIG"
+sed -i "s/^    poll_idle_us: .*/    poll_idle_us: $OPT_POLL_IDLE/" "$CONFIG"
 sed -i "s/^    ipc_backpressure_threshold: .*/    ipc_backpressure_threshold: $OPT_BACKPRESSURE/" "$CONFIG"
 
 # pcap section: 第一个 enabled 在 pcap 段下面

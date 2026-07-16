@@ -120,6 +120,7 @@ type AgentConfig struct {
 	// DeepShield controls the uplink to the DeepShield Server.
 	// When Enabled is true, the agent registers with the server, sends
 	// periodic heartbeats, and uploads data according to upload_policy.
+	// Chat hyperparameters (previously in the llm section) are under Chat.
 	DeepShield struct {
 		Enabled            bool              `yaml:"enabled"`
 		ServerURL          string            `yaml:"server_url"`
@@ -136,6 +137,16 @@ type AgentConfig struct {
 			MaxTimeRange string `yaml:"max_time_range"`
 			MaxRows      int    `yaml:"max_rows"`
 		} `yaml:"pull"`
+		Chat struct {
+			MaxRounds       int `yaml:"max_rounds"`
+			MaxOutputChars  int `yaml:"max_output_chars"`
+			CodeTimeoutS    int `yaml:"code_timeout_s"`
+			SQLTimeoutS     int `yaml:"sql_timeout_s"`
+			ToolTimeoutS    int `yaml:"tool_timeout_s"`
+			QueryTimeoutS   int `yaml:"query_timeout_s"`
+			MaxSQLRows      int `yaml:"max_sql_rows"`
+			StreamChunkSize int `yaml:"stream_chunk_size"`
+		} `yaml:"chat"`
 	} `yaml:"deepshield"`
 
 	// Zeek drives offline PCAP analysis via the Zeek engine.
@@ -165,26 +176,23 @@ type AgentConfig struct {
 		TapDevice       string `yaml:"tap_device"`       // TAP device name for mode=tap (default: nstap0)
 	} `yaml:"suricata"`
 
-	// LLM configures the large language model for AI chat analysis.
-	// Direct mode: agent calls OpenAI-compatible API using endpoint/model/api_key.
-	// Uplink mode (uplink_mode: true): agent routes through server proxy.
-	//   The server decides the model — agent only needs: llm: { uplink_mode: true }
+	// LLM is deprecated — chat hyperparameters moved to DeepShield.Chat.
+	// Kept for backward-compat: if present, values are merged into DeepShield.Chat.
 	LLM struct {
-		Endpoint   string `yaml:"endpoint"`    // direct mode only
-		Model      string `yaml:"model"`       // direct mode only
-		APIKey     string `yaml:"api_key"`     // direct mode only
-		AuthMode   string `yaml:"auth_mode"`   // "bearer" (default) or "apikey"
-		UplinkMode bool   `yaml:"uplink_mode"` // route through server proxy (no other fields needed)
+		Endpoint   string `yaml:"endpoint"`
+		Model      string `yaml:"model"`
+		APIKey     string `yaml:"api_key"`
+		AuthMode   string `yaml:"auth_mode"`
+		UplinkMode bool   `yaml:"uplink_mode"`
 
-		// Chat hyperparameters
-		MaxRounds       int `yaml:"max_rounds"`        // max tool-call rounds per request (default 8)
-		MaxOutputChars  int `yaml:"max_output_chars"`  // max output chars from execute_code (default 16384)
-		CodeTimeoutS    int `yaml:"code_timeout_s"`    // max seconds for execute_code (default 30, cap 120)
-		SQLTimeoutS     int `yaml:"sql_timeout_s"`     // timeout for query_clickhouse (default 10)
-		ToolTimeoutS    int `yaml:"tool_timeout_s"`    // timeout for PCAP tool commands (default 60)
-		QueryTimeoutS   int `yaml:"query_timeout_s"`   // timeout for structured query tools (default 15)
-		MaxSQLRows      int `yaml:"max_sql_rows"`      // max rows returned by query_clickhouse (default 200)
-		StreamChunkSize int `yaml:"stream_chunk_size"` // chars per SSE chunk for streaming (default 80)
+		MaxRounds       int `yaml:"max_rounds"`
+		MaxOutputChars  int `yaml:"max_output_chars"`
+		CodeTimeoutS    int `yaml:"code_timeout_s"`
+		SQLTimeoutS     int `yaml:"sql_timeout_s"`
+		ToolTimeoutS    int `yaml:"tool_timeout_s"`
+		QueryTimeoutS   int `yaml:"query_timeout_s"`
+		MaxSQLRows      int `yaml:"max_sql_rows"`
+		StreamChunkSize int `yaml:"stream_chunk_size"`
 	} `yaml:"llm"`
 
 	Store struct {
@@ -519,13 +527,30 @@ func mergeAgentConfig(c, f *AgentConfig) {
 		c.Store.Retention.MaxRows = f.Store.Retention.MaxRows
 	}
 
-	// LLM
+	// LLM (deprecated → merge into DeepShield.Chat)
 	str(&c.LLM.Endpoint, f.LLM.Endpoint)
 	str(&c.LLM.Model, f.LLM.Model)
 	str(&c.LLM.APIKey, f.LLM.APIKey)
 	if f.LLM.UplinkMode {
 		c.LLM.UplinkMode = true
 	}
+
+	// Migrate legacy llm chat params → deepshield.chat (llm wins if both set)
+	migrate := func(dst *int, llmVal, dsVal int) {
+		if llmVal > 0 {
+			*dst = llmVal
+		} else if dsVal > 0 {
+			*dst = dsVal
+		}
+	}
+	migrate(&c.DeepShield.Chat.MaxRounds, c.LLM.MaxRounds, f.DeepShield.Chat.MaxRounds)
+	migrate(&c.DeepShield.Chat.MaxOutputChars, c.LLM.MaxOutputChars, f.DeepShield.Chat.MaxOutputChars)
+	migrate(&c.DeepShield.Chat.CodeTimeoutS, c.LLM.CodeTimeoutS, f.DeepShield.Chat.CodeTimeoutS)
+	migrate(&c.DeepShield.Chat.SQLTimeoutS, c.LLM.SQLTimeoutS, f.DeepShield.Chat.SQLTimeoutS)
+	migrate(&c.DeepShield.Chat.ToolTimeoutS, c.LLM.ToolTimeoutS, f.DeepShield.Chat.ToolTimeoutS)
+	migrate(&c.DeepShield.Chat.QueryTimeoutS, c.LLM.QueryTimeoutS, f.DeepShield.Chat.QueryTimeoutS)
+	migrate(&c.DeepShield.Chat.MaxSQLRows, c.LLM.MaxSQLRows, f.DeepShield.Chat.MaxSQLRows)
+	migrate(&c.DeepShield.Chat.StreamChunkSize, c.LLM.StreamChunkSize, f.DeepShield.Chat.StreamChunkSize)
 }
 
 // dsn builds a clickhouse:// DSN from the store.clickhouse section. Returns

@@ -103,7 +103,7 @@ func handleLLMTest(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleLLMGetConfig handles GET /api/llm/config
-// Reads the current LLM section from config.yaml and returns it (with masked key).
+// Reads config from deepshield section (primary), with fallback to legacy llm.
 func handleLLMGetConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -122,20 +122,13 @@ func handleLLMGetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var serverURL, model, apiKeyMasked string
-	var configured bool
-	var uplinkMode bool
 
-	if llmRaw, ok := raw["llm"].(map[string]interface{}); ok {
-		if v, ok := llmRaw["endpoint"].(string); ok && v != "" {
+	// Primary: read from deepshield section
+	if dsRaw, ok := raw["deepshield"].(map[string]interface{}); ok {
+		if v, ok := dsRaw["server_url"].(string); ok && v != "" {
 			serverURL = v
 		}
-		if v, ok := llmRaw["model"].(string); ok {
-			model = v
-		}
-		if v, ok := llmRaw["uplink_mode"].(bool); ok {
-			uplinkMode = v
-		}
-		if v, ok := llmRaw["api_key"].(string); ok && v != "" {
+		if v, ok := dsRaw["api_key"].(string); ok && v != "" {
 			if len(v) > 8 {
 				apiKeyMasked = v[:4] + "****" + v[len(v)-4:]
 			} else {
@@ -144,24 +137,18 @@ func handleLLMGetConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// If uplink mode, get server URL from deepshield section
-	if uplinkMode {
-		if dsRaw, ok := raw["deepshield"].(map[string]interface{}); ok {
-			if v, ok := dsRaw["server_url"].(string); ok && v != "" {
+	// Legacy fallback: if deepshield has no server_url, check llm section
+	if serverURL == "" {
+		if llmRaw, ok := raw["llm"].(map[string]interface{}); ok {
+			if v, ok := llmRaw["endpoint"].(string); ok && v != "" {
 				serverURL = v
 			}
-			if v, ok := dsRaw["api_key"].(string); ok && v != "" && apiKeyMasked == "" {
-				if len(v) > 8 {
-					apiKeyMasked = v[:4] + "****" + v[len(v)-4:]
-				} else {
-					apiKeyMasked = "****"
-				}
+			if v, ok := llmRaw["model"].(string); ok {
+				model = v
 			}
 		}
 	}
-	configured = serverURL != ""
 
-	// Also check uplink status for server-proxied LLM
 	uplinkConnected := false
 	uplinkURL := ""
 	if uplinkManager != nil {
@@ -174,14 +161,14 @@ func handleLLMGetConfig(w http.ResponseWriter, r *http.Request) {
 		"url":              serverURL,
 		"model":            model,
 		"api_key_masked":   apiKeyMasked,
-		"configured":       configured,
+		"configured":       serverURL != "",
 		"uplink_connected": uplinkConnected,
 		"uplink_url":       uplinkURL,
 	})
 }
 
 // handleLLMSaveConfig handles POST /api/llm/config
-// Updates the llm section in config.yaml and triggers a restart.
+// Updates deepshield section in config.yaml and triggers a restart.
 func handleLLMSaveConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
@@ -219,19 +206,7 @@ func handleLLMSaveConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update the llm section to use uplink_mode (server proxies LLM calls)
-	llmSection, _ := raw["llm"].(map[string]interface{})
-	if llmSection == nil {
-		llmSection = map[string]interface{}{}
-	}
-	llmSection["uplink_mode"] = true
-	llmSection["api_key"] = req.APIKey
-	// Clear direct endpoint — the server handles routing
-	delete(llmSection, "endpoint")
-	delete(llmSection, "model")
-	raw["llm"] = llmSection
-
-	// Set the deepshield server URL so uplink manager can connect
+	// Update deepshield section (primary config location)
 	dsSection, _ := raw["deepshield"].(map[string]interface{})
 	if dsSection == nil {
 		dsSection = map[string]interface{}{}
@@ -240,6 +215,9 @@ func handleLLMSaveConfig(w http.ResponseWriter, r *http.Request) {
 	dsSection["server_url"] = req.URL // base URL e.g. http://127.0.0.1:30033
 	dsSection["api_key"] = req.APIKey
 	raw["deepshield"] = dsSection
+
+	// Remove legacy llm section if present (consolidated into deepshield)
+	delete(raw, "llm")
 
 	// Back up before overwriting
 	backupPath := yamlConfigPath + ".bak"
@@ -271,4 +249,31 @@ func handleLLMSaveConfig(w http.ResponseWriter, r *http.Request) {
 		slog.Info("exiting for restart (LLM config change)")
 		os.Exit(0)
 	}()
+}
+
+// handleLLMModels returns available model options for the chat UI.
+// GET /api/llm/models
+func handleLLMModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	type modelInfo struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		IsDefault   bool   `json:"is_default"`
+	}
+
+	models := []modelInfo{
+		{ID: "", Name: "YoZu 默认", Description: "YoZu 大模型 (服务端自动选择)", IsDefault: true},
+		{ID: "deepseek/deepseek-chat", Name: "DeepSeek V3", Description: "DeepSeek 通用对话模型"},
+		{ID: "deepseek/deepseek-reasoner", Name: "DeepSeek R1", Description: "DeepSeek 深度推理模型"},
+		{ID: "qwen/qwen3-235b-a22b", Name: "Qwen3 235B", Description: "通义千问超大推理模型"},
+		{ID: "openai/gpt-4o", Name: "GPT-4o", Description: "OpenAI 多模态旗舰模型"},
+		{ID: "anthropic/claude-sonnet-4", Name: "Claude Sonnet 4", Description: "Anthropic 最新推理模型"},
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"models": models})
 }
