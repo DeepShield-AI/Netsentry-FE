@@ -461,10 +461,22 @@ fi
 
 AGENT_LOG="$LOG_TODAY/agent-${LOG_TS}.log"
 echo "▶ 启动 agent ${AGENT_ARGS[*]}"
-# 降低 GC 频率避免 STW 暂停导致 IPC ring 堆满
-# GOGC=400: GC 阈值放宽到 4× (默认100=1×), 减少 GC 次数
-# GOMEMLIMIT=4GiB: 软上限, 超过时触发 GC (兜底)
-export GOGC=400 GOMEMLIMIT=4GiB
+# 降低 GC 频率避免 GC-assist 暂停导致 IPC ring 堆满 → IPC 丢包。
+# GOGC=400: GC 阈值放宽到 4×(默认100=1×), 减少 GC 次数。
+# GOMEMLIMIT: 软上限。设得过低(如 4GiB)会强制 runtime 近乎持续 GC 以压住堆,
+#   在纯自旋 pump 占满核心时触发周期性 GC-assist, pump 停顿 → ring 堆满丢包。
+#   这里按物理内存 40% 动态计算(下限 4GiB), 让 GC 回到 GOGC 节奏而非被内存逼迫。
+#   注意: SHM ring 是 off-heap mmap, 不计入 GOMEMLIMIT。
+_MEM_TOTAL_KB="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)"
+if [ -n "$_MEM_TOTAL_KB" ] && [ "$_MEM_TOTAL_KB" -gt 0 ] 2>/dev/null; then
+    _GOMEMLIMIT_MIB=$(( _MEM_TOTAL_KB * 40 / 100 / 1024 ))
+    [ "$_GOMEMLIMIT_MIB" -lt 4096 ] && _GOMEMLIMIT_MIB=4096
+    export GOMEMLIMIT="${_GOMEMLIMIT_MIB}MiB"
+else
+    export GOMEMLIMIT=4GiB
+fi
+export GOGC=400
+echo "▶ Go GC: GOGC=$GOGC GOMEMLIMIT=$GOMEMLIMIT (物理内存 40%, off-heap SHM 不计入)"
 "$RUN_DIR/agent" "${AGENT_ARGS[@]}" >"$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
 sleep 1
