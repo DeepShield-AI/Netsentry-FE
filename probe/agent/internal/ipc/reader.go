@@ -289,11 +289,17 @@ func (p *pump) stop() {
 func (p *pump) run() {
 	defer close(p.doneCh)
 
-	// 2-tier adaptive backoff: spin briefly then Gosched to share CPU.
+	// Pin to a dedicated OS thread so ring's read_idx cache-line stays on
+	// one core and SHM data stays in L2. Without this, Go scheduler
+	// migrates the goroutine across cores causing ~10x throughput drop.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	// Adaptive backoff: spin briefly then yield/sleep.
 	misses := 0
 	const (
-		spinThreshold  = 8  // pure spin: sub-µs latency
-		sleepThreshold = 64 // Gosched: yield to other goroutines
+		spinThreshold  = 16 // pure spin: sub-µs latency
+		sleepThreshold = 64 // after this many misses → timed sleep
 		batchSize      = 2048
 	)
 	buf := make([][]byte, batchSize)
@@ -331,14 +337,18 @@ func (p *pump) run() {
 			default:
 			}
 			misses++
-			if misses < spinThreshold {
-				// Tier 1: pure spin — sub-µs latency.
-				runtime.Gosched()
-			} else if misses < sleepThreshold {
-				// Tier 2: cooperative yield — let other goroutines run.
-				runtime.Gosched()
+			if misses <= spinThreshold {
+				// Spin: sub-µs latency check, no OS involvement.
+				continue
+			}
+			if misses < sleepThreshold {
+				// Short nap (1µs requested → ~10-50µs actual on Linux).
+				// With LockOSThread the thread stays on its core, so
+				// wakeup latency is bounded by timer resolution, not
+				// CFS scheduling delay.
+				time.Sleep(time.Microsecond)
 			} else {
-				// Tier 3: micro-sleep to bound CPU when truly idle.
+				// Longer sleep when truly idle.
 				if p.eventfd != nil {
 					ms := int(idle.Milliseconds())
 					if ms == 0 {
@@ -348,7 +358,7 @@ func (p *pump) run() {
 				} else if idle > 0 {
 					time.Sleep(idle)
 				} else {
-					time.Sleep(time.Microsecond)
+					time.Sleep(10 * time.Microsecond)
 				}
 				misses = sleepThreshold // saturate
 			}

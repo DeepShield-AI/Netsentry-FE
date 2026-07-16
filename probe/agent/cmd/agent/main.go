@@ -417,6 +417,24 @@ func main() {
 		slog.Info("intel enricher disabled (uplink not connected)")
 	}
 
+	// ─── Intel IOC puller (bulk pull from server for local matching) ────────
+	var iocPuller *intel.Puller
+	if cfg.DeepShield.Enabled && cfg.DeepShield.ServerURL != "" {
+		pullerDataDir := "/var/lib/netsentry/intel"
+		pullerCfg := intel.PullerConfig{
+			ServerURL: cfg.DeepShield.ServerURL,
+			APIKey:    cfg.DeepShield.APIKey,
+			AgentID:   uplinkManager.Status().AgentID,
+			OrgID:     cfg.DeepShield.OrgID,
+			DataDir:   pullerDataDir,
+			Interval:  5 * time.Minute,
+		}
+		iocPuller = intel.NewPuller(pullerCfg, logger.With("component", "intel-puller"))
+		go iocPuller.Run(context.Background())
+		slog.Info("intel IOC puller enabled", "dir", pullerDataDir)
+	}
+	_ = iocPuller
+
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
 	reader := ipc.New(ipc.Config{
 		ShmDir:         effShmDir,
