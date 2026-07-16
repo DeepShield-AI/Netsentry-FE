@@ -115,7 +115,7 @@ ipc:
     poll_idle_us: 0
     rescan_interval_s: 5
     ring_capacity: 131072
-    ring_slot_size: 2048
+    ring_slot_size: 4096
     shm_dir: /dev/shm/netsentry
 llm:
     code_timeout_s: 30
