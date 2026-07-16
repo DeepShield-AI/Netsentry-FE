@@ -59,8 +59,9 @@ echo
 # ─── 硬件检测 ─────────────────────────────────────────────────────────────────
 CPU_CORES=$(nproc)
 MEM_TOTAL_GB=$(free -g | awk '/^Mem:/{print $2}')
-NIC_SPEED=$(ethtool "$IFACE" 2>/dev/null | grep -i speed | awk '{print $2}' | sed 's/Mb\/s//')
+NIC_SPEED=$(ethtool "$IFACE" 2>/dev/null | grep -i speed | awk '{print $2}' | sed 's/Mb\/s//' | tr -dc '0-9')
 NIC_SPEED=${NIC_SPEED:-1000}
+[[ "$NIC_SPEED" =~ ^[0-9]+$ ]] || NIC_SPEED=1000
 NIC_QUEUES=$(ethtool -l "$IFACE" 2>/dev/null | awk '/Current/,0' | grep Combined | awk '{print $2}')
 NIC_QUEUES=${NIC_QUEUES:-1}
 

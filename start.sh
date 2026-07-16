@@ -322,7 +322,7 @@ fi
 UI_PORT="${LISTEN##*:}"
 WD_PORT="${WATCHDOG_LISTEN##*:}"
 if [[ -z "$XDP_PASS_PORTS" ]]; then
-    XDP_PASS_PORTS="[22, 53, 68, 443, ${UI_PORT:-7080}, ${WD_PORT:-7090}]"
+    XDP_PASS_PORTS="[22, 53, 68, ${UI_PORT:-7080}, ${WD_PORT:-7090}]"
 elif [[ "$XDP_PASS_PORTS" != \[* ]]; then
     XDP_PASS_PORTS="[${XDP_PASS_PORTS}]"
 fi

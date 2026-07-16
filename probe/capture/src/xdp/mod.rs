@@ -53,14 +53,32 @@ const XDP_COPY: u32 = 1 << 0;
 // RX descriptor: struct xdp_desc { u64 addr; u32 len; u32 options; }
 const XDP_DESC_SIZE: usize = 16;
 
-/// Default frame size for UMEM (page-aligned, must be power of 2).
-const DEFAULT_FRAME_SIZE: usize = 4096;
+/// Configuration for AF_XDP socket UMEM and ring sizes.
+///
+/// These parameters control the memory available for zero-copy packet
+/// reception. Larger values reduce packet drops at the expense of memory.
+#[derive(Debug, Clone)]
+pub struct XdpConfig {
+    /// UMEM chunk (frame) size in bytes. Must be a power of 2.
+    /// 4096 recommended for page-aligned DMA with zero-copy drivers.
+    pub frame_size: usize,
+    /// Total number of UMEM frames. Must be >= ring_size.
+    /// More frames = deeper buffer for burst absorption.
+    pub frame_count: usize,
+    /// Fill ring and RX ring size (number of descriptors). Must be power of 2.
+    /// Should match or exceed the NIC hardware RX ring size (typically 8192).
+    pub ring_size: usize,
+}
 
-/// Default number of frames in UMEM.
-const DEFAULT_FRAME_COUNT: usize = 4096;
-
-/// Default ring size (number of descriptors). Must be power of 2.
-const DEFAULT_RING_SIZE: usize = 2048;
+impl Default for XdpConfig {
+    fn default() -> Self {
+        Self {
+            frame_size: 4096,
+            frame_count: 4096,
+            ring_size: 2048,
+        }
+    }
+}
 
 /// AF_XDP socket with UMEM and RX/FILL rings.
 pub struct XdpSocket {
@@ -129,10 +147,10 @@ impl XdpSocket {
     ///
     /// If `zero_copy` is true, requests XDP_ZEROCOPY; otherwise uses
     /// XDP_COPY (fallback for drivers without zero-copy support).
-    pub fn open(iface: &str, queue_id: u32, zero_copy: bool) -> Result<Self> {
-        let frame_size = DEFAULT_FRAME_SIZE;
-        let frame_count = DEFAULT_FRAME_COUNT;
-        let ring_size = DEFAULT_RING_SIZE;
+    pub fn open(iface: &str, queue_id: u32, zero_copy: bool, umem: &XdpConfig) -> Result<Self> {
+        let frame_size = umem.frame_size;
+        let frame_count = umem.frame_count;
+        let ring_size = umem.ring_size;
 
         // ─── 1. Create AF_XDP socket ────────────────────────────────────
         let raw = unsafe {
@@ -424,22 +442,40 @@ impl XdpSocket {
 
     /// Recycle a frame back to the FILL ring so the kernel can reuse it.
     fn recycle_frame(&mut self, addr: u64) {
-        let prod = unsafe { (*self.fill_prod).load(Ordering::Relaxed) };
-        let cons = unsafe { (*self.fill_cons).load(Ordering::Acquire) };
+        self.free_frames.push(addr);
+    }
 
-        // Check if there's room in the FILL ring.
-        if prod.wrapping_sub(cons) >= self.fill_mask + 1 {
-            // FILL ring full — can't recycle now, keep in free list.
-            self.free_frames.push(addr);
+    /// Batch-refill the FILL ring from the free_frames stack.
+    ///
+    /// Instead of recycling one frame at a time (with one atomic Release
+    /// store each), we batch all available free frames into the FILL ring
+    /// with a single Release store. This significantly reduces overhead
+    /// under high PPS and keeps the FILL ring saturated so the kernel
+    /// always has frames to DMA into — fewer rx_xdp_drop events.
+    fn refill_fill_ring(&mut self) {
+        if self.free_frames.is_empty() {
             return;
         }
-
-        let idx = (prod & self.fill_mask) as usize;
-        unsafe {
-            std::ptr::write_unaligned(self.fill_descs.add(idx), addr);
+        let prod = unsafe { (*self.fill_prod).load(Ordering::Relaxed) };
+        let cons = unsafe { (*self.fill_cons).load(Ordering::Acquire) };
+        let ring_size = self.fill_mask + 1;
+        let used = prod.wrapping_sub(cons);
+        let available = (ring_size - used) as usize;
+        if available == 0 {
+            return;
         }
+        let n = available.min(self.free_frames.len());
+        let start = self.free_frames.len() - n;
+        for i in 0..n {
+            let addr = self.free_frames[start + i];
+            let idx = ((prod.wrapping_add(i as u32)) & self.fill_mask) as usize;
+            unsafe {
+                std::ptr::write_unaligned(self.fill_descs.add(idx), addr);
+            }
+        }
+        self.free_frames.truncate(start);
         unsafe {
-            (*self.fill_prod).store(prod.wrapping_add(1), Ordering::Release);
+            (*self.fill_prod).store(prod.wrapping_add(n as u32), Ordering::Release);
         }
     }
 
@@ -454,6 +490,7 @@ impl XdpSocket {
 
 impl PacketSource for XdpSocket {
     fn poll(&mut self, timeout_ms: i32) -> Result<bool> {
+        self.refill_fill_ring();
         let mut pfd = libc::pollfd {
             fd: self.fd.as_raw_fd(),
             events: libc::POLLIN,
@@ -475,6 +512,11 @@ impl PacketSource for XdpSocket {
         if let Some(idx) = self.current_frame_idx.take() {
             let addr = (idx as usize * self.frame_size) as u64;
             self.recycle_frame(addr);
+        }
+        // Periodically batch-refill fill ring during drain to keep it
+        // saturated. Threshold of 32 amortises the atomic store cost.
+        if self.free_frames.len() >= 32 {
+            self.refill_fill_ring();
         }
 
         let cons = unsafe { (*self.rx_cons).load(Ordering::Acquire) };

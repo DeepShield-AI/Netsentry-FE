@@ -1076,11 +1076,13 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 			}
 		}
 		if hotTLS {
-			// TLS reassembly still needs a *model.Packet + L2/L3 bytes. This
-			// is a low-frequency path (only 443 traffic first few packets of
-			// each flow) so we accept the allocation here.
-			pkt := parser.FromIPC(&p)
-			d.processTLSStream(&p, pkt)
+			// processTLSStream feeds the segment into the reassembler and only
+			// allocates a *model.Packet when there are accumulated handshake
+			// bytes to parse (first packets of each flow). Steady-state 443
+			// data packets hit the reassembler's done-stream short-circuit and
+			// skip the allocation entirely — critical now that HTTPS is
+			// captured and dominates the packet mix.
+			d.processTLSStream(&p)
 		}
 
 		// ── Audit protocol parsers (low-frequency) ─────────────────────
@@ -2059,11 +2061,15 @@ func (d *Dispatcher) parseAuditTCP(payload []byte, srcIP, dstIP string, srcPort,
 //
 // 解析成功后调用 stream.Consume 释放已消费字节；当看到 Client Hello + 证书都
 // 拿到后调 MarkParsed 停止追踪这条流（节省内存）。
-func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame, pkt *model.Packet) {
+func (d *Dispatcher) processTLSStream(p *ipc.PacketFrame) {
 	stream, buf := d.reasm.Process(p)
 	if stream == nil || len(buf) == 0 {
 		return
 	}
+	// Allocate the model.Packet only now that reassembly has handshake bytes
+	// to parse. For steady-state 443 data (done streams) we returned above,
+	// avoiding a per-packet *model.Packet + 2 IP-string allocations.
+	pkt := parser.FromIPC(p)
 	sessions, consumed := parser.ParseTLSStream(pkt, buf)
 	if consumed > 0 {
 		stream.Consume(consumed)

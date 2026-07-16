@@ -15,7 +15,7 @@ use crate::parser::{self, ParsedPacket};
 use crate::pcap::PcapWriter;
 use crate::source::PacketSource;
 use crate::tap::TapWriter;
-use crate::xdp::XdpSocket;
+use crate::xdp::{XdpConfig, XdpSocket};
 
 /// PacketPayload.ndpi_flags bits.
 const NDPI_FLAG_FINAL: u16 = 1 << 0;
@@ -853,7 +853,27 @@ fn open_xdp_source(cfg: &Config, worker_id: u32) -> Result<XdpSocket> {
         }
         None => worker_id, // default: worker_id % num_queues
     };
-    XdpSocket::open(&cfg.capture.iface, queue_id, cfg.capture.xdp_zero_copy)
+    // Compute UMEM parameters from capture config (block_count × block_size).
+    // AF_XDP uses 4096-byte frames (page-aligned) for safe DMA with all drivers.
+    let xdp_frame_size = 4096usize;
+    let umem_bytes = cfg.capture.block_count * cfg.capture.block_size;
+    let mut frame_count = umem_bytes / xdp_frame_size;
+    if frame_count < 4096 { frame_count = 4096; }
+    frame_count = frame_count.next_power_of_two();
+    let ring_size = (frame_count / 2).clamp(2048, 8192);
+    let xdp_cfg = XdpConfig {
+        frame_size: xdp_frame_size,
+        frame_count,
+        ring_size,
+    };
+    tracing::info!(
+        worker = worker_id,
+        frame_count,
+        ring_size,
+        umem_mb = umem_bytes / (1024 * 1024),
+        "AF_XDP UMEM config",
+    );
+    XdpSocket::open(&cfg.capture.iface, queue_id, cfg.capture.xdp_zero_copy, &xdp_cfg)
 }
 
 /// Register an XSK socket fd in the XSKMAP via bpf() syscall.

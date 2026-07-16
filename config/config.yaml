@@ -19,29 +19,28 @@ agent:
         tcp_min_packets: 3
 capture:
     bin_path: probe/capture/target/release/netsentry-capture
-    block_count: 64
+    block_count: 128
     block_size: 1048576
     block_timeout_ms: 10
     capture_mode: af_xdp
     control_socket: /var/run/netsentry/capture-ctl.sock
     fanout_id: 49374
     flow_expire_seconds: 300
-    flow_snapshot_interval_ms: 3000
+    flow_snapshot_interval_ms: 1000
     flow_table_size_per_core: 65536
     frame_size: 2048
-    ipc_backpressure_threshold: 26214
+    ipc_backpressure_threshold: 6553
     max_worker_restarts: 5
     prometheus_port: 9201
     sample_first_n: 3
     sample_periodic_every: 100
     sample_strategy: all
     snaplen: 1500
-    workers: auto
+    workers: 8
     xdp_pass_ports:
         - 22
         - 53
         - 68
-        - 443
         - 7080
         - 7090
     xdp_zero_copy: true
@@ -121,7 +120,7 @@ global:
     probe_id: ""
     tenant_id: default
 ipc:
-    poll_idle_us: 50
+    poll_idle_us: 0
     rescan_interval_s: 5
     ring_capacity: 131072
     ring_slot_size: 2048
@@ -136,13 +135,13 @@ network:
     watchdog_listen: :7090
 pcap:
     dir: /var/lib/netsentry/pcap
-    enabled: false
+    enabled: true
     max_disk_mb: 102400
     max_extract_mb: 200
     retention_seconds: 0
     segment_mb: 256
     segment_seconds: 300
-    snaplen: 256
+    snaplen: 1500
 suricata:
     bin_path: /opt/suricata/bin/suricata
     cluster_id: 99
