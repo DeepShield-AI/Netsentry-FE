@@ -204,7 +204,15 @@ func latencyBucket(ms float64) string {
 
 // Aggregator maintains real-time traffic statistics in memory.
 type Aggregator struct {
-	mu sync.RWMutex
+	// Fine-grained locks. OnFlowSnapshot calls RecordDomain/App/Connection/
+	// User/Bandwidth/Category/Protocol per snapshot; a single shared mutex
+	// serialized ALL pump goroutines on the hot path. Each independent state
+	// group now has its own lock so these calls proceed in parallel.
+	topMu   sync.RWMutex // topDomains, topApps, topConnections
+	usersMu sync.RWMutex // onlineUsers
+	bwMu    sync.RWMutex // bwSamples / bwBuckets / bwMaxTs
+	catMu   sync.RWMutex // catSamples / curCat*
+	protoMu sync.RWMutex // protoMetrics (pqState has its own pq.mu)
 
 	// Top tables
 	topDomains     map[string]*TopEntry
@@ -298,8 +306,8 @@ func NewAggregator() *Aggregator {
 
 // RecordDomain updates the top domains counter with per-snapshot deltas.
 func (a *Aggregator) RecordDomain(domain string, deltaBytes uint64, deltaPkts uint64, dir string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.topMu.Lock()
+	defer a.topMu.Unlock()
 	now := time.Now()
 	e := a.topDomains[domain]
 	if e == nil {
@@ -323,8 +331,8 @@ func (a *Aggregator) RecordDomain(domain string, deltaBytes uint64, deltaPkts ui
 
 // RecordApp updates the top applications counter with per-snapshot deltas.
 func (a *Aggregator) RecordApp(appName string, deltaBytes uint64, deltaPkts uint64, dir string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.topMu.Lock()
+	defer a.topMu.Unlock()
 	now := time.Now()
 	e := a.topApps[appName]
 	if e == nil {
@@ -348,8 +356,8 @@ func (a *Aggregator) RecordApp(appName string, deltaBytes uint64, deltaPkts uint
 
 // RecordConnection updates the top connections counter with per-snapshot deltas.
 func (a *Aggregator) RecordConnection(connKey string, deltaBytes uint64, deltaPkts uint64, dir string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.topMu.Lock()
+	defer a.topMu.Unlock()
 	now := time.Now()
 	e := a.topConnections[connKey]
 	if e == nil {
@@ -373,8 +381,8 @@ func (a *Aggregator) RecordConnection(connKey string, deltaBytes uint64, deltaPk
 
 // RecordUser updates the online users table.
 func (a *Aggregator) RecordUser(ip, mac, hostname string, bytes uint64, packets uint64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.usersMu.Lock()
+	defer a.usersMu.Unlock()
 	now := time.Now()
 	u := a.onlineUsers[ip]
 	if u == nil {
@@ -416,8 +424,8 @@ func (a *Aggregator) SnapshotMinute(minuteStart time.Time) MinuteMetric {
 	a.minuteMu.Unlock()
 
 	// Compute bandwidth/PPS avg + max from the last ≤60 seconds of samples.
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.bwMu.RLock()
+	defer a.bwMu.RUnlock()
 	count := a.bwMaxSamples
 	if a.bwHead < count {
 		count = a.bwHead
@@ -470,8 +478,8 @@ type bwBucket struct {
 // We maintain a small window of open buckets and flush only when a
 // bucket's second falls behind (maxTs - window).
 func (a *Aggregator) RecordBandwidth(tsNs uint64, bytesIn, bytesOut, pktsIn, pktsOut uint64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.bwMu.Lock()
+	defer a.bwMu.Unlock()
 	var sec int64
 	if tsNs > 0 {
 		sec = int64(tsNs / 1_000_000_000)
@@ -550,8 +558,8 @@ func (a *Aggregator) TopConnections(n int) []TopEntry {
 
 // OnlineUsers returns currently active users (within TTL).
 func (a *Aggregator) OnlineUsers() []OnlineUser {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.usersMu.RLock()
+	defer a.usersMu.RUnlock()
 	cutoff := time.Now().Add(-a.userTTL)
 	out := make([]OnlineUser, 0, len(a.onlineUsers))
 	for _, u := range a.onlineUsers {
@@ -565,8 +573,8 @@ func (a *Aggregator) OnlineUsers() []OnlineUser {
 
 // BandwidthHistory returns bandwidth samples for the last N seconds.
 func (a *Aggregator) BandwidthHistory(seconds int) []BandwidthSample {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.bwMu.RLock()
+	defer a.bwMu.RUnlock()
 	if seconds <= 0 || seconds > a.bwMaxSamples {
 		seconds = a.bwMaxSamples
 	}
@@ -593,8 +601,8 @@ func (a *Aggregator) BandwidthHistory(seconds int) []BandwidthSample {
 
 // GC removes stale entries (called periodically).
 func (a *Aggregator) GC() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.usersMu.Lock()
+	defer a.usersMu.Unlock()
 	cutoff := time.Now().Add(-a.userTTL)
 	for k, u := range a.onlineUsers {
 		if u.LastSeen.Before(cutoff) {
@@ -607,8 +615,8 @@ func (a *Aggregator) GC() {
 // specific traffic category in the per-second ring buffer. Called from the
 // dispatcher when a flow snapshot arrives with a known nDPI category.
 func (a *Aggregator) RecordCategoryBandwidth(uiCategory string, bytes, packets uint64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.catMu.Lock()
+	defer a.catMu.Unlock()
 	now := time.Now().Unix()
 	if now != a.curCatSecond {
 		// Flush previous second into ring buffer.
@@ -648,8 +656,8 @@ func (a *Aggregator) RecordCategoryBandwidth(uiCategory string, bytes, packets u
 // the last N seconds. Each sample contains the total bytes observed for
 // each category in that 1-second window.
 func (a *Aggregator) BandwidthHistoryByCategory(seconds int) []CategoryBandwidthSample {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.catMu.RLock()
+	defer a.catMu.RUnlock()
 	if seconds <= 0 || seconds > a.bwMaxSamples {
 		seconds = a.bwMaxSamples
 	}
@@ -688,8 +696,8 @@ func (a *Aggregator) CategoryDistribution(seconds int) map[string]uint64 {
 }
 
 func (a *Aggregator) topN(m map[string]*TopEntry, n int) []TopEntry {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.topMu.RLock()
+	defer a.topMu.RUnlock()
 	if n <= 0 {
 		n = 20
 	}
@@ -711,8 +719,8 @@ func (a *Aggregator) topN(m map[string]*TopEntry, n int) []TopEntry {
 // srcIP, dstIP: for quality-issue tracking
 // failed: whether this transaction failed (timeout, error)
 func (a *Aggregator) RecordProtocolLatency(proto string, clientMs, serverMs float64, srcIP, dstIP string, failed bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.protoMu.Lock()
+	defer a.protoMu.Unlock()
 	ps := a.protoMetrics[proto]
 	if ps == nil {
 		return
@@ -796,8 +804,8 @@ func (a *Aggregator) RecordProtocolLatency(proto string, clientMs, serverMs floa
 
 // RecordProtocolPackets adds packet count for a protocol's PPS tracking.
 func (a *Aggregator) RecordProtocolPackets(proto string, pkts uint64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.protoMu.Lock()
+	defer a.protoMu.Unlock()
 	ps := a.protoMetrics[proto]
 	if ps == nil {
 		return
@@ -838,8 +846,8 @@ func (a *Aggregator) RecordProtocolPackets(proto string, pkts uint64) {
 
 // GetProtocolStats returns the stats result for a key protocol.
 func (a *Aggregator) GetProtocolStats(proto string, seconds int) *ProtocolStatsResult {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.protoMu.RLock()
+	defer a.protoMu.RUnlock()
 	ps := a.protoMetrics[proto]
 	if ps == nil {
 		return &ProtocolStatsResult{Protocol: proto}

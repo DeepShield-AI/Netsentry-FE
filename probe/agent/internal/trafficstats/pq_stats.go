@@ -10,18 +10,18 @@ import (
 
 // SessionRecord is a single observed session/transaction with latency.
 type SessionRecord struct {
-	Timestamp  time.Time `json:"timestamp"`
-	SrcIP      string    `json:"src_ip"`
-	SrcPort    uint16    `json:"src_port"`
-	DstIP      string    `json:"dst_ip"`
-	DstPort    uint16    `json:"dst_port"`
-	Protocol   string    `json:"protocol"`   // TCP, DNS, HTTP, HTTPS
-	App        string    `json:"app"`        // nDPI app name
-	ClientMs   float64   `json:"client_ms"`  // client-side latency
-	ServerMs   float64   `json:"server_ms"`  // server-side latency
-	TotalMs    float64   `json:"total_ms"`   // overall latency
-	Failed     bool      `json:"failed"`
-	Domain     string    `json:"domain,omitempty"`
+	Timestamp time.Time `json:"timestamp"`
+	SrcIP     string    `json:"src_ip"`
+	SrcPort   uint16    `json:"src_port"`
+	DstIP     string    `json:"dst_ip"`
+	DstPort   uint16    `json:"dst_port"`
+	Protocol  string    `json:"protocol"`  // TCP, DNS, HTTP, HTTPS
+	App       string    `json:"app"`       // nDPI app name
+	ClientMs  float64   `json:"client_ms"` // client-side latency
+	ServerMs  float64   `json:"server_ms"` // server-side latency
+	TotalMs   float64   `json:"total_ms"`  // overall latency
+	Failed    bool      `json:"failed"`
+	Domain    string    `json:"domain,omitempty"`
 }
 
 // ─── Per-app latency stats ───────────────────────────────────────────────────
@@ -99,9 +99,9 @@ type pqState struct {
 	mu sync.Mutex
 
 	// Session ring buffer (last N records)
-	sessions    []SessionRecord
-	sessHead    int
-	sessMax     int
+	sessions []SessionRecord
+	sessHead int
+	sessMax  int
 
 	// Per-app latency accumulators
 	appStats map[string]*appAccum
@@ -122,16 +122,16 @@ type pqState struct {
 }
 
 type appAccum struct {
-	requests   uint64
-	failures   uint64
-	clientSum  float64
-	serverSum  float64
-	latencyMax float64
-	latencyMin float64
-	totalSum   float64
+	requests    uint64
+	failures    uint64
+	clientSum   float64
+	serverSum   float64
+	latencyMax  float64
+	latencyMin  float64
+	totalSum    float64
 	connections uint64
-	bytesIn    uint64
-	bytesOut   uint64
+	bytesIn     uint64
+	bytesOut    uint64
 }
 
 type retransAccum struct {
@@ -264,7 +264,7 @@ func (a *Aggregator) RecordRetransmission(app string, totalPkts, retransPkts uin
 // GetPqOverview returns aggregated quality overview across all protocols.
 func (a *Aggregator) GetPqOverview(seconds int) *PqOverviewResult {
 	// Aggregate samples from all protocols
-	a.mu.RLock()
+	a.protoMu.RLock()
 	allSamples := make(map[int64]*ProtocolSample) // ts → aggregated
 	latencyDist := make(map[string]uint64)
 	var totalReqs, totalFails uint64
@@ -318,7 +318,7 @@ func (a *Aggregator) GetPqOverview(seconds int) *PqOverviewResult {
 			totalFails += p.failures
 		}
 	}
-	a.mu.RUnlock()
+	a.protoMu.RUnlock()
 
 	// Sort samples by timestamp
 	samples := make([]ProtocolSample, 0, len(allSamples))
@@ -330,7 +330,7 @@ func (a *Aggregator) GetPqOverview(seconds int) *PqOverviewResult {
 	// Aggregate poor sources/dests from all protocols
 	srcMap := make(map[string]*peerAccum)
 	dstMap := make(map[string]*peerAccum)
-	a.mu.RLock()
+	a.protoMu.RLock()
 	for _, ps := range a.protoMetrics {
 		for ip, acc := range ps.srcStats {
 			s := srcMap[ip]
@@ -353,7 +353,7 @@ func (a *Aggregator) GetPqOverview(seconds int) *PqOverviewResult {
 			d.latencySum += acc.latencySum
 		}
 	}
-	a.mu.RUnlock()
+	a.protoMu.RUnlock()
 
 	poorSrc := buildPoorPeers(srcMap, 10)
 	poorDst := buildPoorPeers(dstMap, 10)
@@ -380,7 +380,7 @@ func (a *Aggregator) GetPqDiagnosis(seconds int) *PqDiagnosisResult {
 	overview := a.GetPqOverview(seconds)
 
 	// By protocol
-	a.mu.RLock()
+	a.protoMu.RLock()
 	byProto := make([]DiagnosisRow, 0)
 	for proto, ps := range a.protoMetrics {
 		var reqs, fails uint64
@@ -394,13 +394,13 @@ func (a *Aggregator) GetPqDiagnosis(seconds int) *PqDiagnosisResult {
 			byProto = append(byProto, DiagnosisRow{Name: proto, Requests: reqs, Failures: fails, AvgMs: latSum / float64(reqs)})
 		}
 	}
-	a.mu.RUnlock()
+	a.protoMu.RUnlock()
 	sort.Slice(byProto, func(i, j int) bool { return byProto[i].Requests > byProto[j].Requests })
 
 	// By source IP, dest IP
 	bySrc := make([]DiagnosisRow, 0)
 	byDst := make([]DiagnosisRow, 0)
-	a.mu.RLock()
+	a.protoMu.RLock()
 	for _, ps := range a.protoMetrics {
 		for ip, acc := range ps.srcStats {
 			bySrc = append(bySrc, DiagnosisRow{Name: ip, Requests: acc.requests, Failures: acc.failures, AvgMs: safeDiv(acc.latencySum, acc.requests)})
@@ -409,7 +409,7 @@ func (a *Aggregator) GetPqDiagnosis(seconds int) *PqDiagnosisResult {
 			byDst = append(byDst, DiagnosisRow{Name: ip, Requests: acc.requests, Failures: acc.failures, AvgMs: safeDiv(acc.latencySum, acc.requests)})
 		}
 	}
-	a.mu.RUnlock()
+	a.protoMu.RUnlock()
 
 	// Merge by name
 	bySrc = mergeDiagRows(bySrc, 10)
