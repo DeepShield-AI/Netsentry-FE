@@ -9,51 +9,51 @@ import (
 // ─── Certificate Analysis ────────────────────────────────────────────────────
 
 type CertRecord struct {
-	Timestamp   time.Time `json:"timestamp"`
-	ServerIP    string    `json:"server_ip"`
-	ServerPort  uint16    `json:"server_port"`
-	Domain      string    `json:"domain"`
-	TLSVersion  string    `json:"tls_version"`
-	Subject     string    `json:"subject"`
-	Issuer      string    `json:"issuer"`
-	NotBefore   time.Time `json:"not_before"`
-	NotAfter    time.Time `json:"not_after"`
-	SelfSigned  bool      `json:"self_signed"`
-	JA3         string    `json:"ja3"`
+	Timestamp  time.Time `json:"timestamp"`
+	ServerIP   string    `json:"server_ip"`
+	ServerPort uint16    `json:"server_port"`
+	Domain     string    `json:"domain"`
+	TLSVersion string    `json:"tls_version"`
+	Subject    string    `json:"subject"`
+	Issuer     string    `json:"issuer"`
+	NotBefore  time.Time `json:"not_before"`
+	NotAfter   time.Time `json:"not_after"`
+	SelfSigned bool      `json:"self_signed"`
+	JA3        string    `json:"ja3"`
 }
 
 type CertStats struct {
-	Total       int `json:"total"`
-	Expiring    int `json:"expiring"`
-	Expired     int `json:"expired"`
-	Normal      int `json:"normal"`
-	Temporary   int `json:"temporary"`
-	SelfSigned  int `json:"self_signed"`
-	CA          int `json:"ca"`
+	Total      int `json:"total"`
+	Expiring   int `json:"expiring"`
+	Expired    int `json:"expired"`
+	Normal     int `json:"normal"`
+	Temporary  int `json:"temporary"`
+	SelfSigned int `json:"self_signed"`
+	CA         int `json:"ca"`
 }
 
 // ─── Passive DNS ─────────────────────────────────────────────────────────────
 
 type PassiveDNSEntry struct {
-	Domain       string    `json:"domain"`
-	FirstSeen    time.Time `json:"first_seen"`
-	LastSeen     time.Time `json:"last_seen"`
-	QueryCount   int       `json:"query_count"`
-	ResponseIPs  []string  `json:"response_ips"`
-	QueryTypes   []string  `json:"query_types"`
-	ClientIPs    []string  `json:"client_ips"`
+	Domain      string    `json:"domain"`
+	FirstSeen   time.Time `json:"first_seen"`
+	LastSeen    time.Time `json:"last_seen"`
+	QueryCount  int       `json:"query_count"`
+	ResponseIPs []string  `json:"response_ips"`
+	QueryTypes  []string  `json:"query_types"`
+	ClientIPs   []string  `json:"client_ips"`
 }
 
 // ─── Cross Border Detection ──────────────────────────────────────────────────
 
 type CrossBorderEntry struct {
-	Timestamp   time.Time `json:"timestamp"`
-	SrcIP       string    `json:"src_ip"`
-	DstIP       string    `json:"dst_ip"`
-	DstCountry  string    `json:"dst_country"`
-	Domain      string    `json:"domain"`
-	Protocol    string    `json:"protocol"`
-	BytesCount  uint64    `json:"bytes_count"`
+	Timestamp  time.Time `json:"timestamp"`
+	SrcIP      string    `json:"src_ip"`
+	DstIP      string    `json:"dst_ip"`
+	DstCountry string    `json:"dst_country"`
+	Domain     string    `json:"domain"`
+	Protocol   string    `json:"protocol"`
+	BytesCount uint64    `json:"bytes_count"`
 }
 
 // ─── DNS Tunnel Detection ────────────────────────────────────────────────────
@@ -72,16 +72,16 @@ type DNSTunnelEntry struct {
 // ─── IP Profile ──────────────────────────────────────────────────────────────
 
 type IPProfile struct {
-	IP             string   `json:"ip"`
-	FirstSeen      time.Time `json:"first_seen"`
-	LastSeen       time.Time `json:"last_seen"`
-	TotalFlows     int      `json:"total_flows"`
-	TotalBytes     uint64   `json:"total_bytes"`
-	TotalPackets   uint64   `json:"total_packets"`
-	Protocols      []string `json:"protocols"`
-	TopDomains     []string `json:"top_domains"`
-	TopPorts       []uint16 `json:"top_ports"`
-	AlertCount     int      `json:"alert_count"`
+	IP           string    `json:"ip"`
+	FirstSeen    time.Time `json:"first_seen"`
+	LastSeen     time.Time `json:"last_seen"`
+	TotalFlows   int       `json:"total_flows"`
+	TotalBytes   uint64    `json:"total_bytes"`
+	TotalPackets uint64    `json:"total_packets"`
+	Protocols    []string  `json:"protocols"`
+	TopDomains   []string  `json:"top_domains"`
+	TopPorts     []uint16  `json:"top_ports"`
+	AlertCount   int       `json:"alert_count"`
 }
 
 // ─── Domain Profile ──────────────────────────────────────────────────────────
@@ -104,15 +104,15 @@ type securityState struct {
 	mu sync.Mutex
 
 	// Certificate tracking
-	certs     []CertRecord
-	certMax   int
+	certs   []CertRecord
+	certMax int
 
 	// Passive DNS aggregation
 	passiveDNS map[string]*PassiveDNSEntry
 
 	// Cross-border connections
-	crossBorder     []CrossBorderEntry
-	crossBorderMax  int
+	crossBorder    []CrossBorderEntry
+	crossBorderMax int
 
 	// DNS tunnel detection
 	dnsTunnel map[string]*dnsTunnelState
@@ -125,12 +125,12 @@ type securityState struct {
 }
 
 type dnsTunnelState struct {
-	Domain          string
-	FirstSeen       time.Time
-	LastSeen        time.Time
-	QueryCount      int
-	SubdomainLens   []int
-	UniqueSubdoms   map[string]struct{}
+	Domain        string
+	FirstSeen     time.Time
+	LastSeen      time.Time
+	QueryCount    int
+	SubdomainLens []int
+	UniqueSubdoms map[string]struct{}
 }
 
 type ipProfileState struct {
@@ -200,7 +200,10 @@ func (s *securityState) RecordPassiveDNS(domain string, ts time.Time, clientIP s
 	for _, ip := range responseIPs {
 		found := false
 		for _, existing := range e.ResponseIPs {
-			if existing == ip { found = true; break }
+			if existing == ip {
+				found = true
+				break
+			}
 		}
 		if !found && len(e.ResponseIPs) < 10 {
 			e.ResponseIPs = append(e.ResponseIPs, ip)
@@ -209,7 +212,10 @@ func (s *securityState) RecordPassiveDNS(domain string, ts time.Time, clientIP s
 	// Track unique client IPs (max 10)
 	found := false
 	for _, existing := range e.ClientIPs {
-		if existing == clientIP { found = true; break }
+		if existing == clientIP {
+			found = true
+			break
+		}
 	}
 	if !found && len(e.ClientIPs) < 10 {
 		e.ClientIPs = append(e.ClientIPs, clientIP)
@@ -217,7 +223,10 @@ func (s *securityState) RecordPassiveDNS(domain string, ts time.Time, clientIP s
 	// Track query types (max 5)
 	qtFound := false
 	for _, qt := range e.QueryTypes {
-		if qt == queryType { qtFound = true; break }
+		if qt == queryType {
+			qtFound = true
+			break
+		}
 	}
 	if !qtFound && len(e.QueryTypes) < 5 {
 		e.QueryTypes = append(e.QueryTypes, queryType)
@@ -254,14 +263,20 @@ func (s *securityState) RecordDNSQuery(baseDomain string, subdomain string, ts t
 			e.UniqueSubdoms[subdomain] = struct{}{}
 		}
 	}
-	// Evict old entries if too many domains tracked
+	// Evict when over cap. O(1) sampled eviction: pick the oldest among a
+	// small random sample rather than scanning the whole map (which, under
+	// this global lock on the hot path, serialized all pump goroutines).
 	if len(s.dnsTunnel) > 5000 {
-		oldest := ""
-		oldestTime := time.Now()
-		for k, v := range s.dnsTunnel {
-			if v.LastSeen.Before(oldestTime) {
+		var oldest string
+		var oldestTime time.Time
+		sampled := 0
+		for k, v := range s.dnsTunnel { // Go randomizes range start → random sample
+			if oldest == "" || v.LastSeen.Before(oldestTime) {
 				oldest = k
 				oldestTime = v.LastSeen
+			}
+			if sampled++; sampled >= 8 {
+				break
 			}
 		}
 		if oldest != "" {
@@ -296,14 +311,21 @@ func (s *securityState) RecordIPActivity(ip string, ts time.Time, protocol strin
 	if port > 0 {
 		p.Ports[port]++
 	}
-	// Evict old profiles if too many
+	// Evict when over cap. O(1) sampled eviction (see RecordDNSQuery): scan
+	// only 8 random entries instead of all 10000. The previous full-map
+	// scan ran on every flow snapshot under this global lock and was the
+	// dominant cause of pump serialization / IPC ring backpressure.
 	if len(s.ipProfiles) > 10000 {
-		oldest := ""
-		oldestTime := time.Now()
+		var oldest string
+		var oldestTime time.Time
+		sampled := 0
 		for k, v := range s.ipProfiles {
-			if v.LastSeen.Before(oldestTime) {
+			if oldest == "" || v.LastSeen.Before(oldestTime) {
 				oldest = k
 				oldestTime = v.LastSeen
+			}
+			if sampled++; sampled >= 8 {
+				break
 			}
 		}
 		if oldest != "" {
@@ -340,14 +362,18 @@ func (s *securityState) RecordDomainQuery(domain string, ts time.Time, clientIP 
 			d.ResponseIPs[ip] = struct{}{}
 		}
 	}
-	// Evict old entries if too many
+	// Evict when over cap. O(1) sampled eviction (see RecordDNSQuery).
 	if len(s.domainProfiles) > 10000 {
-		oldest := ""
-		oldestTime := time.Now()
+		var oldest string
+		var oldestTime time.Time
+		sampled := 0
 		for k, v := range s.domainProfiles {
-			if v.LastSeen.Before(oldestTime) {
+			if oldest == "" || v.LastSeen.Before(oldestTime) {
 				oldest = k
 				oldestTime = v.LastSeen
+			}
+			if sampled++; sampled >= 8 {
+				break
 			}
 		}
 		if oldest != "" {
@@ -504,24 +530,37 @@ func (s *securityState) GetIPProfile(ip string) *IPProfile {
 		profile.Protocols = append(profile.Protocols, proto)
 	}
 	// Top 10 domains
-	type kv struct{ k string; v int }
+	type kv struct {
+		k string
+		v int
+	}
 	var domPairs []kv
 	for k, v := range p.Domains {
 		domPairs = append(domPairs, kv{k, v})
 	}
 	sort.Slice(domPairs, func(i, j int) bool { return domPairs[i].v > domPairs[j].v })
 	for i, dp := range domPairs {
-		if i >= 10 { break }
+		if i >= 10 {
+			break
+		}
 		profile.TopDomains = append(profile.TopDomains, dp.k)
 	}
 	// Top 10 ports
-	var portPairs []struct{ p uint16; c int }
+	var portPairs []struct {
+		p uint16
+		c int
+	}
 	for port, cnt := range p.Ports {
-		portPairs = append(portPairs, struct{ p uint16; c int }{port, cnt})
+		portPairs = append(portPairs, struct {
+			p uint16
+			c int
+		}{port, cnt})
 	}
 	sort.Slice(portPairs, func(i, j int) bool { return portPairs[i].c > portPairs[j].c })
 	for i, pp := range portPairs {
-		if i >= 10 { break }
+		if i >= 10 {
+			break
+		}
 		profile.TopPorts = append(profile.TopPorts, pp.p)
 	}
 	return profile
