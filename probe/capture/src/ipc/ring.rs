@@ -299,6 +299,22 @@ impl IpcWriter {
         // SAFETY: header is valid.
         unsafe { (*self.header).drop_count.load(Ordering::Relaxed) }
     }
+
+    /// Returns ring occupancy as a fraction 0..256 (fixed-point ×256).
+    /// 0 = empty, 256 = full.  Used by adaptive sampling to throttle
+    /// IPC push rate before the ring fills and drops start.
+    #[inline]
+    pub fn occupancy_frac256(&self) -> u32 {
+        let (w, r) = unsafe {
+            let w = (*self.header).write_idx.load(Ordering::Relaxed);
+            let r = (*self.header).read_idx.load(Ordering::Relaxed);
+            (w, r)
+        };
+        let used = w.wrapping_sub(r);
+        // Avoid division: capacity is power-of-2, use shift.
+        // frac256 = used * 256 / capacity
+        ((used << 8) / self.capacity) as u32
+    }
 }
 
 impl Drop for IpcWriter {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -600,6 +601,51 @@ func main() {
 	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))
 	// ─── Intel enrichment hits (token-billed server lookups) ─────────────────
 	mux.HandleFunc("/intel/hits", intelHitsHandler(dispatcher.IntelEnricher()))
+	mux.HandleFunc("/intel/puller", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if iocPuller == nil {
+			json.NewEncoder(w).Encode(map[string]any{"enabled": false})
+			return
+		}
+		stats := iocPuller.Stats()
+		stats["enabled"] = true
+		json.NewEncoder(w).Encode(stats)
+	})
+	// ─── Intel server proxy (forward /intel/server/* → DeepShield Server /api/intel/*) ──
+	mux.HandleFunc("/intel/server/", func(w http.ResponseWriter, r *http.Request) {
+		serverURL := cfg.DeepShield.ServerURL
+		apiKey := cfg.DeepShield.APIKey
+		if serverURL == "" {
+			http.Error(w, `{"error":"uplink not configured"}`, http.StatusServiceUnavailable)
+			return
+		}
+		// Strip prefix: /intel/server/sources → /api/intel/sources
+		suffix := strings.TrimPrefix(r.URL.Path, "/intel/server")
+		target := strings.TrimRight(serverURL, "/") + "/api/intel" + suffix
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		proxyReq, err := http.NewRequestWithContext(r.Context(), r.Method, target, r.Body)
+		if err != nil {
+			http.Error(w, `{"error":"proxy request failed"}`, http.StatusInternalServerError)
+			return
+		}
+		proxyReq.Header.Set("Content-Type", r.Header.Get("Content-Type"))
+		proxyReq.Header.Set("X-Api-Key", apiKey)
+		resp, err := http.DefaultClient.Do(proxyReq)
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vs := range resp.Header {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	})
 	// Full-traffic PCAP storage (written by the capture sidecar): stats,
 	// segment listing, and per-IP extraction/download.
 	mux.HandleFunc("/pcap/stats", pcapStatsHandler(cfg.PCAP.Dir))
