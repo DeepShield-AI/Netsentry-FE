@@ -53,9 +53,10 @@
     <!-- KPI Grid -->
     <div class="pd-row">
       <div class="pd-card pd-kpi-card" :class="{ 'pd-kpi-alert': capture.ipc_drop_pct > 0 }">
-        <div class="pd-kpi-title">IPC 丢包率</div>
+        <div class="pd-kpi-title">IPC 丢包率 <span class="pd-kpi-tag">近期</span></div>
         <div class="pd-kpi-big" :class="capture.ipc_drop_pct > 0 ? 'pd-red' : 'pd-green'">{{ capture.ipc_drop_pct.toFixed(4) }}%</div>
-        <div class="pd-kpi-sub">{{ fmtN(capture.ipc_drops) }} / {{ fmtN(capture.ipc_pushed + capture.ipc_drops) }}</div>
+        <div class="pd-kpi-sub">{{ fmtN(capture.ipc_dropped_per_s) }}/s 丢 · {{ fmtN(capture.ipc_pushed_per_s) }}/s 推送</div>
+        <div class="pd-kpi-hint">累计 {{ (capture.ipc_drop_pct_total || 0).toFixed(2) }}% ({{ fmtN(capture.ipc_drops) }}/{{ fmtN(capture.ipc_pushed + capture.ipc_drops) }})</div>
       </div>
       <div class="pd-card pd-kpi-card" :class="{ 'pd-kpi-alert': storeData.drop_pct > 0 }">
         <div class="pd-kpi-title">存储丢包率</div>
@@ -176,7 +177,7 @@ const loading = ref(false)
 const autoRefresh = ref(true)
 let timer: ReturnType<typeof setInterval> | null = null
 
-const capture = ref<any>({ rx_packets: 0, rx_bytes: 0, ipc_pushed: 0, ipc_drops: 0, ipc_drop_pct: 0, flow_count: 0 })
+const capture = ref<any>({ rx_packets: 0, rx_bytes: 0, ipc_pushed: 0, ipc_drops: 0, ipc_drop_pct: 0, ipc_drop_pct_total: 0, ipc_pushed_per_s: 0, ipc_dropped_per_s: 0, flow_count: 0 })
 const storeData = ref<any>({ pushed: 0, dropped: 0, drop_pct: 0, inserted: 0, batch_ok: 0, batch_fail: 0, backpressure_hits: 0, last_error: '' })
 const tcp = ref<any>({ syn_count: 0, synack_count: 0, syn_loss_pct: 0, retransmits: 0, avg_latency_ms: 0 })
 const pipelineData = ref<any>({})
@@ -371,6 +372,7 @@ onBeforeUnmount(() => {
 .pd-yellow { color: #e6a23c; }
 .pd-red { color: #f56c6c; }
 .pd-kpi-hint { font-size: 10px; color: #b0b0b0; margin-top: 4px; }
+.pd-kpi-tag { font-size: 10px; color: #409eff; background: #ecf5ff; border-radius: 3px; padding: 1px 5px; margin-left: 4px; vertical-align: middle; }
 
 /* Tables */
 .pd-table { width: 100%; border-collapse: collapse; font-size: 13px; }

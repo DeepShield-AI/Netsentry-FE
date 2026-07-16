@@ -9,23 +9,45 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"netsentry/probe/agent/internal/pipeline"
 	"netsentry/probe/agent/internal/store"
 )
 
+// dropRateWindow tracks the previous cumulative counters so the handler can
+// report a WINDOWED (recent) drop rate instead of the misleading lifetime
+// average. The rate is computed as Δdrops / (Δdrops + Δpushed) over the
+// elapsed interval since the last sample.
+type dropRateWindow struct {
+	mu         sync.Mutex
+	prevPushed uint64
+	prevDrops  uint64
+	prevStoreP uint64
+	prevStoreD uint64
+	prevTime   time.Time
+	// Cached last-computed windowed values (so multiple/rapid refreshes or
+	// concurrent clients see a stable value between real samples).
+	ipcPct      float64
+	storePct    float64
+	pushedPerS  float64
+	droppedPerS float64
+}
+
 // packetDropDebugHandler serves GET /debug/packet-drops — a comprehensive
 // view of every drop/loss point in the capture→agent→store pipeline, plus
 // kernel NIC statistics and relevant log lines.
 func packetDropDebugHandler(stats *pipeline.Stats, st store.Store, logDir string) http.HandlerFunc {
+	win := &dropRateWindow{}
 	return func(w http.ResponseWriter, r *http.Request) {
 		// ── 1. IPC ring (capture → agent) ────────────────────────────
 		ipcPushed := stats.CaptureIpcPushed.Load()
 		ipcDrops := stats.CaptureIpcDrops.Load()
-		var ipcDropRate float64
+		// Lifetime (cumulative) rate — kept for reference / totals.
+		var ipcDropRateTotal float64
 		if total := ipcPushed + ipcDrops; total > 0 {
-			ipcDropRate = float64(ipcDrops) / float64(total) * 100
+			ipcDropRateTotal = float64(ipcDrops) / float64(total) * 100
 		}
 
 		// ── 2. Store (agent → ClickHouse) ────────────────────────────
@@ -82,20 +104,77 @@ func packetDropDebugHandler(stats *pipeline.Stats, st store.Store, logDir string
 		captureRxBytes := stats.CaptureRxBytes.Load()
 		captureFlowCount := stats.CaptureFlowCount.Load()
 
+		// ── Windowed (recent) drop rate ──────────────────────────────
+		// Compute Δ over the elapsed interval since the last sample. This
+		// reflects the CURRENT drop rate, not the lifetime average which
+		// is dominated by historical bursts and never decreases.
+		win.mu.Lock()
+		now := time.Now()
+		if !win.prevTime.IsZero() {
+			dt := now.Sub(win.prevTime).Seconds()
+			// Only recompute when at least 0.5s elapsed to avoid noise from
+			// rapid/concurrent refreshes; otherwise reuse cached values.
+			if dt >= 0.5 {
+				dP := ipcPushed - win.prevPushed
+				dD := ipcDrops - win.prevDrops
+				if t := dP + dD; t > 0 {
+					win.ipcPct = float64(dD) / float64(t) * 100
+				} else {
+					win.ipcPct = 0
+				}
+				win.pushedPerS = float64(dP) / dt
+				win.droppedPerS = float64(dD) / dt
+
+				sP := storePushed - win.prevStoreP
+				sD := storeDropped - win.prevStoreD
+				if t := sP + sD; t > 0 {
+					win.storePct = float64(sD) / float64(t) * 100
+				} else {
+					win.storePct = 0
+				}
+
+				win.prevPushed = ipcPushed
+				win.prevDrops = ipcDrops
+				win.prevStoreP = storePushed
+				win.prevStoreD = storeDropped
+				win.prevTime = now
+			}
+		} else {
+			// First sample: seed baseline, report lifetime as best estimate.
+			win.prevPushed = ipcPushed
+			win.prevDrops = ipcDrops
+			win.prevStoreP = storePushed
+			win.prevStoreD = storeDropped
+			win.prevTime = now
+			win.ipcPct = ipcDropRateTotal
+			win.storePct = storeDropRate
+		}
+		ipcDropPctWindow := win.ipcPct
+		storeDropPctWindow := win.storePct
+		pushedPerS := win.pushedPerS
+		droppedPerS := win.droppedPerS
+		win.mu.Unlock()
+
 		writeJSON(w, http.StatusOK, map[string]any{
-			"timestamp": time.Now().Format("2006-01-02 15:04:05"),
+			"timestamp": now.Format("2006-01-02 15:04:05"),
 			"capture": map[string]any{
-				"rx_packets":   captureRxPkts,
-				"rx_bytes":     captureRxBytes,
-				"flow_count":   captureFlowCount,
-				"ipc_pushed":   ipcPushed,
-				"ipc_drops":    ipcDrops,
-				"ipc_drop_pct": ipcDropRate,
+				"rx_packets": captureRxPkts,
+				"rx_bytes":   captureRxBytes,
+				"flow_count": captureFlowCount,
+				"ipc_pushed": ipcPushed,
+				"ipc_drops":  ipcDrops,
+				// Windowed (recent) rate — this is the primary KPI.
+				"ipc_drop_pct": ipcDropPctWindow,
+				// Lifetime cumulative rate, for reference.
+				"ipc_drop_pct_total": ipcDropRateTotal,
+				"ipc_pushed_per_s":   pushedPerS,
+				"ipc_dropped_per_s":  droppedPerS,
 			},
 			"store": map[string]any{
 				"pushed":            storePushed,
 				"dropped":           storeDropped,
-				"drop_pct":          storeDropRate,
+				"drop_pct":          storeDropPctWindow,
+				"drop_pct_total":    storeDropRate,
 				"inserted":          ss.Inserted.Load(),
 				"batch_ok":          ss.BatchOK.Load(),
 				"batch_fail":        ss.BatchFail.Load(),
