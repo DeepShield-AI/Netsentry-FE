@@ -29,6 +29,13 @@ type WAL struct {
 	dir string
 	mu  sync.Mutex
 	seq atomic.Uint64
+	// count is an O(1) live counter of on-disk WAL entries. It is seeded
+	// once at construction and maintained incrementally on Write/Delete/
+	// Purge. This avoids the pathological cost of Count() rescanning and
+	// JSON-parsing the entire WAL directory on every Batcher.Push() — that
+	// scan, under the global mutex, serialized all pump goroutines and was
+	// the #1 cause of IPC ring backpressure.
+	count atomic.Int64
 }
 
 // NewWAL creates a WAL rooted at dir. The directory is created if needed.
@@ -51,6 +58,7 @@ func NewWAL(dir string) (*WAL, error) {
 		}
 	}
 	w.seq.Store(maxSeq)
+	w.count.Store(int64(len(entries)))
 	return w, nil
 }
 
@@ -76,6 +84,7 @@ func (w *WAL) Write(table string, rows []map[string]any) (*WALEntry, error) {
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		return nil, fmt.Errorf("wal: write %s: %w", path, err)
 	}
+	w.count.Add(1)
 	return entry, nil
 }
 
@@ -84,8 +93,14 @@ func (w *WAL) Delete(id string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	path := w.path(id)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil // already gone; count unchanged
+		}
 		return fmt.Errorf("wal: delete %s: %w", path, err)
+	}
+	if w.count.Add(-1) < 0 {
+		w.count.Store(0)
 	}
 	return nil
 }
@@ -134,12 +149,15 @@ func (w *WAL) ListAll() ([]*WALEntry, error) {
 	return w.listAll()
 }
 
-// Count returns the number of pending WAL entries.
+// Count returns the number of pending WAL entries. O(1) and lock-free —
+// it reads an atomic counter maintained by Write/Delete/Purge rather than
+// rescanning the directory. This is called on every Batcher.Push(), so it
+// must be cheap.
 func (w *WAL) Count() int {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	entries, _ := w.listAll()
-	return len(entries)
+	if n := w.count.Load(); n > 0 {
+		return int(n)
+	}
+	return 0
 }
 
 // Size returns the total bytes used by the WAL directory.
@@ -171,6 +189,7 @@ func (w *WAL) Purge() error {
 	for _, e := range entries {
 		_ = os.Remove(w.path(e.ID))
 	}
+	w.count.Store(0)
 	return nil
 }
 
