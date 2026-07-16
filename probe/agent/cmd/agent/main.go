@@ -619,9 +619,9 @@ func main() {
 			http.Error(w, `{"error":"uplink not configured"}`, http.StatusServiceUnavailable)
 			return
 		}
-		// Strip prefix: /intel/server/sources → /api/intel/sources
+		// Strip prefix: /intel/server/sources → /api/v1/intel/sources
 		suffix := strings.TrimPrefix(r.URL.Path, "/intel/server")
-		target := strings.TrimRight(serverURL, "/") + "/api/intel" + suffix
+		target := strings.TrimRight(serverURL, "/") + "/api/v1/intel" + suffix
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}

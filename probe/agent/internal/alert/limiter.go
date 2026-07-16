@@ -69,14 +69,27 @@ const (
 	DefaultMaxEntries    = 100_000
 )
 
-// RateLimiter suppresses repeated alerts for the same (flow, rule) within
-// a TTL window.
-type RateLimiter struct {
-	cfg   Config
-	now   func() time.Time
+// numShards is the number of independent lock+map shards. The limiter is
+// on the hot path of every flow-snapshot risk-bit fan-out (called tens of
+// millions of times/sec across all pump goroutines). A single mutex here
+// serializes ALL pumps and parks them on the futex — the #1 cause of IPC
+// ring backpressure. Sharding by key spreads contention 256× so pumps
+// almost never collide. Must be a power of two (mask indexing).
+const numShards = 256
 
+type limiterShard struct {
 	mu      sync.Mutex
 	entries map[uint64]time.Time // key → last-fired wall time
+	_pad    [40]byte             // pad to avoid false sharing across shards
+}
+
+// RateLimiter suppresses repeated alerts for the same (flow, rule) within
+// a TTL window. Sharded for lock-contention-free concurrent access.
+type RateLimiter struct {
+	cfg Config
+	now func() time.Time
+
+	shards [numShards]limiterShard
 
 	// Stats (read by callers via Stats()).
 	admitted   atomic.Uint64
@@ -99,11 +112,20 @@ func New(cfg Config) *RateLimiter {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &RateLimiter{
-		cfg:     cfg,
-		now:     cfg.Now,
-		entries: make(map[uint64]time.Time),
+	l := &RateLimiter{
+		cfg: cfg,
+		now: cfg.Now,
 	}
+	for i := range l.shards {
+		l.shards[i].entries = make(map[uint64]time.Time)
+	}
+	return l
+}
+
+// shardFor returns the shard for a given key. Uses the high bits (which
+// carry the flow-hash entropy) to pick the shard.
+func (l *RateLimiter) shardFor(k uint64) *limiterShard {
+	return &l.shards[(k>>7)&(numShards-1)]
 }
 
 // key combines a flow hash and rule ID into a single uint64 map key.
@@ -121,19 +143,19 @@ func key(flowHash, ruleID uint64) uint64 {
 func (l *RateLimiter) TryAdmit(flowHash, ruleID uint64) bool {
 	k := key(flowHash, ruleID)
 	now := l.now()
+	s := l.shardFor(k)
 
-	l.mu.Lock()
-	last, ok := l.entries[k]
+	s.mu.Lock()
+	last, ok := s.entries[k]
 	if ok && now.Sub(last) < l.cfg.TTL {
-		l.mu.Unlock()
+		s.mu.Unlock()
 		l.suppressed.Add(1)
 		return false
 	}
-	l.entries[k] = now
-	// Cheap overflow guard: if we ever blow past MaxEntries (shouldn't in
-	// normal operation given Sweep), do an inline sweep so we don't OOM.
-	doEmergencySweep := len(l.entries) > l.cfg.MaxEntries
-	l.mu.Unlock()
+	s.entries[k] = now
+	// Cheap overflow guard: per-shard cap (MaxEntries spread across shards).
+	doEmergencySweep := len(s.entries) > l.cfg.MaxEntries/numShards+1
+	s.mu.Unlock()
 
 	l.admitted.Add(1)
 	if doEmergencySweep {
@@ -150,14 +172,17 @@ func (l *RateLimiter) Sweep() int {
 	cutoff := l.now().Add(-l.cfg.TTL)
 	removed := 0
 
-	l.mu.Lock()
-	for k, t := range l.entries {
-		if t.Before(cutoff) {
-			delete(l.entries, k)
-			removed++
+	for i := range l.shards {
+		s := &l.shards[i]
+		s.mu.Lock()
+		for k, t := range s.entries {
+			if t.Before(cutoff) {
+				delete(s.entries, k)
+				removed++
+			}
 		}
+		s.mu.Unlock()
 	}
-	l.mu.Unlock()
 
 	if removed > 0 {
 		l.swept.Add(uint64(removed))
@@ -186,8 +211,11 @@ func (l *RateLimiter) Run(ctx context.Context) {
 
 // Stats returns the current admit/suppress/sweep counters. Concurrency-safe.
 func (l *RateLimiter) Stats() (admitted, suppressed, swept uint64, liveEntries int) {
-	l.mu.Lock()
-	liveEntries = len(l.entries)
-	l.mu.Unlock()
+	for i := range l.shards {
+		s := &l.shards[i]
+		s.mu.Lock()
+		liveEntries += len(s.entries)
+		s.mu.Unlock()
+	}
 	return l.admitted.Load(), l.suppressed.Load(), l.swept.Load(), liveEntries
 }
