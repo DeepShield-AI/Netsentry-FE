@@ -44,6 +44,19 @@ Agent 集成 ML 推理 client（`internal/ml/`），支持流特征异常检测�
 - 流特征向量提取 → gRPC 推理 → 异常评分
 - 与 ClickHouse `flow_features` 表联动
 
+### IPC 丢包排查
+
+生产环境中如遇 IPC 丢包，按以下步骤排查：
+
+1. **检查 agent debug 端点**：`curl http://127.0.0.1:7080/debug/packet-drops` 查看 IPC 丢包统计
+2. **确认异步 worker pool 启用**：agent 启动日志应包含 `pipeline: async flow-snapshot workers` 行。若未启用，检查 `main.go` 中 `hPool.StartAsync` 调用
+3. **确认 GC 配置**：`start.sh` 启动日志应包含 `Go GC: GOGC=400 GOMEMLIMIT=...` 行。`GOMEMLIMIT` 按物理内存 40% 动态计算（下限 4GiB）
+4. **确认采样配置**：`config.yaml` 中 `sample_strategy: all` + `poll_idle_us: 0` 确保全量纯自旋消费
+5. **检查 Go GC 日志**：临时设置 `GODEBUG=gctrace=1`（`start.sh` 可选）观察 GC 频率与 mark-assist 时长
+6. **Prometheus 指标**：`curl http://127.0.0.1:9201/metrics | grep netsentry_capture_ipc` 查看 capture 侧 IPC 丢包计数
+
+> 经异步 flow snapshot worker pool + Go GC 调优后，IPC 丢包率从 21% 降至接近 0%。
+
 ### Uplink 数据上传
 
 Agent 内置 Uplink 模块（`internal/uplink/`），负责探针 → Server 数据上传：

@@ -2,7 +2,7 @@
 
 **Go 主体进程**，运行在每个探针节点。承担除高速抓包外的所有工作。
 
-> 状态：截至 2026-07-10，已完成 capture/agent 深度优化 Phase 1–5（Phase 6 Agent-Embedded Capture 已评估后移除）。Agent 热路径采用 **Shared-Nothing per-pump pipeline**、**WAL Tiered Store**、**SHM ring 自动恢复**，并兼容消费 Rust capture 发送的 Wire v5 FlowSnapshot。
+> 状态：截至 2026-07-16，已完成 capture/agent 深度优化 Phase 1–5（Phase 6 Agent-Embedded Capture 已评估后移除）+ **IPC 丢包优化**。Agent 热路径采用 **Shared-Nothing per-pump pipeline**、**异步 Flow Snapshot Worker Pool**、**WAL Tiered Store**、**SHM ring 自动恢复**，并兼容消费 Rust capture 发送的 Wire v5 FlowSnapshot。
 
 ## 职责（当前已实现）
 
@@ -16,6 +16,8 @@
 - **JA3/JA4 TLS 指纹**：TLS Client Hello 指纹提取（`internal/intel/`）
 - **Suricata IDS**：托管子进程（独立 AF_PACKET cluster 99），eve.json 告警入库（`internal/suricata/`，`/suricata/status`）
 - **Shared-Nothing Pipeline**：每个 SHM pump 拥有独立的 `IsolatedHandler`，本地缓冲 flow 快照后批量 flush，消除跨 pump 的锁竞争
+- **异步 Flow Snapshot Worker Pool**：`IsolatedHandler` 将 flow 快照批量移交给独立 worker goroutine（`handlerPool.StartAsync`），避免 `OnFlowSnapshot` 中的 `*model.Flow` 构建与聚合在 pump goroutine 上触发 GC mark-assist 停顿。worker 数量按 `GOMAXPROCS/8`（4–16）配置，channel 深度 1024 批次，满时安全阀回退同步处理
+- **Go GC 调优**：`start.sh` 动态设置 `GOGC=400` + `GOMEMLIMIT`（物理内存 40%，下限 4GiB），减少 GC 频率，避免纯自旋 pump 占满核心时触发周期性 GC-assist 停顿 → ring 堆满丢包
 - **WAL Tiered Store**：mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse，ClickHouse 不可用时本地降级
 - **Uplink 上传**：WAL 断线重传 + 配置同步 + tee store（`internal/uplink/`）
 - **SHM ring 自动恢复**：检测到 capture 重启导致的 `write_idx < read_idx` 时，自动同步消费指针，无需重启 agent
@@ -111,7 +113,7 @@ internal/
   parser/         L2-L7 协议解析（含 HTTP2、QUIC）
   reassembly/     TCP 流重组
   correlate/      请求/响应会话关联
-  pipeline/       捕获→解析→入库 主流水线（bounded chan + worker pool + IsolatedHandler 本地缓冲）
+  pipeline/       捕获→解析→入库 主流水线（bounded chan + worker pool + IsolatedHandler 本地缓冲 + 异步 flow snapshot worker pool）
   alert/          告警引擎 + 限流 + rule_store (SQLite 持久化)
   anomaly/        时间窗异常检测（端口扫描探测 + 流量基线 spike）
   intel/          威胁情报匹配 + JA3/JA4 TLS 指纹 + nDPI 协议名映射
@@ -168,6 +170,8 @@ Agent 热路径已全面优化，消除了 gopacket 和所有中间分配：
 
 - **零分配包解析**：手写字节级 L4/L7 parser 替代 gopacket + bufio
 - **Shared-Nothing per-pump handler**：`IsolatedHandler` 为每个 SHM ring pump 提供独立实例，本地缓冲 flow 快照，256 个或 2 ms 批量 flush，消除 `connMaxMu`、`cache ring`、`trafficStats` 等锁竞争
+- **异步 Flow Snapshot Worker Pool**：pump 将 flow 快照批量移交给独立 worker goroutine（`handlerPool.StartAsync`），`OnFlowSnapshot` 中的 `*model.Flow` 构建与聚合在 worker 上执行，pump 不因 GC mark-assist 停顿而停止排空 ring。worker 数量按 `GOMAXPROCS/8`（4–16）配置，channel 深度 1024 批次
+- **Go GC 调优**：`GOGC=400` 放宽 GC 阈值至 4×；`GOMEMLIMIT` 按物理内存 40% 动态计算（下限 4GiB），SHM ring 为 off-heap mmap 不计入。避免纯自旋 pump 占满核心时触发周期性 GC-assist 停顿 → ring 堆满丢包
 - **计数器批量刷新**：每 pump 本地累加、每 4096 包刷一次 atomic（降 4096× 跨核争抢）
 - **惰性时间戳**：仅在 L2/L7 路径触发时计算 time.Unix
 - **HTTP 前置检查**：IsHTTPData (1.3ns) 在 ipFromBytes (80ns) 之前拦截非 HTTP

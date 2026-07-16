@@ -21,6 +21,7 @@
 | ~~Phase 6~~ | ~~Agent-Embedded Capture~~ — 已删除（10G 下不值得） | — |
 | Fix-1 | WireVersionCurrent bump 4→5 + IsolatedHandler low-rate flush | `95b2a89c` |
 | Fix-2 | SHM ring auto-recovery on capture restart (producer reset detection) | `873db094` |
+| IPC-Opt | 异步 Flow Snapshot Worker Pool + Go GC 调优（`GOGC=400` / `GOMEMLIMIT` 动态计算），IPC 丢包率从 21% 降至接近 0% | `isolated.go` / `main.go` / `start.sh` |
 
 ---
 

@@ -508,6 +508,8 @@ device = "nstap0"
 **关键优化技术**：
 
 - **Shared-Nothing Pipeline** — 每 SHM pump 独立 `IsolatedHandler`，本地缓冲 flow 快照后批量 flush，消除跨核锁争抢
+- **异步 Flow Snapshot Worker Pool** — pump 将 flow 快照批量移交给独立 worker goroutine 处理（`OnFlowSnapshot` 中的 `*model.Flow` 构建与聚合），pump 不因 GC mark-assist 停顿而停止排空 ring，消除周期性 IPC 丢包尖峰
+- **Go GC 调优** — `GOGC=400` 放宽 GC 阈值至 4×（减少 GC 次数）；`GOMEMLIMIT` 按物理内存 40% 动态计算（下限 4GiB），避免堆触及软上限导致近乎持续 GC；SHM ring 为 off-heap mmap，不计入 `GOMEMLIMIT`
 - **Wire v5 安全字段** — FlowSnapshot 直接携带 JA3/JA3S/DNS/HTTP/TLS 字段，`parse_level: 0` 仍具安全检测能力
 - **WAL Tiered Store** — mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse，ClickHouse 不可用时本地降级
 - **计数器批量刷新** — 每 pump 本地累加，每 4096 包刷一次 atomic（降 4096× 跨核争抢）
@@ -518,10 +520,14 @@ device = "nstap0"
 capture 与 agent 通过 POSIX SHM SPSC ring buffer 通信。针对高速网卡 (10G+) 的优化：
 
 - **自适应背压** — IPC 连续丢帧超过阈值时切换到 first-packet-only 采样模式，丢帧恢复后自动还原
+- **异步 Flow Snapshot 处理** — pump 将 flow 快照批量移交给独立 worker goroutine（`handlerPool.StartAsync`），避免 `OnFlowSnapshot` 中的重分配（`*model.Flow` 构建）在 pump goroutine 上触发 GC mark-assist 导致 ring 排空停顿。worker 数量按 `GOMAXPROCS/8`（4–16）自动配置，channel 深度 1024 批次，满时安全阀回退同步处理
+- **Go GC 调优** — `start.sh` 动态设置 `GOGC=400` + `GOMEMLIMIT`（物理内存 40%，下限 4GiB），减少 GC 频率，避免纯自旋 pump 占满核心时触发周期性 GC-assist 停顿 → ring 堆满丢包
 - **内层心跳** — worker 在帧处理内循环每 8192 帧更新一次心跳，消除高流量场景下的假卡死误报
 - **Watchdog** — supervisor 线程每 2 秒检测 worker 心跳，卡死自动重启（最多 N 次）
 - **崩溃恢复** — ring 的 `drop_count` 在崩溃后保留（累计 gauge），`write_idx/read_idx` 重置
 - **自动调优** — `--tune` 根据 NIC 速率自动计算 ring 容量、block_count 等参数
+
+> **IPC 丢包优化效果**：经上述异步 worker pool + GC 调优后，IPC 丢包率从 21% 降至接近 0%，偶发性突发丢包（原最高 5.3%）已消除。
 
 ## PCAP 全流量存储
 

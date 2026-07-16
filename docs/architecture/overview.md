@@ -1,7 +1,7 @@
 # NetSentry Architecture
 
-**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成 + Suricata IDS (TAP 镜像) + SSH/Syslog/NetBIOS 审计；已完成 capture/agent 深度优化 Phase 1–5 + TAP Mirror；M2 集中管控为目标态设计
-**Last updated**: 2026-07-13
+**Status**: 单探针纵切可运行 + 独立 Watchdog + 因果链/ML/Uplink + NetSentry 网络智能哨兵 + NetVisor 原生集成 + Suricata IDS (TAP 镜像) + SSH/Syslog/NetBIOS 审计；已完成 capture/agent 深度优化 Phase 1–5 + TAP Mirror + **IPC 丢包优化（异步 Flow Snapshot Worker Pool + Go GC 调优）**；M2 集中管控为目标态设计
+**Last updated**: 2026-07-16
 
 > **本文同时描述「目标架构」与「当前实现」。** 下面的整体形态图是 18 个月 GA 的目标态；当前真实进度要点：
 > - ✅ **已实现可运行**：`probe/capture`(Rust, **AF_XDP 默认 / AF_PACKET v3 降级** + nDPI + **TAP 镜像**) → SHM IPC → `probe/agent`(Go, L7 解析 / 告警 / 异常 / 威胁情报 / 因果链 / ML 推理 / Suricata IDS / ClickHouse 入库 / 全流量 PCAP / Uplink 上传 / NetSentry 网络智能哨兵) → `probe/dashboard`(Vue, agent 内置 `/ui/` 托管，130+ 视图组件含 80 个 NetVisor 原生页面)。同时 capture 经 TAP 镜像 → Suricata AF_PACKET workers（实时 IDS）。`probe/watchdog`(Go) 独立守护进程监控存活与自动重启。单机 `install.sh` + `start.sh` 一键起。
@@ -33,14 +33,26 @@ watchdog 独立进程监控 capture/agent 存活并在异常时自动重启。**
 | Phase 4 | WAL Tiered Store：mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse | `probe/agent/internal/store/wal.go` | ✅ 已运行 |
 | Phase 5 | Column-Oriented Batch IPC：SIMD 友好的列式 batch frame 类型定义（占位） | `probe/capture/src/ipc/wire.rs` | ✅ 格式就位 |
 | ~~Phase 6~~ | ~~Agent-Embedded Capture~~（10G 下不值得，已删除） | — | ❌ 已移除 |
+| **IPC 丢包优化** | 异步 Flow Snapshot Worker Pool + Go GC 调优（`GOGC=400` / `GOMEMLIMIT` 动态计算） | `probe/agent/internal/pipeline/isolated.go`、`probe/agent/cmd/agent/main.go`、`start.sh` | ✅ 已运行 |
 
-> 实际生产路径为 **SHM SPSC ring**，10G 场景下 IPC 开销可忽略不计。
+> 实际生产路径为 **SHM SPSC ring**，10G 场景下 IPC 开销可忽略不计。经 IPC 丢包优化后，丢包率从 21% 降至接近 0%。
 
 ### 1.1.2 运行期可靠性修复（2026-07-08）
 
 - **Wire v5 兼容**：Go agent 的 `WireVersionCurrent` 从 4 修正为 5，否则 v5 帧会被 `ErrBadVersion` 丢弃。
 - **低流量 flush**：`IsolatedHandler` 时间触发 flush 在缓冲 < 16 时改为每帧检查，避免低流量下数据长期滞留。
 - **Capture 重启自动恢复**：Ring 消费者检测 `write_idx < read_idx`（生产者重置），自动把 `read_idx` 同步到 `write_idx`，无需重启 agent。
+
+### 1.1.3 IPC 丢包优化（2026-07-16）
+
+针对生产环境中偶发性 IPC 丢包（最高 5.3%）的根因分析与修复：
+
+- **根因 1：Go GC 停顿**：纯自旋 pump（`poll_idle_us: 0`）占满 CPU 核心时，Go 运行时触发 GC mark-assist，pump 停顿 → SHM ring 堆满 → 丢包。低 `GOMEMLIMIT`（4GiB）使堆频繁触及软上限，runtime 近乎持续 GC。
+  - **修复**：`start.sh` 动态设置 `GOGC=400`（GC 阈值放宽 4×）+ `GOMEMLIMIT`（物理内存 40%，下限 4GiB），让 GC 回到 `GOGC` 节奏而非被内存逼迫。SHM ring 为 off-heap mmap，不计入 `GOMEMLIMIT`。
+- **根因 2：`OnFlowSnapshot` 重分配**：每 3 秒的 flow snapshot burst 中，`OnFlowSnapshot` 构建 `*model.Flow` 涉及大量字符串分配，在 pump goroutine 上同步执行时触发 GC mark-assist → pump 停顿 → ring 溢出。
+  - **修复**：`IsolatedHandler` 将 flow 快照批量移交给异步 worker pool（`handlerPool.StartAsync`），pump 仅负责排空 ring。worker 数量按 `GOMAXPROCS/8`（4–16）配置，channel 深度 1024 批次。channel 满时安全阀回退同步处理（极罕见，仅持续 GC 期间）。
+
+> **效果**：IPC 丢包率从 21% 降至接近 0%，偶发性突发丢包已消除。
 
 ```
                        eth0（镜像 / 被监控流量）

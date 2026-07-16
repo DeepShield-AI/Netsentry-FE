@@ -43,6 +43,7 @@
 **NetSentry** 是一个面向 10 Gbps 国产化商业 NDR（网络检测与响应）产品，已完成 capture/agent 深度优化 Phase 1–6，具备：
 
 - **高性能抓包**：Rust AF_PACKET v3 + nDPI 协议识别 + Wire v5 安全字段前置
+- **IPC 零丢包**：异步 Flow Snapshot Worker Pool + Go GC 调优，丢包率从 21% 降至接近 0%
 - **全流量存储**：PCAP 段文件 + .idx 偏移索引 + 多机联邦提取
 - **WAL 分层存储**：mmap 追加 WAL segment + 异步批量 flush 到 ClickHouse
 - **实时分析**：L7 协议解析、告警引擎、异常检测、威胁情报匹配

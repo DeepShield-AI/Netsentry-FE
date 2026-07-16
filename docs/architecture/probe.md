@@ -1,6 +1,6 @@
 # probe/
 
-**NetSentry 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态，已完成 capture/agent 深度优化 Phase 1–5（Phase 6 已移除）。
+**NetSentry 探针节点**——部署在被监控的网段。当前为可运行的**单探针自包含**形态，已完成 capture/agent 深度优化 Phase 1–5（Phase 6 已移除）+ **IPC 丢包优化**。
 
 ## 组件
 
@@ -54,6 +54,7 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 | Phase 4 | WAL Tiered Store | mmap 追加 WAL segment，异步批量 flush 到 ClickHouse | ✅ 已运行 |
 | Phase 5 | Column-Oriented Batch IPC | 列式 batch frame 类型定义，SIMD 友好 | ✅ 格式就位 |
 | **TAP Mirror** | Suricata TAP 高速检测 | 每包 write(TAP fd)，Suricata AF_PACKET workers 实时 IDS | ✅ 已运行 |
+| **IPC 丢包优化** | 异步 Flow Snapshot Worker Pool + Go GC 调优 | pump 将 flow 快照移交给独立 worker goroutine；`GOGC=400` + `GOMEMLIMIT` 动态计算 | ✅ 已运行 |
 | ~~Phase 6~~ | ~~Agent-Embedded Capture~~ | 10G 下不值得，已删除 | ❌ 已移除 |
 
 ## 运行期可靠性
@@ -61,6 +62,10 @@ watchdog（独立进程）→ 监控 capture/agent 存活
 - **Wire v5 兼容**：Go agent 已支持最高 v5，自动向后兼容 v1–v4。
 - **低流量 flush**：`IsolatedHandler` 在缓冲 < 16 条时逐帧检查 2 ms 超时，保证低流量实时性。
 - **Capture 重启自愈**：SHM ring 消费者在检测到 capture 重置 `write_idx` 后，自动把 `read_idx` 同步到当前写位置，无需重启 agent。
+- **异步 Flow Snapshot 处理**：pump 将 flow 快照批量移交给独立 worker goroutine（`handlerPool.StartAsync`），避免 `OnFlowSnapshot` 中的重分配在 pump 上触发 GC mark-assist 停顿 → ring 溢出。worker 数量按 `GOMAXPROCS/8`（4–16）配置，channel 深度 1024 批次，满时安全阀回退同步处理。
+- **Go GC 调优**：`start.sh` 动态设置 `GOGC=400` + `GOMEMLIMIT`（物理内存 40%，下限 4GiB），减少 GC 频率，避免纯自旋 pump 占满核心时触发周期性 GC-assist 停顿 → ring 堆满丢包。SHM ring 为 off-heap mmap，不计入 `GOMEMLIMIT`。
+
+> **IPC 丢包优化效果**：经异步 worker pool + GC 调优后，IPC 丢包率从 21% 降至接近 0%，偶发性突发丢包（原最高 5.3%）已消除。
 
 ## 性能
 

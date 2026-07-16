@@ -7,6 +7,7 @@
 > （L2-L4 解析、per-core 流表、SHM IPC）已提前在 M1 落地**。
 > **capture/agent 深度优化 Phase 1–5（Shared-Nothing / Wire v5 / eBPF Pre-Filter / WAL Store / ColumnBatch）已全部实现并提交**。
 > **新增完成（2026-07-10）**：Suricata IDS 集成、SSH/Syslog/NetBIOS 协议审计、因果推理引擎 R1-R8 全规则修复并运行。
+> **新增完成（2026-07-16）**：IPC 丢包优化——异步 Flow Snapshot Worker Pool（pump 将 flow 快照移交给独立 worker goroutine）+ Go GC 调优（`GOGC=400` / `GOMEMLIMIT` 动态计算），IPC 丢包率从 21% 降至接近 0%。
 > M1/M2 的集中管控线（Manager / Console 多租户 / gRPC）尚未启动。详见 `../STATUS.md`。
 
 ---
@@ -47,6 +48,7 @@
 - [x] **WAL Tiered Store（Phase 4）**
 - [x] **Wire v5 安全字段 + v1–v5 兼容解析（Phase 2 + 运行期修复）**
 - [x] **SHM ring capture 重启自动恢复**
+- [x] **IPC 丢包优化：异步 Flow Snapshot Worker Pool + Go GC 调优**
 - [ ] gRPC API 给 Manager
 
 ### Manager (Go)

@@ -205,7 +205,7 @@ Agent 端 `DecodeFlowSnapshot` 按 `FrameHeader.Version` 兼容解析 v1–v5。
 | 现象 | 调整 |
 |---|---|
 | kernel_drops > 0 | 增大 `block_count`、降低 `block_timeout_ms`、增加 worker 数 |
-| ipc_drops > 0 | 增大 `ring_capacity`、加快 agent 端消费 |
+| ipc_drops > 0 | 增大 `ring_capacity`；确认 agent 已启用异步 flow snapshot worker pool（`handlerPool.StartAsync`）；检查 `GOGC=400` + `GOMEMLIMIT` 是否生效（`start.sh` 自动设置）；设置 `sample_strategy: all` + `poll_idle_us: 0` 确保全量纯自旋消费 |
 | CPU > 80% | 降低 `snaplen`（agent 通常只要前 256 字节）、改用 `first_n_per_flow` 采样 |
 | 内存大 | 减小 `block_count` 或 `size_per_core` |
 
