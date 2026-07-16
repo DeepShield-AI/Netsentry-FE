@@ -144,11 +144,10 @@ pub fn run(
     // ─── Robustness state ──────────────────────────────────────────────────
     let mut ipc_consecutive_drops: u64 = 0;
     let mut backpressure_active = false;
-    // Adaptive sampling: check ring occupancy every N packets to decide
-    // whether to throttle. Avoids binary oscillation between all/none.
-    let mut adaptive_skip_mask: u64 = 0; // 0 = push all, 1 = skip 50%, 3 = skip 75%, 7 = skip 87.5%
+    // Emergency throttle: check ring occupancy periodically; only engage
+    // first-packet-only mode above 90% to prevent a total stall.
     let mut adaptive_check_counter: u64 = 0;
-    const ADAPTIVE_CHECK_INTERVAL: u64 = 64; // re-check occupancy every 64 packets
+    const ADAPTIVE_CHECK_INTERVAL: u64 = 256;
     let mut pcap_paused = false;
     let mut inner_frame_count: u64 = 0;
     const HEARTBEAT_EVERY: u64 = 8192;
@@ -342,43 +341,29 @@ pub fn run(
                     }
                 }
 
-                // ── Adaptive IPC sampling based on ring occupancy ──
-                // Every ADAPTIVE_CHECK_INTERVAL packets, read ring occupancy
-                // and adjust skip_mask to prevent ring from filling up.
+                // ── IPC push: honour configured strategy (default: all).
+                // Only throttle to first-packet-only as a last resort when
+                // the ring is critically full (>90%) to avoid a total stall.
+                let (flow_pkts, flow_ipc_sent) = flow.flow_counters(&parsed.five_tuple);
                 adaptive_check_counter += 1;
                 if adaptive_check_counter >= ADAPTIVE_CHECK_INTERVAL {
                     adaptive_check_counter = 0;
                     let occ = writer.occupancy_frac256(); // 0..256
-                    let old_mask = adaptive_skip_mask;
-                    adaptive_skip_mask = if occ < 64 {
-                        0   // <25% full: push all
-                    } else if occ < 128 {
-                        1   // 25-50%: push 50% (skip odd)
-                    } else if occ < 192 {
-                        3   // 50-75%: push 25%
-                    } else if occ < 224 {
-                        7   // 75-87.5%: push 12.5%
-                    } else {
-                        15  // >87.5%: push 6.25% (near-full, first-packet-like)
-                    };
-                    if adaptive_skip_mask != old_mask {
-                        if adaptive_skip_mask > 0 && old_mask == 0 {
-                            metrics.ipc_backpressure_events.fetch_add(1, Ordering::Relaxed);
-                        }
-                        backpressure_active = adaptive_skip_mask > 0;
+                    // Only engage emergency throttle above 90% occupancy.
+                    let crit = occ >= 230;
+                    if crit && !backpressure_active {
+                        backpressure_active = true;
+                        metrics.ipc_backpressure_events.fetch_add(1, Ordering::Relaxed);
+                    } else if !crit && backpressure_active && occ < 128 {
+                        // Release once drained below 50%.
+                        backpressure_active = false;
                     }
                 }
 
-                let (flow_pkts, flow_ipc_sent) = flow.flow_counters(&parsed.five_tuple);
-                // Always push new flows and nDPI-final frames.
-                // For other packets, apply adaptive sampling via skip_mask.
-                let should_push = if is_new || cls.is_final {
-                    true
-                } else if adaptive_skip_mask == 0 {
-                    decide_sample(&cfg, is_new, flow_ipc_sent, flow_pkts, cls.is_final)
+                let should_push = if backpressure_active {
+                    is_new || cls.is_final
                 } else {
-                    // Use flow_pkts as a cheap counter to distribute skips.
-                    (flow_pkts & adaptive_skip_mask) == 0
+                    decide_sample(&cfg, is_new, flow_ipc_sent, flow_pkts, cls.is_final)
                 };
 
                 if should_push {

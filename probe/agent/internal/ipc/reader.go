@@ -295,15 +295,18 @@ func (p *pump) run() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	// Adaptive backoff: spin briefly then yield/sleep.
+	// Backoff strategy. When idle==0 (poll_idle_us=0) we PURE SPIN: the
+	// pump never sleeps, draining the ring the instant a frame arrives.
+	// This trades CPU (which is abundant — 96 cores, mostly idle) for
+	// zero IPC drops. Only when idle>0 do we fall back to timed sleep.
 	misses := 0
 	const (
-		spinThreshold  = 16 // pure spin: sub-µs latency
-		sleepThreshold = 64 // after this many misses → timed sleep
 		batchSize      = 2048
+		sleepThreshold = 1024 // only relevant when idle>0
 	)
 	buf := make([][]byte, batchSize)
 	idle := p.idle
+	pureSpin := idle == 0
 
 	// Goroutine-local packet/byte accumulators, flushed to the Handler's
 	// PacketBatchSink after every ring-batch (once per 64 packets in
@@ -336,29 +339,23 @@ func (p *pump) run() {
 				return
 			default:
 			}
-			misses++
-			if misses <= spinThreshold {
-				// Spin: sub-µs latency check, no OS involvement.
+			if pureSpin {
+				// Never sleep: re-poll immediately. The ring is drained
+				// the instant a frame lands, so it never fills → no drops.
 				continue
 			}
+			misses++
 			if misses < sleepThreshold {
-				// Short nap (1µs requested → ~10-50µs actual on Linux).
-				// With LockOSThread the thread stays on its core, so
-				// wakeup latency is bounded by timer resolution, not
-				// CFS scheduling delay.
 				time.Sleep(time.Microsecond)
 			} else {
-				// Longer sleep when truly idle.
 				if p.eventfd != nil {
 					ms := int(idle.Milliseconds())
 					if ms == 0 {
 						ms = 1
 					}
 					p.eventfd.Wait(ms)
-				} else if idle > 0 {
-					time.Sleep(idle)
 				} else {
-					time.Sleep(10 * time.Microsecond)
+					time.Sleep(idle)
 				}
 				misses = sleepThreshold // saturate
 			}
