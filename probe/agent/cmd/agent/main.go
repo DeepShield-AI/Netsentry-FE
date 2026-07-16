@@ -461,6 +461,7 @@ func main() {
 	} else if snapWorkers > 16 {
 		snapWorkers = 16
 	}
+	hPool.SetStats(stats)
 	hPool.StartAsync(snapWorkers, 1024)
 	slog.Info("pipeline: async flow-snapshot workers", "workers", snapWorkers, "queue_batches", 1024)
 	reader.SetHandlerFactory(func() ipc.Handler { return hPool.Factory()() })

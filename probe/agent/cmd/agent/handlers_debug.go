@@ -65,21 +65,22 @@ func packetDropDebugHandler(stats *pipeline.Stats, st store.Store, logDir string
 
 		// ── 3. Pipeline counters ─────────────────────────────────────
 		pipelineCounters := map[string]uint64{
-			"packets_received":   stats.Packets.Load(),
-			"bytes_received":     stats.Bytes.Load(),
-			"flows_seen":         stats.Flows.Load(),
-			"parse_errors":       stats.ParseErrors.Load(),
-			"tcp_retransmits":    stats.TCPRetransmits.Load(),
-			"ipc_backpressure":   stats.IpcBackpressure.Load(),
-			"flow_evictions":     stats.FlowEvictions.Load(),
-			"flow_filtered":      stats.FlowFiltered.Load(),
-			"worker_restarts":    stats.WorkerRestarts.Load(),
-			"worker_stalls":      stats.WorkerStalls.Load(),
-			"iface_down_seconds": stats.IfaceDownSeconds.Load(),
-			"pcap_skipped":       stats.PcapSkipped.Load(),
-			"dropped_ipc":        stats.DroppedIPC.Load(),
-			"syn_count":          stats.SYNCount.Load(),
-			"synack_count":       stats.SYNACKCount.Load(),
+			"packets_received":    stats.Packets.Load(),
+			"bytes_received":      stats.Bytes.Load(),
+			"flows_seen":          stats.Flows.Load(),
+			"parse_errors":        stats.ParseErrors.Load(),
+			"tcp_retransmits":     stats.TCPRetransmits.Load(),
+			"ipc_backpressure":    stats.IpcBackpressure.Load(),
+			"flow_evictions":      stats.FlowEvictions.Load(),
+			"flow_filtered":       stats.FlowFiltered.Load(),
+			"worker_restarts":     stats.WorkerRestarts.Load(),
+			"worker_stalls":       stats.WorkerStalls.Load(),
+			"iface_down_seconds":  stats.IfaceDownSeconds.Load(),
+			"pcap_skipped":        stats.PcapSkipped.Load(),
+			"dropped_ipc":         stats.DroppedIPC.Load(),
+			"flow_snapshots_shed": stats.FlowSnapshotsShed.Load(),
+			"syn_count":           stats.SYNCount.Load(),
+			"synack_count":        stats.SYNACKCount.Load(),
 		}
 
 		// SYN loss: SYN sent but no SYN-ACK received

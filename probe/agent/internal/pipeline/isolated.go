@@ -108,7 +108,7 @@ func (h *IsolatedHandler) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	h.localStats.flows++
 
 	if len(h.flowBuf) >= h.maxBufSize {
-		h.flushFlows()
+		h.flushFlows(true)
 		return
 	}
 
@@ -116,7 +116,7 @@ func (h *IsolatedHandler) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	// at high rates, check every 16th flow to amortize clock overhead.
 	if len(h.flowBuf) < 16 || len(h.flowBuf)&0xF == 0 {
 		if time.Since(h.lastFlush) >= h.flushEvery {
-			h.flushFlows()
+			h.flushFlows(true)
 		}
 	}
 }
@@ -127,20 +127,39 @@ func (h *IsolatedHandler) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 // mark-assist debt that would stall ring draining). Otherwise it falls
 // back to synchronous processing on the caller goroutine.
 //
+// mayShed controls the behaviour when the async channel is full:
+//   - true  (hot-path callers on the pump): SHED the batch — drop it and
+//     bump FlowSnapshotsShed. The pump must NEVER block or run heavy
+//     inline work here: packets and flow snapshots share one ring, so a
+//     stalled pump stops draining → the capture side sees the ring FULL
+//     and drops real packets. Flow snapshots carry CUMULATIVE counters and
+//     are re-emitted every interval, so a shed snapshot self-heals on the
+//     next tick (we lose dashboard granularity, never packets).
+//   - false (shutdown Drain): BLOCK on the send so no final data is lost;
+//     the pump is stopping anyway, so there is nothing left to stall.
+//
 // Called from the pump goroutine — no concurrent access to h.flowBuf.
-func (h *IsolatedHandler) flushFlows() {
+func (h *IsolatedHandler) flushFlows(mayShed bool) {
 	if h.pool != nil && h.pool.snapCh != nil {
 		batch := h.flowBuf
+		if !mayShed {
+			// Shutdown drain: block until the workers accept the batch.
+			h.pool.snapCh <- batch
+			h.flowBuf = make([]ipc.FlowSnapshotFrame, 0, h.maxBufSize)
+			h.lastFlush = time.Now()
+			h.localStats.flows = 0
+			return
+		}
 		select {
 		case h.pool.snapCh <- batch:
 			// Ownership handed to the workers; take a fresh backing array.
 			h.flowBuf = make([]ipc.FlowSnapshotFrame, 0, h.maxBufSize)
 		default:
-			// Channel full (workers momentarily behind, e.g. mid-GC). Rather
-			// than drop or block the pump, process inline as a safety valve
-			// and reuse the buffer. The channel is sized so this is rare.
-			for i := range h.flowBuf {
-				h.shared.OnFlowSnapshot(h.flowBuf[i])
+			// Channel full (workers behind, e.g. mid-GC snapshot burst). SHED
+			// rather than process inline — inline work would stall the pump
+			// and cause real packet drops on the shared ring. Reuse the buffer.
+			if h.pool.stats != nil {
+				h.pool.stats.FlowSnapshotsShed.Add(uint64(len(h.flowBuf)))
 			}
 			h.flowBuf = h.flowBuf[:0]
 		}
@@ -166,9 +185,10 @@ func (h *IsolatedHandler) flushFlows() {
 
 // OnHeartbeat passes through directly (low frequency, ~1/sec).
 func (h *IsolatedHandler) OnHeartbeat(hb ipc.HeartbeatFrame) {
-	// Heartbeats also trigger a flow flush to bound staleness.
+	// Heartbeats also trigger a flow flush to bound staleness. On the pump
+	// goroutine → may shed if workers are behind (never block).
 	if len(h.flowBuf) > 0 {
-		h.flushFlows()
+		h.flushFlows(true)
 	}
 	h.shared.OnHeartbeat(hb)
 }
@@ -179,9 +199,10 @@ func (h *IsolatedHandler) FlushPacketBatch(pkts, bytes uint64) {
 	if pkts == 0 && bytes == 0 {
 		return
 	}
-	// Also flush any pending flows to maintain bounded staleness.
+	// Also flush any pending flows to maintain bounded staleness. On the
+	// pump goroutine → may shed if workers are behind (never block).
 	if len(h.flowBuf) > 0 && time.Since(h.lastFlush) >= h.flushEvery {
-		h.flushFlows()
+		h.flushFlows(true)
 	}
 	h.shared.FlushPacketBatch(pkts, bytes)
 }
@@ -192,10 +213,11 @@ func (h *IsolatedHandler) FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, n
 	h.shared.FlushProtoCountBatch(tcp, udp, icmp, ndpiClassified, ndpiFinal, ndpiRisk)
 }
 
-// Drain flushes all remaining buffered data. Called on shutdown.
+// Drain flushes all remaining buffered data. Called on shutdown — blocks
+// on the async handoff so no final snapshots are lost.
 func (h *IsolatedHandler) Drain() {
 	if len(h.flowBuf) > 0 {
-		h.flushFlows()
+		h.flushFlows(false)
 	}
 }
 
@@ -212,6 +234,11 @@ type handlerPool struct {
 	handlers []*IsolatedHandler
 	closed   atomic.Bool
 
+	// stats, when non-nil, receives the count of flow snapshots shed by the
+	// pump when the async workers fall behind (FlowSnapshotsShed). Optional;
+	// nil in tests that construct the pool directly.
+	stats *Stats
+
 	// Async flow-snapshot worker pool (see StartAsync). When snapCh is nil
 	// the handlers process flushed batches synchronously on the pump.
 	snapCh chan []ipc.FlowSnapshotFrame
@@ -222,6 +249,12 @@ type handlerPool struct {
 // Call Close() to flush all remaining buffers on shutdown.
 func NewHandlerPool(shared flowSink) *handlerPool {
 	return &handlerPool{shared: shared}
+}
+
+// SetStats wires the shared Stats so shed flow-snapshot batches (async
+// workers behind) are counted in FlowSnapshotsShed for observability.
+func (p *handlerPool) SetStats(s *Stats) {
+	p.stats = s
 }
 
 // StartAsync launches `workers` goroutines that process flushed

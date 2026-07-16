@@ -150,14 +150,15 @@ type Stats struct {
 	AlertsSuppressed atomic.Uint64 // 被 (flow,rule) limiter 抑制的告警数
 
 	// Robustness/resilience counters (forwarded from capture heartbeat).
-	WorkerRestarts   atomic.Uint64
-	WorkerStalls     atomic.Uint64
-	IfaceDownSeconds atomic.Uint64
-	PcapSkipped      atomic.Uint64
-	IpcBackpressure  atomic.Uint64
-	FlowEvictions    atomic.Uint64
-	DroppedIPC       atomic.Uint64 // IPC ring drops reported by capture
-	FlowFiltered     atomic.Uint64 // TCP flows filtered (SYN scans, below threshold)
+	WorkerRestarts    atomic.Uint64
+	WorkerStalls      atomic.Uint64
+	IfaceDownSeconds  atomic.Uint64
+	PcapSkipped       atomic.Uint64
+	IpcBackpressure   atomic.Uint64
+	FlowEvictions     atomic.Uint64
+	DroppedIPC        atomic.Uint64 // IPC ring drops reported by capture
+	FlowFiltered      atomic.Uint64 // TCP flows filtered (SYN scans, below threshold)
+	FlowSnapshotsShed atomic.Uint64 // flow snapshots dropped by the pump when async workers fell behind (keeps pump draining → prevents capture-side IPC ring FULL)
 
 	// Per-protocol packet counters (from IPC packets, not flows).
 	TCPPackets  atomic.Uint64
@@ -321,9 +322,13 @@ type Dispatcher struct {
 	// online users for the dashboard.
 	trafficStats *trafficstats.Aggregator
 
-	// connMaxBytes tracks the maximum cumulative bytes seen per connection
-	// key (5-tuple). Delta = newMax − oldMax. This handles capture re-hashing
-	// the same 5-tuple across snapshot cycles.
+	// connMaxBytes tracks the maximum cumulative bytes seen per flow, keyed
+	// by the stable per-flow FlowHash (uint64) — the same flow identity used
+	// by synthSeen dedup. Delta = newMax − oldMax. Keying by the numeric hash
+	// instead of a freshly-concatenated 5-tuple string avoids a per-snapshot
+	// string allocation (and the string-hashing cost of the two sync.Map
+	// lookups). This handles capture re-hashing a flow across snapshot cycles
+	// (counters restart from 0 → rawBytes < oldMax → snapshot ignored).
 	connMaxBytes sync.Map
 	connMaxPkts  sync.Map
 
@@ -1238,24 +1243,26 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 		flowDir := d.dirFor(ft.SrcIP, ft.DstIP)
 		rawBytes := f.Bytes  // cumulative bytes from capture engine
 		rawPkts := f.Packets // cumulative packets from capture engine
-		connKey := ft.SrcIP + ":" + portStr(ft.SrcPort) + "→" + ft.DstIP + ":" + portStr(ft.DstPort)
-		// Track the maximum cumulative value per connection key.
-		// Delta = max(rawBytes, oldMax) - oldMax.
-		// When capture re-hashes the same 5-tuple, rawBytes may be less
-		// than oldMax (new hash starts from 0); we ignore those snapshots.
+		// Track the maximum cumulative value per flow, keyed by the stable
+		// FlowHash. Delta = max(rawBytes, oldMax) - oldMax. When capture
+		// re-hashes a flow its counters restart from 0 (rawBytes < oldMax)
+		// and we ignore those snapshots. Keying by the uint64 hash (vs a
+		// freshly-concatenated 5-tuple string) removes a per-snapshot alloc
+		// — a GC-pressure source that was driving pump mark-assist stalls.
+		connHash := f.FlowHash
 		oldMaxB := uint64(0)
-		if v, ok := d.connMaxBytes.Load(connKey); ok {
+		if v, ok := d.connMaxBytes.Load(connHash); ok {
 			oldMaxB = v.(uint64)
 		}
 		oldMaxP := uint64(0)
-		if v, ok := d.connMaxPkts.Load(connKey); ok {
+		if v, ok := d.connMaxPkts.Load(connHash); ok {
 			oldMaxP = v.(uint64)
 		}
 		if rawBytes > oldMaxB {
-			d.connMaxBytes.Store(connKey, rawBytes)
+			d.connMaxBytes.Store(connHash, rawBytes)
 		}
 		if rawPkts > oldMaxP {
-			d.connMaxPkts.Store(connKey, rawPkts)
+			d.connMaxPkts.Store(connHash, rawPkts)
 		}
 		deltaB := uint64(0)
 		deltaP := uint64(0)
@@ -1266,6 +1273,10 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			deltaP = rawPkts - oldMaxP
 		}
 		if deltaB > 0 || deltaP > 0 {
+			// Build the human-readable connection key only now that there is a
+			// non-zero delta to record. Steady-state snapshots with no growth
+			// (and re-hash resets) skip this string allocation entirely.
+			connKey := ft.SrcIP + ":" + portStr(ft.SrcPort) + "→" + ft.DstIP + ":" + portStr(ft.DstPort)
 			if flow.Host != "" {
 				d.trafficStats.RecordDomain(flow.Host, deltaB, deltaP, flowDir)
 			}
