@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -447,6 +448,21 @@ func main() {
 	// IsolatedHandler that buffers locally before flushing to the shared
 	// dispatcher. This eliminates cross-core atomic/channel contention.
 	hPool := pipeline.NewHandlerPool(dispatcher)
+	// Decouple heavy OnFlowSnapshot processing (per-flow *model.Flow build +
+	// aggregation) from the pump goroutines. Without this, when the 3s flow
+	// snapshot burst coincides with a Go GC cycle, the pump incurs GC
+	// mark-assist while building flows and stops draining its ring → the
+	// burst overflows → periodic IPC drop spikes. Async workers absorb the
+	// GC-assist on spare cores while pumps keep draining. capBatches is sized
+	// to hold several snapshot bursts so pumps never block on handoff.
+	snapWorkers := runtime.GOMAXPROCS(0) / 8
+	if snapWorkers < 4 {
+		snapWorkers = 4
+	} else if snapWorkers > 16 {
+		snapWorkers = 16
+	}
+	hPool.StartAsync(snapWorkers, 1024)
+	slog.Info("pipeline: async flow-snapshot workers", "workers", snapWorkers, "queue_batches", 1024)
 	reader.SetHandlerFactory(func() ipc.Handler { return hPool.Factory()() })
 
 	// ─── PCAP Segment Manifest ──────────────────────────────────────────

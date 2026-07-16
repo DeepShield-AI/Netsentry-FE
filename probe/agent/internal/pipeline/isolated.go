@@ -32,6 +32,14 @@ type IsolatedHandler struct {
 	// the pump layer transparently.
 	shared flowSink
 
+	// pool, when non-nil, provides an async worker pool that processes
+	// flushed flow-snapshot batches OFF the pump goroutine. This keeps the
+	// pump draining the ring during Go GC (the heavy *model.Flow build in
+	// OnFlowSnapshot would otherwise incur GC mark-assist on the pump,
+	// stalling ring drain → the 3s snapshot burst overflows → IPC drops).
+	// nil → synchronous fallback (tests / direct construction).
+	pool *handlerPool
+
 	// ── Per-pump local state (zero contention) ────────────────────────
 	ipIntern   map[string]string
 	localStats localPumpStats
@@ -113,9 +121,33 @@ func (h *IsolatedHandler) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	}
 }
 
-// flushFlows drains the local flow buffer to the shared dispatcher.
+// flushFlows drains the local flow buffer. When an async pool is wired,
+// the whole batch is handed off to the worker pool so the pump goroutine
+// does NOT run the heavy per-flow processing (and thus never accrues GC
+// mark-assist debt that would stall ring draining). Otherwise it falls
+// back to synchronous processing on the caller goroutine.
+//
 // Called from the pump goroutine — no concurrent access to h.flowBuf.
 func (h *IsolatedHandler) flushFlows() {
+	if h.pool != nil && h.pool.snapCh != nil {
+		batch := h.flowBuf
+		select {
+		case h.pool.snapCh <- batch:
+			// Ownership handed to the workers; take a fresh backing array.
+			h.flowBuf = make([]ipc.FlowSnapshotFrame, 0, h.maxBufSize)
+		default:
+			// Channel full (workers momentarily behind, e.g. mid-GC). Rather
+			// than drop or block the pump, process inline as a safety valve
+			// and reuse the buffer. The channel is sized so this is rare.
+			for i := range h.flowBuf {
+				h.shared.OnFlowSnapshot(h.flowBuf[i])
+			}
+			h.flowBuf = h.flowBuf[:0]
+		}
+		h.lastFlush = time.Now()
+		h.localStats.flows = 0
+		return
+	}
 	for i := range h.flowBuf {
 		h.shared.OnFlowSnapshot(h.flowBuf[i])
 	}
@@ -179,6 +211,11 @@ type handlerPool struct {
 	mu       sync.Mutex
 	handlers []*IsolatedHandler
 	closed   atomic.Bool
+
+	// Async flow-snapshot worker pool (see StartAsync). When snapCh is nil
+	// the handlers process flushed batches synchronously on the pump.
+	snapCh chan []ipc.FlowSnapshotFrame
+	wg     sync.WaitGroup
 }
 
 // NewHandlerPool creates a factory that produces per-pump IsolatedHandlers.
@@ -187,10 +224,37 @@ func NewHandlerPool(shared flowSink) *handlerPool {
 	return &handlerPool{shared: shared}
 }
 
+// StartAsync launches `workers` goroutines that process flushed
+// flow-snapshot batches off the pump goroutines. `capBatches` is the
+// channel depth (number of in-flight batches); it must comfortably absorb
+// one snapshot burst worth of batches plus a GC pause. Passing workers<=0
+// keeps the pool in synchronous mode (no decoupling).
+func (p *handlerPool) StartAsync(workers, capBatches int) {
+	if workers <= 0 {
+		return
+	}
+	if capBatches < workers {
+		capBatches = workers
+	}
+	p.snapCh = make(chan []ipc.FlowSnapshotFrame, capBatches)
+	for i := 0; i < workers; i++ {
+		p.wg.Add(1)
+		go func() {
+			defer p.wg.Done()
+			for batch := range p.snapCh {
+				for j := range batch {
+					p.shared.OnFlowSnapshot(batch[j])
+				}
+			}
+		}()
+	}
+}
+
 // Factory returns a HandlerFactory suitable for ipc.Reader.
 func (p *handlerPool) Factory() HandlerFactory {
 	return func() ipc.Handler {
 		h := NewIsolatedHandler(p.shared)
+		h.pool = p
 		p.mu.Lock()
 		p.handlers = append(p.handlers, h)
 		p.mu.Unlock()
@@ -198,12 +262,17 @@ func (p *handlerPool) Factory() HandlerFactory {
 	}
 }
 
-// Close flushes all handlers. Call on shutdown.
+// Close flushes all handlers and stops the async workers. Call on shutdown.
 func (p *handlerPool) Close() {
 	p.closed.Store(true)
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	for _, h := range p.handlers {
 		h.Drain()
+	}
+	p.mu.Unlock()
+	// Stop async workers after all buffers are drained into the channel.
+	if p.snapCh != nil {
+		close(p.snapCh)
+		p.wg.Wait()
 	}
 }
