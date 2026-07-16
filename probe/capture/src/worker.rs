@@ -587,15 +587,19 @@ fn flush_batch(
 
     if pushed > 0 {
         metrics.ipc_pushed.fetch_add(pushed as u64, Ordering::Relaxed);
-        *consecutive_drops = 0;
-        if *backpressure_active {
-            *backpressure_active = false;
-            tracing::info!(worker = worker_id, "IPC backpressure released");
-        }
     }
     if dropped > 0 {
         metrics.ipc_drops.fetch_add(dropped as u64, Ordering::Relaxed);
         *consecutive_drops += dropped as u64;
+    } else {
+        // Only reset consecutive drops when an ENTIRE batch succeeds
+        // (zero drops). This prevents hysteresis oscillation where a
+        // single partial push releases backpressure prematurely.
+        *consecutive_drops = 0;
+        if *backpressure_active {
+            *backpressure_active = false;
+            tracing::info!(worker = worker_id, "IPC backpressure released (ring drained)");
+        }
     }
 }
 

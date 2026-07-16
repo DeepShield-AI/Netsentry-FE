@@ -135,8 +135,9 @@ impl IpcWriter {
             map_len: total,
             capacity: cap64,
             slot_size: slot_size as u64,
-            // Reserve 1/8 of slots for control frames.
-            normal_limit: cap64 - (cap64 >> 3),
+            // Reserve 5% of slots for control frames (flow snapshots use
+            // try_push_priority which bypasses this limit).
+            normal_limit: cap64 - (cap64 / 20),
             header: header_ptr,
             slots_base,
             _file: file,

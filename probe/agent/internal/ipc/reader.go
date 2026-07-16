@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -296,25 +297,15 @@ func (p *pump) run() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	// Adaptive backoff: start with no sleep, grow to `idle` after misses.
+	// Adaptive backoff: start with spin, escalate to sched_yield, then sleep.
 	misses := 0
-	const maxMisses = 8 // transition to sleep quickly to avoid CPU contention
-	// Batch size: drain up to N frames per ring-poll to amortize the atomic
-	// read_idx store (1 store per N packets instead of 1 per packet). 2048
-	// slots max — at wire rate the ring is usually deep, so large batches
-	// slash cache-line contention with the producer by ~N×. At low load
-	// the batch is naturally smaller (only avail slots returned).
-	const batchSize = 2048
+	const (
+		yieldThreshold = 4   // after 4 spins, start yielding CPU via sched_yield
+		sleepThreshold = 128 // after 128 yields, fall back to timed sleep
+		batchSize      = 2048
+	)
 	buf := make([][]byte, batchSize)
-
-	// Enforce minimum idle to prevent spin-wait from starving capture workers.
-	// On a 96-core machine with 63 capture + 63 pump threads, spin-wait
-	// causes severe CPU contention. 50µs idle gives instant wakeup when data
-	// arrives while using <1% CPU per pump when idle.
 	idle := p.idle
-	if idle == 0 {
-		idle = 50 * time.Microsecond
-	}
 
 	// Goroutine-local packet/byte accumulators, flushed to the Handler's
 	// PacketBatchSink after every ring-batch (once per 64 packets in
@@ -348,19 +339,28 @@ func (p *pump) run() {
 			default:
 			}
 			misses++
-			if misses >= maxMisses {
+			if misses < yieldThreshold {
+				// Tier 1: pure spin — sub-µs latency, hot cache line.
+				runtime.Gosched()
+			} else if misses < sleepThreshold {
+				// Tier 2: sched_yield — ~100ns, releases CPU to capture
+				// workers on the same core without OS sleep queue overhead.
+				syscall.Syscall(syscall.SYS_SCHED_YIELD, 0, 0, 0)
+			} else {
+				// Tier 3: timed sleep — saves power, used only when truly idle.
 				if p.eventfd != nil {
-					// Efficient kernel wait: blocks until producer signals
-					// or timeout expires. Zero CPU while idle.
 					ms := int(idle.Milliseconds())
 					if ms == 0 {
-						ms = 1 // eventfd needs ≥1ms granularity
+						ms = 1
 					}
 					p.eventfd.Wait(ms)
-				} else {
+				} else if idle > 0 {
 					time.Sleep(idle)
+				} else {
+					// No configured idle: yield + short nap (10µs effective)
+					time.Sleep(time.Microsecond)
 				}
-				misses = maxMisses // saturate
+				misses = sleepThreshold // saturate
 			}
 			continue
 		}

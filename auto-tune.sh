@@ -154,8 +154,8 @@ OPT_RING_CAP=$POW
 
 # Ring slot size: 2048 bytes fits all frame types (max packet=1632, max flow=808)
 OPT_SLOT_SIZE=2048
-# Poll idle: 50µs prevents spin-wait from starving capture workers
-OPT_POLL_IDLE=50
+# Poll idle: 0 = agent uses 3-tier adaptive backoff (spin→yield→sleep)
+OPT_POLL_IDLE=0
 
 # 6. PCAP: HDD 不启用; SSD 启用但 snaplen 按带宽调整
 OPT_PCAP_ENABLED="false"
@@ -171,9 +171,9 @@ if [ $IS_SSD -eq 1 ]; then
     fi
 fi
 
-# 7. ipc_backpressure_threshold: ring_capacity 的 20%
-OPT_BACKPRESSURE=$(( OPT_RING_CAP * 20 / 100 ))
-(( OPT_BACKPRESSURE < 8192 )) && OPT_BACKPRESSURE=8192
+# 7. ipc_backpressure_threshold: ring_capacity 的 5% (快速切换避免深度丢包)
+OPT_BACKPRESSURE=$(( OPT_RING_CAP * 5 / 100 ))
+(( OPT_BACKPRESSURE < 2048 )) && OPT_BACKPRESSURE=2048
 
 # ─── 输出计算结果 ─────────────────────────────────────────────────────────────
 echo "  ┌─ 计算结果 ─────────────────────────────────────"
