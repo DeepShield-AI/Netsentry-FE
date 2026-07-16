@@ -149,8 +149,8 @@ OPT_RING_CAP=$(( IPC_PER_WORKER * 5 ))  # 5 秒缓冲
 # 向上取 2 的幂
 POW=1; while (( POW < OPT_RING_CAP )); do POW=$((POW * 2)); done
 OPT_RING_CAP=$POW
-(( OPT_RING_CAP < 131072 )) && OPT_RING_CAP=131072
-(( OPT_RING_CAP > 262144 )) && OPT_RING_CAP=262144
+(( OPT_RING_CAP < 262144 )) && OPT_RING_CAP=262144
+(( OPT_RING_CAP > 524288 )) && OPT_RING_CAP=524288
 
 # Ring slot size: 2048 bytes fits all frame types (max packet=1632, max flow=808)
 OPT_SLOT_SIZE=2048

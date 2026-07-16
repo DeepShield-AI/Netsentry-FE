@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -290,18 +289,11 @@ func (p *pump) stop() {
 func (p *pump) run() {
 	defer close(p.doneCh)
 
-	// Pin to a single OS thread so per-goroutine caches (regex, map buckets,
-	// small allocs) stay warm on one CPU and the ring's read_idx cache-line
-	// doesn't ping-pong across cores. Cheap and safe; only affects THIS
-	// goroutine's OS thread, not the whole program.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
-	// Adaptive backoff: start with spin, escalate to sched_yield, then sleep.
+	// 2-tier adaptive backoff: spin briefly then Gosched to share CPU.
 	misses := 0
 	const (
-		yieldThreshold = 4   // after 4 spins, start yielding CPU via sched_yield
-		sleepThreshold = 128 // after 128 yields, fall back to timed sleep
+		spinThreshold  = 8  // pure spin: sub-µs latency
+		sleepThreshold = 64 // Gosched: yield to other goroutines
 		batchSize      = 2048
 	)
 	buf := make([][]byte, batchSize)
@@ -339,15 +331,14 @@ func (p *pump) run() {
 			default:
 			}
 			misses++
-			if misses < yieldThreshold {
-				// Tier 1: pure spin — sub-µs latency, hot cache line.
+			if misses < spinThreshold {
+				// Tier 1: pure spin — sub-µs latency.
 				runtime.Gosched()
 			} else if misses < sleepThreshold {
-				// Tier 2: sched_yield — ~100ns, releases CPU to capture
-				// workers on the same core without OS sleep queue overhead.
-				syscall.Syscall(syscall.SYS_SCHED_YIELD, 0, 0, 0)
+				// Tier 2: cooperative yield — let other goroutines run.
+				runtime.Gosched()
 			} else {
-				// Tier 3: timed sleep — saves power, used only when truly idle.
+				// Tier 3: micro-sleep to bound CPU when truly idle.
 				if p.eventfd != nil {
 					ms := int(idle.Milliseconds())
 					if ms == 0 {
@@ -357,7 +348,6 @@ func (p *pump) run() {
 				} else if idle > 0 {
 					time.Sleep(idle)
 				} else {
-					// No configured idle: yield + short nap (10µs effective)
 					time.Sleep(time.Microsecond)
 				}
 				misses = sleepThreshold // saturate
