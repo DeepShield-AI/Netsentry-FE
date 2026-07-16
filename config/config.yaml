@@ -29,10 +29,10 @@ capture:
     flow_snapshot_interval_ms: 3000
     flow_table_size_per_core: 65536
     frame_size: 2048
-    ipc_backpressure_threshold: 10000
+    ipc_backpressure_threshold: 26214
     max_worker_restarts: 5
     prometheus_port: 9201
-    sample_first_n: 3
+    sample_first_n: 2
     sample_periodic_every: 100
     sample_strategy: first_n_per_flow
     snaplen: 1500
@@ -112,13 +112,12 @@ global:
     probe_id: ""
     tenant_id: default
 ipc:
-    poll_idle_us: 100
+    poll_idle_us: 0
     rescan_interval_s: 5
-    ring_capacity: 65536
+    ring_capacity: 131072
     ring_slot_size: 2048
     shm_dir: /dev/shm/netsentry
 llm:
-    api_key: sk-traffic-635077b6
     code_timeout_s: 30
     max_output_chars: 16384
     max_rounds: 8
@@ -128,13 +127,6 @@ llm:
     stream_chunk_size: 80
     tool_timeout_s: 60
     uplink_mode: true
-manager:
-    endpoint: grpc://127.0.0.1:7100
-    heartbeat_interval_s: 10
-    token: ""
-ml:
-    enabled: false
-    endpoint: grpc://127.0.0.1:7200
 network:
     agent_listen: :7080
     iface: eth0
@@ -158,7 +150,6 @@ suricata:
     config_dir: /var/lib/netsentry/suricata
     rule_path: /opt/suricata/var/lib/suricata/rules
     enabled: true
-    iface: eth0
     interval_seconds: 15
     max_restarts: 5
     mode: tap

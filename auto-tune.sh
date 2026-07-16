@@ -124,7 +124,7 @@ if (( CURRENT_PPS < 100000 )); then
     OPT_PERIODIC=100
 elif (( CURRENT_PPS < 1000000 )); then
     OPT_SAMPLE="first_n_per_flow"
-    OPT_FIRST_N=5
+    OPT_FIRST_N=2
     OPT_PERIODIC=100
 else
     OPT_SAMPLE="first_n_per_flow"
@@ -153,8 +153,8 @@ OPT_RING_CAP=$(( IPC_PER_WORKER * 5 ))  # 5 秒缓冲
 # 向上取 2 的幂
 POW=1; while (( POW < OPT_RING_CAP )); do POW=$((POW * 2)); done
 OPT_RING_CAP=$POW
-(( OPT_RING_CAP < 32768 )) && OPT_RING_CAP=32768
-(( OPT_RING_CAP > 131072 )) && OPT_RING_CAP=131072
+(( OPT_RING_CAP < 65536 )) && OPT_RING_CAP=65536
+(( OPT_RING_CAP > 262144 )) && OPT_RING_CAP=262144
 
 # 6. PCAP: HDD 不启用; SSD 启用但 snaplen 按带宽调整
 OPT_PCAP_ENABLED="false"
@@ -170,9 +170,9 @@ if [ $IS_SSD -eq 1 ]; then
     fi
 fi
 
-# 7. ipc_backpressure_threshold: ring_capacity 的 15%
-OPT_BACKPRESSURE=$(( OPT_RING_CAP * 15 / 100 ))
-(( OPT_BACKPRESSURE < 4096 )) && OPT_BACKPRESSURE=4096
+# 7. ipc_backpressure_threshold: ring_capacity 的 20%
+OPT_BACKPRESSURE=$(( OPT_RING_CAP * 20 / 100 ))
+(( OPT_BACKPRESSURE < 8192 )) && OPT_BACKPRESSURE=8192
 
 # ─── 输出计算结果 ─────────────────────────────────────────────────────────────
 echo "  ┌─ 计算结果 ─────────────────────────────────────"
