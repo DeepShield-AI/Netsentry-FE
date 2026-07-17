@@ -224,7 +224,11 @@ fi
 
 # ─── 构建 ──────────────────────────────────────────────────────────────
 echo "▶ 构建 capture (Rust release, ndpi)..."
-( cd "$PROBE_DIR/capture" && cargo build --release --features ndpi --quiet )
+if [ -x "$CAPTURE_BIN" ]; then
+    echo "  ↳ capture binary already exists at $CAPTURE_BIN — skipping Rust build"
+else
+    ( cd "$PROBE_DIR/capture" && cargo build --release --features ndpi --quiet )
+fi
 
 # 解析 Go 工具链：sudo 的 secure_path 常指向过旧的 /usr/bin/go，
 # 这里优先用标准安装位置 /usr/local/go/bin/go，再回退到 PATH。
