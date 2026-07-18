@@ -39,13 +39,8 @@ const router = createRouter({
     { path: '/tx/mail', redirect: '/nv/pq-layer-stats?layer=application' },
     { path: '/tx/database', redirect: '/nv/pq-layer-stats?layer=application' },
 
-    // ── 4. VPN 检测 ──────────────────────────────────────────────────
-    {
-      path: '/vpn',
-      name: 'vpn',
-      component: () => import('@/views/VpnView.vue'),
-      meta: { title: 'VPN 检测' },
-    },
+    // ── 4. VPN 检测 (moved to sec2) ─────────────────────────────────
+    { path: '/vpn', redirect: '/sec2/vpn' },
 
     // ── 5. 会话分析 ──────────────────────────────────────────────────
     {
@@ -285,6 +280,7 @@ const router = createRouter({
     { path: '/sec2/cross-border-monitoring', name: 'sec2-cross-border', component: () => import('@/views/security2/CrossBorderView.vue'), meta: { title: '安全态势2 — 跨境监测' } },
     { path: '/sec2/passive-domain', name: 'sec2-passive-domain', component: () => import('@/views/security2/PassiveDomainView.vue'), meta: { title: '安全态势2 — 被动域名' } },
     { path: '/sec2/dns-tunnel', name: 'sec2-dns-tunnel', component: () => import('@/views/security2/DnsTunnelView.vue'), meta: { title: '安全态势2 — DNS隧道' } },
+    { path: '/sec2/vpn', name: 'sec2-vpn', component: () => import('@/views/VpnView.vue'), meta: { title: '安全态势2 — VPN检测' } },
     { path: '/sec2/system-alerts', name: 'sec2-system-alerts', component: () => import('@/views/security2/SystemAlertsView.vue'), meta: { title: '安全态势2 — 系统告警' } },
     { path: '/sec2/anomaly-detection', name: 'sec2-anomaly-detection', component: () => import('@/views/security2/AnomalyDetectionView.vue'), meta: { title: '安全态势2 — 异常检测' } },
     { path: '/sec2/asset-monitor', name: 'sec2-asset-monitor', component: () => import('@/views/security2/AssetMonitorView.vue'), meta: { title: '安全态势2 — 资产监测' } },

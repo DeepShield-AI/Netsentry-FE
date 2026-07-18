@@ -57,7 +57,6 @@
           <el-menu-item index="/nv/cross-border-monitoring">跨境监测</el-menu-item>
           <el-menu-item index="/nv/passive-domain">被动域名</el-menu-item>
           <el-menu-item index="/nv/dns-tunnel">DNS隧道</el-menu-item>
-          <el-menu-item index="/vpn">VPN检测</el-menu-item>
           <el-menu-item index="/alerts">安全告警</el-menu-item>
           <el-menu-item index="/nv/system-alerts">系统告警</el-menu-item>
           <el-menu-item index="/nv/anomaly-detection">异常检测</el-menu-item>
@@ -75,6 +74,7 @@
           <el-menu-item index="/sec2/cross-border-monitoring">跨境监测</el-menu-item>
           <el-menu-item index="/sec2/passive-domain">被动域名</el-menu-item>
           <el-menu-item index="/sec2/dns-tunnel">DNS隧道</el-menu-item>
+          <el-menu-item index="/sec2/vpn">VPN检测</el-menu-item>
           <el-menu-item index="/sec2/system-alerts">系统告警</el-menu-item>
           <el-menu-item index="/sec2/anomaly-detection">异常检测</el-menu-item>
           <el-menu-item index="/sec2/asset-monitor">资产监测</el-menu-item>
@@ -269,7 +269,8 @@ const openedMenus = computed(() => {
   if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
   // NetVisor groups
   if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/packet-drop') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
-  if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/vpn') || p.startsWith('/alerts') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
+  if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/alerts') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly')) opened.push('nv-security')
+  if (p.startsWith('/sec2/')) opened.push('nv-security2')
   if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
   if (p.startsWith('/nv/pq-') || p.startsWith('/protocol')) opened.push('nv-quality')
   if (p.startsWith('/nv/ta-')) opened.push('nv-trace')
