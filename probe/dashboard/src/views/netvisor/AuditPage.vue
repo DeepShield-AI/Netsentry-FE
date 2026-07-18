@@ -22,8 +22,8 @@
             </div>
           </div>
           <div class="audit-scroll">
-            <div class="audit-kpi-row" v-if="overviewKpis.length || t.kpis">
-              <div class="audit-kpi" v-for="k in (overviewKpis.length ? overviewKpis : t.kpis)" :key="k.label"><div class="audit-kpi-label">{{ k.label }}</div><div class="audit-kpi-value">{{ k.value }}</div></div>
+            <div class="audit-kpi-row" v-if="t.kpis">
+              <div class="audit-kpi" v-for="k in t.kpis" :key="k.label"><div class="audit-kpi-label">{{ k.label }}</div><div class="audit-kpi-value">{{ k.value }}</div></div>
             </div>
             <section class="tid-chart-panel" v-if="t.chart !== false">
               <div class="tid-chart-head"><h3 class="tid-mini-title">{{ t.chartTitle || '请求趋势' }}</h3></div>
@@ -31,21 +31,15 @@
               <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>—</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>—</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>—</strong></span></div>
             </section>
             <div class="audit-mini-grid">
-              <section v-for="(m, mi) in (overviewMinis.length ? overviewMinis : (t.miniTables || defaultMinis))" :key="m.title + mi" class="tid-mini-panel">
+              <section v-for="m in t.miniTables || defaultMinis" :key="m.title" class="tid-mini-panel">
                 <div class="tid-mini-head"><h3 class="tid-mini-title">{{ m.title }}</h3><button class="tid-expand-btn" disabled>⛶</button></div>
                 <div class="ou-table-wrap tid-mini-table-wrap">
                   <table class="ou-table tid-mini-table">
                     <thead><tr><th class="col-idx">序号</th><th v-for="c in m.columns" :key="c">{{ c }}</th></tr></thead>
-                    <tbody>
-                      <tr v-if="!m.rows || !m.rows.length"><td :colspan="m.columns.length + 1" class="ou-empty">无数据</td></tr>
-                      <tr v-for="(row, ri) in (m.rows || [])" :key="ri">
-                        <td class="col-idx">{{ ri + 1 }}</td>
-                        <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
-                      </tr>
-                    </tbody>
+                    <tbody><tr><td :colspan="m.columns.length + 1" class="ou-empty">无数据</td></tr></tbody>
                   </table>
                 </div>
-                <div class="ou-footer"><div class="ou-pager"><button class="ou-page-btn" disabled>‹</button><button class="ou-page-btn active" disabled>1</button><button class="ou-page-btn" disabled>›</button></div><span>共 {{ (m.rows||[]).length }} 条</span></div>
+                <div class="ou-footer"><div class="ou-pager"><button class="ou-page-btn" disabled>‹</button><button class="ou-page-btn active" disabled>1</button><button class="ou-page-btn" disabled>›</button></div><span>共 0 条</span></div>
               </section>
             </div>
           </div>
@@ -71,18 +65,12 @@
           <div class="ou-table-wrap">
             <table class="ou-table audit-table">
               <thead><tr><th class="col-idx">序号</th><th v-for="c in t.columns" :key="c">{{ c }}</th></tr></thead>
-              <tbody>
-                <tr v-if="!tableRows.length"><td :colspan="(t.columns?.length || 0) + 1" class="ou-empty">无数据</td></tr>
-                <tr v-for="(row, ri) in tableRows" :key="ri">
-                  <td class="col-idx">{{ ri + 1 }}</td>
-                  <td v-for="(cell, ci) in row" :key="ci"><span class="audit-cell">{{ cell }}</span></td>
-                </tr>
-              </tbody>
+              <tbody><tr><td :colspan="(t.columns?.length || 0) + 1" class="ou-empty">无数据</td></tr></tbody>
             </table>
           </div>
           <div class="ou-footer">
-            <div class="ou-footer-left"><div class="ou-pager"><button class="ou-page-btn active" disabled>1</button></div></div>
-            <div class="ou-footer-right"><span>共 {{ totalCount }} 条</span></div>
+            <div class="ou-footer-left"><div class="ou-pager"><button class="ou-page-btn" disabled>‹</button><button class="ou-page-btn active" disabled>1</button><button class="ou-page-btn" disabled>›</button></div></div>
+            <div class="ou-footer-right"><span>共 0 条</span><label class="ou-page-size"><select disabled><option>100 条/页</option></select></label></div>
           </div>
         </template>
       </div>
@@ -91,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref } from 'vue'
 import './nv-shared.css'
 
 interface Filter { label: string; kind?: 'select' | 'input'; placeholder?: string }
@@ -108,20 +96,10 @@ export interface AuditTab {
   kpis?: Kpi[]
   chart?: boolean
   chartTitle?: string
-  api?: string
-  mapRow?: (item: any) => string[]
-  mapOverview?: (data: any) => { kpis: Kpi[]; miniTables: (MiniTable & { rows?: string[][] })[] }
-  extractItems?: (data: any) => any[]
-  historyApi?: string
 }
 
 const props = defineProps<{ title: string; tabs: AuditTab[] }>()
 const active = ref(props.tabs[0]?.key || '')
-const tableRows = ref<string[][]>([])
-const totalCount = ref(0)
-const overviewKpis = ref<Kpi[]>([])
-const overviewMinis = ref<(MiniTable & { rows?: string[][] })[]>([])
-let timer: ReturnType<typeof setInterval> | null = null
 
 const defaultFilters: Filter[] = [
   { label: 'MAC' },
@@ -151,37 +129,6 @@ function filterRows(t: AuditTab): Filter[][] {
   for (let i = 0; i < f.length; i += 5) rows.push(f.slice(i, i + 5))
   return rows
 }
-
-async function fetchData() {
-  const tab = props.tabs.find(t => t.key === active.value)
-  if (!tab?.api) return
-  try {
-    const r = await fetch(tab.api)
-    if (!r.ok) return
-    const d = await r.json()
-    // Overview tab: populate KPIs and mini tables via mapOverview
-    if (tab.type === 'overview' && tab.mapOverview) {
-      const ov = tab.mapOverview(d)
-      overviewKpis.value = ov.kpis
-      overviewMinis.value = ov.miniTables
-      return
-    }
-    // Use extractItems if provided (e.g. url_stats from compound response)
-    const items = tab.extractItems ? tab.extractItems(d) : (d.items || d || [])
-    totalCount.value = d.count || d.total || items.length || 0
-    if (tab.mapRow) {
-      tableRows.value = items.map(tab.mapRow)
-    } else {
-      tableRows.value = items.map((item: any) => {
-        return (tab.columns || []).map(() => '—')
-      })
-    }
-  } catch(e) {}
-}
-
-watch(active, () => { tableRows.value = []; totalCount.value = 0; fetchData() })
-onMounted(() => { fetchData(); timer = setInterval(fetchData, 8000) })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>
