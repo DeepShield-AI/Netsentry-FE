@@ -1,65 +1,107 @@
 #!/usr/bin/env bash
-# NetSentry — 一键安装部署脚本（One-Click Install & Deploy）
+# ═══════════════════════════════════════════════════════════════════
+#  NetSentry 一键安装部署脚本
+#  NetSentry One-Click Install & Deploy Script
+# ═══════════════════════════════════════════════════════════════════
 #
-# 在一台全新 Linux 主机上执行此脚本即可完成全部依赖安装、编译和部署：
+#  功能概述:
+#    在一台全新 Linux 主机上执行此脚本，即可完成全部依赖安装、编译和部署。
+#    脚本是幂等的，可以安全地重复执行。
 #
-#   1.  检测 OS (Ubuntu/Debian | RHEL/CentOS/Fedora/Alibaba | Arch)
-#   2.  安装系统级构建依赖 (gcc, pkg-config, libpcap, cmake, fftw3 等)
-#   3.  安装/升级 Go >= 1.24.1
-#   4.  安装/升级 Rust (stable)
-#   5.  安装/升级 Node.js >= 18 LTS
-#   6.  (可选) 从源码构建 nDPI 4.12 (深度协议识别)
-#   7.  (可选) 安装 ClickHouse + 建库建表 (持久化)
-#   8.  (可选) 构建 PcapPlusPlus (flow-feature extractor 依赖)
-#   9.  (可选) 构建 Zeek (离线 PCAP 协议分析引擎)
-#   10. (可选) 构建 Suricata (实时 IDS 签名检测引擎, 含 cbindgen)
-#   11. 编译 NetSentry 全部组件 + 创建 systemd 服务:
-#         - capture   (Rust, AF_PACKET v3 + nDPI 4.12)
-#         - agent     (Go, L7 解析 + 告警 + ClickHouse)
-#         - watchdog  (Go, 进程存活监控 + 自动重启)
-#         - flowfeat  (C++, lzprobe 流特征抽取) [可选]
-#         - dashboard (Vue3 + Vite + Chart.js + ECharts)
+# ─── 安装流程 (11 步) ───────────────────────────────────────────
 #
-#   AI 大模型 (LLM): 安装后需手动在 Dashboard 中连接 DeepShield Server。
-#         进入「AI Bit」→ 系统维护 → 大模型设置 → 填写 API-KEY → 连接
+#   步骤 │ 内容                │ 耗时   │ 可跳过
+#   ─────┼─────────────────────┼────────┼─────────────────
+#    1   │ 检测 OS 发行版       │ <1s    │ ─
+#    2   │ 系统构建依赖         │ 1-3min │ ─
+#    3   │ Go >= 1.24.1         │ <1min  │ ─
+#    4   │ Rust (stable)        │ 1-2min │ ─
+#    5   │ Node.js >= 18 LTS    │ <1min  │ ─
+#    6   │ nDPI 4.12 协议识别   │ 2-5min │ --skip-ndpi
+#    7   │ ClickHouse 存储      │ 1-3min │ --skip-clickhouse
+#    8   │ PcapPlusPlus 流特征  │ 1-3min │ ─ (自动跳过)
+#    9   │ Zeek 深度分析        │ 10-30m │ --skip-zeek
+#   10   │ Suricata IDS         │ 10-30m │ --skip-suricata
+#   11   │ 编译 + 部署 systemd  │ 2-5min │ ─
 #
-# Usage:
-#   sudo bash install.sh                  # 一键全量安装+部署
-#   sudo bash install.sh --yes            # 非交互模式，自动确认
-#   sudo bash install.sh --cn             # 强制使用国内镜像 (自动检测)
-#   sudo bash install.sh --yes --cn       # 国内服务器推荐
-#   sudo bash install.sh --skip-clickhouse # 不装 ClickHouse
-#   sudo bash install.sh --skip-ndpi      # 不装 nDPI (capture 无协议识别)
-#   sudo bash install.sh --check          # 仅检测环境，不安装
+# ─── 用法 ───────────────────────────────────────────────────────
 #
-# Tested on:
+#   sudo bash install.sh                   # 一键全量安装 + 部署
+#   sudo bash install.sh --yes             # 非交互模式，自动确认所有提示
+#   sudo bash install.sh --cn              # 强制使用国内镜像 (Go/Rust/npm/GitHub)
+#   sudo bash install.sh --yes --cn        # 国内服务器推荐组合
+#   sudo bash install.sh --check           # 仅检测环境，不执行安装
+#
+# ─── 命令行参数 ─────────────────────────────────────────────────
+#
+#   --yes, -y            非交互模式，跳过所有确认提示
+#   --cn                 强制使用国内镜像 (未指定时自动检测网络)
+#                          Go:     golang.google.cn
+#                          Rust:   rsproxy.cn
+#                          npm:    npmmirror.com
+#                          GitHub: ghfast.top / ghproxy.net
+#   --skip-clickhouse    不安装 ClickHouse (agent 降级为 Noop store)
+#   --skip-ndpi          不安装 nDPI (capture 无深度协议识别能力)
+#   --skip-zeek          不安装 Zeek (禁用离线深度分析)
+#   --skip-suricata      不安装 Suricata (禁用 IDS 签名检测)
+#   --check              仅检测环境，打印依赖状态，不执行安装
+#   -h, --help           显示帮助信息
+#
+# ─── 支持的操作系统 ─────────────────────────────────────────────
+#
 #   - Ubuntu 22.04 / 24.04
 #   - Debian 12
-#   - RHEL/CentOS Stream 9, Alibaba Cloud Linux 3
+#   - RHEL / CentOS Stream 9
+#   - Alibaba Cloud Linux 3 / AlmaLinux / Rocky Linux
+#   - Arch Linux
 #
-# Safe to re-run: every step is idempotent.
+# ─── 安装后配置 ─────────────────────────────────────────────────
+#
+#   1. 编辑配置文件 (每个字段都有详细注释):
+#        vi config/config.yaml
+#
+#   2. (可选) 硬件自动调优:
+#        sudo bash auto-tune.sh
+#
+#   3. AI 大模型连接:
+#        安装后默认未连接 DeepShield Server。
+#        打开 Dashboard → 系统维护 → 大模型设置
+#        → 填写 Server 地址和 API-KEY → 点击「连接」
+#
+#   4. 服务管理:
+#        systemctl status netsentry       # 查看状态
+#        systemctl restart netsentry      # 重启
+#        systemctl stop netsentry         # 停止
+#        journalctl -u netsentry -f       # 实时日志
+#
+# ─── 安装日志 ───────────────────────────────────────────────────
+#
+#   所有构建日志保存在 .install-logs/ 目录下，便于排查问题
+#
+# ═══════════════════════════════════════════════════════════════════
 
 set -euo pipefail
 
-# ─── globals ──────────────────────────────────────────────────────────────
+# ─── 全局变量与版本约束 ──────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG_DIR="${NETSENTRY_LOG_DIR:-$SCRIPT_DIR/.install-logs}"
 mkdir -p "$LOG_DIR"
 
-# Required versions (bumped together — keep in sync with INSTALL.md).
+# 最低版本要求 — 与 INSTALL.md 保持同步
+# 修改版本号时请同步更新以下常量和文档
 GO_MIN_VERSION="1.24.1"
 GO_INSTALL_VERSION="1.24.1"
 NODE_MIN_MAJOR="18"
 NDPI_MIN_VERSION="4.10"
 
-# Flags.
-SKIP_CLICKHOUSE=0
-SKIP_NDPI=0
-SKIP_ZEEK=0
-SKIP_SURICATA=0
-ASSUME_YES=0
-CHECK_ONLY=0
-USE_CN_MIRROR=0
+# 命令行标志 — 用户可通过参数覆盖
+SKIP_CLICKHOUSE=0     # --skip-clickhouse: 不安装 ClickHouse
+SKIP_NDPI=0           # --skip-ndpi:       不安装 nDPI
+SKIP_ZEEK=0           # --skip-zeek:       不安装 Zeek
+SKIP_SURICATA=0       # --skip-suricata:   不安装 Suricata
+ASSUME_YES=0          # --yes:             非交互模式
+CHECK_ONLY=0          # --check:           仅检测环境
+USE_CN_MIRROR=0       # --cn:              强制国内镜像
 
 for arg in "$@"; do
     case "$arg" in
@@ -77,7 +119,7 @@ for arg in "$@"; do
     esac
 done
 
-# Auto-detect China network if --cn not explicitly set.
+# 自动检测网络环境：如果 go.dev 不可达，自动启用国内镜像
 if [ "$USE_CN_MIRROR" = "0" ]; then
     if curl -sS --connect-timeout 3 https://go.dev >/dev/null 2>&1; then
         : # international network reachable
@@ -87,7 +129,7 @@ if [ "$USE_CN_MIRROR" = "0" ]; then
     fi
 fi
 
-# ─── pretty output ────────────────────────────────────────────────────────
+# ─── 美化输出函数 ────────────────────────────────────────────────────────
 BOLD=$'\033[1m'; CYAN=$'\033[36m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RED=$'\033[31m'; DIM=$'\033[2m'; RESET=$'\033[0m'
 say()    { printf '%s%s%s\n' "$CYAN$BOLD" "$*" "$RESET" >&2; }
 info()   { printf '%s  %s%s\n' "$DIM" "$*" "$RESET" >&2; }
@@ -115,13 +157,15 @@ run_logged() {
     fi
 }
 
-# ─── must be root ─────────────────────────────────────────────────────────
+# ─── 权限检查 ─────────────────────────────────────────────────────────────
+# 安装系统包和服务需要 root 权限，--check 模式不需要
 if [ "$EUID" -ne 0 ] && [ "$CHECK_ONLY" = "0" ]; then
     fail "Please run with sudo / as root (need to install system packages)."
     exit 1
 fi
 
-# ─── detect OS ────────────────────────────────────────────────────────────
+# ─── 步骤 1: 检测操作系统 ────────────────────────────────────────────────
+# 通过 /etc/os-release 识别发行版，确定包管理器 (apt/dnf/pacman)
 step "1/11  Detecting OS"
 if [ ! -r /etc/os-release ]; then
     fail "/etc/os-release missing — unsupported OS"
@@ -151,7 +195,7 @@ case "$OS_ID $OS_LIKE" in
 esac
 ok "Package manager: $PKG"
 
-# ─── pin install paths ────────────────────────────────────────────────────
+# ─── 安装路径常量 ────────────────────────────────────────────────────────
 GO_PREFIX="/usr/local/go"
 CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 NDPI_SRC="/usr/local/src/nDPI"
@@ -187,7 +231,9 @@ gh_url() {
     fi
 }
 
-# ─── 2.  OS-level build deps ──────────────────────────────────────────────
+# ─── 步骤 2: 系统级构建依赖 ──────────────────────────────────────────────
+# 安装编译工具链 (gcc, cmake), 抓包库 (libpcap), 加密库 (openssl) 等
+# 国内服务器会自动切换 APT 镜像为 mirrors.aliyun.com
 step "2/11  System build dependencies"
 
 declare -a APT_PKGS=(
@@ -243,7 +289,10 @@ else
     ok "System packages installed"
 fi
 
-# ─── 3.  Go toolchain ─────────────────────────────────────────────────────
+# ─── 步骤 3: Go 工具链 ───────────────────────────────────────────────────
+# Agent 和 Watchdog 用 Go 编写，需要 go >= 1.24.1
+# 安装到 /usr/local/go，并配置 PATH
+# 国内镜像: GOPROXY=goproxy.cn
 step "3/11  Go toolchain (>= $GO_MIN_VERSION)"
 
 need_go=1
@@ -292,7 +341,10 @@ EOF
     ok "Go $($GO_PREFIX/bin/go version | awk '{print $3}') installed at $GO_PREFIX"
 fi
 
-# ─── 4.  Rust toolchain ───────────────────────────────────────────────────
+# ─── 步骤 4: Rust 工具链 ─────────────────────────────────────────────────
+# Capture 引擎用 Rust 编写，需要 stable 版本
+# 通过 rustup 安装，minimal profile
+# 国内镜像: rsproxy.cn + 清华 crates 镜像
 step "4/11  Rust toolchain (stable)"
 
 if command -v cargo >/dev/null 2>&1; then
@@ -335,7 +387,10 @@ CARGOEOF
     fi
 fi
 
-# ─── 5.  Node.js + npm ────────────────────────────────────────────────────
+# ─── 步骤 5: Node.js ─────────────────────────────────────────────────────
+# Dashboard 前端用 Vue 3 + Vite 构建，需要 Node.js >= 18
+# 国内优先用 npmmirror 二进制镜像，回退 NodeSource
+# npm registry: npmmirror.com
 step "5/11  Node.js (>= $NODE_MIN_MAJOR LTS)"
 
 need_node=1
@@ -407,7 +462,10 @@ if [ "$USE_CN_MIRROR" = "1" ] && command -v go >/dev/null 2>&1; then
     go env -w GONOSUMDB="*" 2>/dev/null || true
 fi
 
-# ─── 6.  nDPI (optional, but strongly recommended) ────────────────────────
+# ─── 步骤 6: nDPI 深度协议识别 ───────────────────────────────────────────
+# nDPI 支持 300+ 应用协议识别 (HTTP/TLS/SSH/DNS/...)
+# 优先使用 tool/nDPI 目录下的内置源码，无需网络
+# 跳过: --skip-ndpi (强烈不推荐，capture 将无协议识别能力)
 step "6/11  nDPI (>= $NDPI_MIN_VERSION)"
 
 if [ "$SKIP_NDPI" = "1" ]; then
@@ -454,7 +512,10 @@ else
     fi
 fi
 
-# ─── 7.  ClickHouse (optional) ────────────────────────────────────────────
+# ─── 步骤 7: ClickHouse 存储 ───────────────────────────────────────────────
+# ClickHouse 列式数据库，用于持久化流量数据
+# 自动安装 server + client，并应用 schema (CREATE TABLE IF NOT EXISTS)
+# 跳过: --skip-clickhouse (agent 降级为 Noop store，仅看实时数据)
 step "7/11  ClickHouse server + client + schema (optional)"
 
 if [ "$SKIP_CLICKHOUSE" = "1" ]; then
@@ -532,7 +593,9 @@ EOF
     fi
 fi
 
-# ─── 8.  PcapPlusPlus (for flow-feature extractor) ───────────────────────
+# ─── 步骤 8: PcapPlusPlus ────────────────────────────────────────────────
+# FlowFeat 流特征提取器的 C++ 依赖
+# 安装到 /usr/local，找不到时自动跳过 (flowfeat 为可选组件)────
 PCAPPP_SRC="/usr/local/src/PcapPlusPlus"
 step "8/11  PcapPlusPlus (for flow-feature extractor)"
 
@@ -574,7 +637,9 @@ elif [ "$need_pcappp" = "1" ]; then
     info "(check-only) PcapPlusPlus missing — would build from source"
 fi
 
-# ─── 9.  Zeek (from source) ──────────────────────────────────────────────
+# ─── 步骤 9: Zeek 深度协议分析 ──────────────────────────────────────────
+# Zeek (前 Bro) 离线深度协议解析，从源码编译安装到 /opt/zeek
+# 编译耗时 10-30 分钟，跳过: --skip-zeek
 step "9/11  Zeek (deep protocol analysis engine)"
 
 if [ "$SKIP_ZEEK" = "1" ]; then
@@ -618,7 +683,10 @@ else
     fi
 fi
 
-# ─── 10. Suricata (from source) ───────────────────────────────────────────
+# ─── 步骤 10: Suricata IDS 签名检测 ──────────────────────────────────────
+# 从源码编译安装到 /opt/suricata，包含 cbindgen (Rust C 绑定生成器)
+# 支持 ET Open 规则 + 自定义规则
+# 编译耗时 10-30 分钟，跳过: --skip-suricata
 step "10/11  Suricata IDS (signature-based detection engine)"
 
 if [ "$SKIP_SURICATA" = "1" ]; then
@@ -672,7 +740,10 @@ else
     fi
 fi
 
-# ─── 11. BUILD + DEPLOY ──────────────────────────────────────────────────
+# ─── 步骤 11: 编译与部署 ────────────────────────────────────────────────
+# 编译全部 NetSentry 组件 + 创建 systemd 服务
+# 组件编译顺序: capture(Rust) → agent(Go) → watchdog(Go) → flowfeat(C++) → dashboard(Vue3)
+# 部署为 systemd 服务: netsentry.service (开机自启 + 失败重启)
 step "11/11  Build & Deploy NetSentry"
 
 if [ "$CHECK_ONLY" = "1" ]; then
@@ -798,7 +869,8 @@ UNITEOF
     fi
 fi
 
-# ─── Documentation (optional) ─────────────────────────────────────────────
+# ─── 文档站构建 (可选) ──────────────────────────────────────────────────
+# 使用 MkDocs + Material 主题构建离线文档
 if command -v pip3 >/dev/null 2>&1; then
     say "▶ Building documentation site..."
     pip3 install -q mkdocs mkdocs-material pymdown-extensions 2>/dev/null || true
@@ -807,7 +879,7 @@ if command -v pip3 >/dev/null 2>&1; then
     fi
 fi
 
-# ─── DONE ─────────────────────────────────────────────────────────────────
+# ─── 安装完成 ─────────────────────────────────────────────────────────────
 step "Install & Deploy complete"
 
 cat <<EOF

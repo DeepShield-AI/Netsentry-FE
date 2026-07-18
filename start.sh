@@ -1,26 +1,71 @@
 #!/usr/bin/env bash
-# NetSentry 网络智能哨兵 — 系统唯一启动脚本
+# ═══════════════════════════════════════════════════════════════════
+#  NetSentry 网络智能哨兵 — 系统唯一启动脚本
+#  NetSentry Network Security Probe — Master Launch Script
+# ═══════════════════════════════════════════════════════════════════
 #
-# 读取统一配置文件 config/config.yaml（Single Source of Truth），
-# 编译并启动整套探针：
-#   capture (Rust) + agent (Go) + watchdog (Go) + dashboard (Vue 3)
+#  功能概述:
+#    读取统一配置文件 config/config.yaml（Single Source of Truth），
+#    编译并启动整套探针系统：
 #
-# 集成引擎：nDPI 协议识别 / Zeek 深度分析 / Suricata IDS / FlowFeat 流特征
-# 协议审计：DNS / HTTP / TLS / ICMP / SSH / Syslog / NetBIOS
-# 智能分析：因果链推理 R1-R8 / 异常检测 / 威胁情报 / ML 推理
+#    ┌─────────────────────────────────────────────────────────────┐
+#    │ 组件         │ 语言   │ 职责                               │
+#    ├─────────────────────────────────────────────────────────────┤
+#    │ capture      │ Rust   │ 高性能抓包 (AF_PACKET/XDP/PCAP)    │
+#    │ agent        │ Go     │ L7 解析 + 告警 + API + AI 分析     │
+#    │ watchdog     │ Go     │ 进程守护 + 健康检查 + 自动重启     │
+#    │ dashboard    │ Vue 3  │ Web 管理界面                       │
+#    └─────────────────────────────────────────────────────────────┘
 #
-# 用法：
-#   sudo bash start.sh                       # 读取 config/config.yaml
-#   sudo bash start.sh --iface ens33         # 临时覆盖网卡
-#   sudo bash start.sh --listen :8080        # 临时覆盖监听地址
-#   sudo bash start.sh --no-clickhouse       # 强制不持久化
-#   sudo bash start.sh --auto-tune           # 检测硬件, 自动计算最优参数写入配置
-#   CONFIG=/path/to/custom.yaml sudo -E bash start.sh   # 指定配置文件
+#    集成引擎：
+#      - nDPI           深度协议识别 (300+ 协议)
+#      - Suricata       IDS 签名检测 (ET Open / 自定义规则)
+#      - Zeek           离线深度协议分析
+#      - FlowFeat       ML 流特征提取
 #
-# 前置:
-#   - root（CAP_NET_RAW + CAP_NET_ADMIN）
-#   - 配置里的网卡存在并 UP
-#   - ClickHouse 不可用时自动降级到 Noop store
+#    协议审计：DNS / HTTP / TLS / ICMP / SSH / Syslog / NetBIOS
+#    智能分析：因果链推理 R1-R8 / 异常检测 / 威胁情报 / AI 对话
+#
+# ─── 用法 ───────────────────────────────────────────────────────
+#
+#   sudo bash start.sh                        # 使用默认配置启动
+#   sudo bash start.sh --iface ens33          # 临时覆盖抓包网卡
+#   sudo bash start.sh --listen :8080         # 临时覆盖 API 端口
+#   sudo bash start.sh --no-clickhouse        # 不使用 ClickHouse 持久化
+#   sudo bash start.sh --auto-tune            # 自动检测硬件并优化配置
+#   sudo bash start.sh -h                     # 显示帮助信息
+#
+#   # 指定自定义配置文件:
+#   CONFIG=/path/to/custom.yaml sudo -E bash start.sh
+#
+# ─── 命令行参数 ─────────────────────────────────────────────────
+#
+#   --iface <name>       覆盖抓包网卡（不修改配置文件）
+#   --listen <addr>      覆盖 API 监听地址，格式: [IP]:端口
+#   --no-clickhouse      禁用 ClickHouse，agent 降级到 Noop store
+#   --auto-tune          执行硬件自动调优后重新加载配置
+#   -h, --help           显示帮助信息
+#
+# ─── 前置条件 ───────────────────────────────────────────────────
+#
+#   1. root 权限（需要 CAP_NET_RAW + CAP_NET_ADMIN）
+#   2. 配置文件中指定的网卡存在并处于 UP 状态
+#   3. ClickHouse 不可用时自动降级到 Noop store（仅实时数据）
+#   4. 工具链: Go >= 1.24, Rust (stable), Node.js >= 18
+#      → 使用 install.sh 一键安装所有依赖
+#
+# ─── 文件结构 ───────────────────────────────────────────────────
+#
+#   config/config.yaml        统一配置文件（所有参数集中管理）
+#   .run/agent                编译产物 — agent 二进制
+#   .run/watchdog             编译产物 — watchdog 二进制
+#   probe/capture/target/     编译产物 — capture 二进制
+#   probe/dashboard/dist/     编译产物 — 前端静态文件
+#   log/<date>/               按天归档的运行日志
+#   /tmp/netsentry-capture.toml  运行时生成的 capture 配置
+#   /tmp/netsentry-restart    配置变更重启哨兵文件
+#
+# ═══════════════════════════════════════════════════════════════════
 
 set -euo pipefail
 
@@ -35,6 +80,10 @@ REPO_ROOT="$SCRIPT_DIR"
 PROBE_DIR="$REPO_ROOT/probe"
 
 # ─── 统一配置文件 ─────────────────────────────────────────────────────────
+# 配置文件路径优先级:
+#   1. 环境变量 CONFIG=<path>  (最高优先级)
+#   2. 默认路径 config/config.yaml
+# 所有参数含义详见 config/config.yaml 中的注释
 CONFIG="${CONFIG:-$REPO_ROOT/config/config.yaml}"
 if [ ! -f "$CONFIG" ]; then
     echo "ERR: 配置文件不存在: $CONFIG" >&2
@@ -44,7 +93,9 @@ fi
 echo "▶ 读取统一配置: $CONFIG"
 
 # ─── YAML 读取工具 ────────────────────────────────────────────────────────
-# 取 YAML 标量值（支持嵌套 key 用 grep 正则定位）
+# 纯 bash/awk 实现的 YAML 解析器，无需安装 yq 等外部工具
+# _yaml_get:         通过正则匹配取值（简单场景）
+# _yaml_section_get: 指定 section + key 精确取值（避免跨 section 重名冲突）
 _yaml_get() {  # <file> <anchored-regex>
     local v
     v="$(grep -E "$2" "$1" 2>/dev/null | head -1)" || true
@@ -64,6 +115,8 @@ _yaml_section_get() {  # <file> <section> <key>
 }
 
 # ─── 1. 从统一配置读取所有参数 ────────────────────────────────────────────
+# 以下变量名与 config.yaml 中的字段一一对应
+# 参数含义及可选值详见 config/config.yaml 中的注释
 IFACE="$(_yaml_section_get "$CONFIG" network iface)"
 LISTEN="$(_yaml_section_get "$CONFIG" network agent_listen)"
 WATCHDOG_LISTEN="$(_yaml_section_get "$CONFIG" network watchdog_listen)"
@@ -107,6 +160,8 @@ else
 fi
 
 # ─── 2. 命令行临时覆盖 ──────────────────────────────────────────────────
+# 命令行参数仅影响本次运行，不修改配置文件
+# 优先级: 命令行 > config.yaml > 内置默认值
 while [ $# -gt 0 ]; do
     case "$1" in
         --listen)        LISTEN="$2"; shift 2 ;;
@@ -160,6 +215,8 @@ if [ "$PCAP_ENABLED" = "true" ]; then
 fi
 
 # ─── 进程清理 ──────────────────────────────────────────────────────────
+# 确保同一时刻只有一个 NetSentry 实例运行
+# 退出时自动清理: 停止子进程 + 摘除 XDP 程序 + 释放网卡资源
 CAPTURE_PID=""
 AGENT_PID=""
 WATCHDOG_PID=""
@@ -223,6 +280,10 @@ if [ -n "$_PORT" ]; then
 fi
 
 # ─── 构建 ──────────────────────────────────────────────────────────────
+# 增量构建策略:
+#   - capture: 已存在二进制则跳过 Rust 编译 (耗时最长)
+#   - agent/watchdog: 每次重新编译 (Go 编译很快)
+#   - dashboard: 已有 dist/ 则跳过 (npm build 耗时)
 echo "▶ 构建 capture (Rust release, ndpi)..."
 if [ -x "$CAPTURE_BIN" ]; then
     echo "  ↳ capture binary already exists at $CAPTURE_BIN — skipping Rust build"
@@ -284,6 +345,9 @@ else
 fi
 
 # ─── capture 配置（从统一配置生成 TOML）──────────────────────────────────
+# Capture 引擎使用 TOML 格式配置文件
+# 此处从统一 config.yaml 中提取参数，动态生成 /tmp/netsentry-capture.toml
+# 所有参数含义详见 config/config.yaml 中 capture: 段的注释
 echo "▶ 生成 capture 配置 (iface=$IFACE)..."
 RING_CAP="$(_yaml_section_get "$CONFIG" ipc ring_capacity)"
 RING_SLOT="$(_yaml_section_get "$CONFIG" ipc ring_slot_size)"
@@ -457,6 +521,13 @@ if ! kill -0 "$CAPTURE_PID" 2>/dev/null; then
 fi
 
 # ─── 启动 agent ────────────────────────────────────────────────────────
+# Agent 是核心组件，负责:
+#   - 从 IPC 共享内存消费 capture 推送的数据包
+#   - L7 协议解析 (DNS/HTTP/TLS/SSH/...)
+#   - 安全告警生成与去重
+#   - ClickHouse 持久化写入
+#   - HTTP API 服务 (Dashboard/AI Chat/告警查询)
+#   - AI Bit 智能分析助手 (工具调用 + 流式回答)
 # agent 读取统一配置文件获取全部超参数。
 AGENT_ARGS=(--config "$CONFIG" --listen "$LISTEN" --shm-dir "$SHM_DIR" --iface "$IFACE" --pcap-dir "$PCAP_DIR" --capture-mode "$CAPTURE_MODE")
 if [ "$CH_AVAILABLE" != "1" ]; then
@@ -494,6 +565,9 @@ if ! kill -0 "$AGENT_PID" 2>/dev/null; then
 fi
 
 # ─── 启动 watchdog ─────────────────────────────────────────────────────
+# Watchdog 守护进程，监控 agent/capture/clickhouse 的健康状态
+# 异常退出时自动重启，并可通过 Webhook 发送告警通知
+# 配置详见 config.yaml 中 watchdog: 段
 WATCHDOG_LOG="$LOG_TODAY/watchdog-${LOG_TS}.log"
 echo "▶ 启动 watchdog --config $CONFIG --listen $WATCHDOG_LISTEN"
 "$RUN_DIR/watchdog" --config "$CONFIG" --listen "$WATCHDOG_LISTEN" >"$WATCHDOG_LOG" 2>&1 &
@@ -558,6 +632,10 @@ echo "  Ctrl-C 停止全部进程。"
 echo "═══════════════════════════════════════════════════════════════════"
 
 # ─── 监督主循环 ─────────────────────────────────────────────────────────
+# start.sh 本身也作为顶层 supervisor 运行:
+#   - 每 2 秒检查 capture / agent 进程是否存活
+#   - 发现哨兵文件 /tmp/netsentry-restart → 配置变更重启（exec 自身）
+#   - 进程异常退出 → 打印错误日志并退出（由 systemd 或手动处理）
 RESTART_SENTINEL="/tmp/netsentry-restart"
 while true; do
     DEAD=""
