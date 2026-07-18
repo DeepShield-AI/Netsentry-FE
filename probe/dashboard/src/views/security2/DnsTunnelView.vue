@@ -300,5 +300,6 @@ onMounted(() => { loadDnsTunnel() })
 .dt-type-bar-wrap { display:inline-block; width:80px; height:6px; background:#f0f2f5; border-radius:3px; overflow:hidden; vertical-align:middle; }
 .dt-type-bar { display:block; height:100%; background:linear-gradient(90deg,#5470c6,#409eff); }
 .dt-rs-table th, .dt-rs-table td { font-size:12px; }
-.dt-trend-chart { width:100%; height:220px; }
+.tid-chart-body { overflow:hidden; }
+.dt-trend-chart { width:100%; height:200px; min-height:0; }
 </style>
