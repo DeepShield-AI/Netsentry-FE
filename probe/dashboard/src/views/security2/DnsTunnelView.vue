@@ -32,7 +32,7 @@
           <div class="dt-scroll">
             <section class="tid-chart-panel">
               <div class="tid-chart-head"><h3 class="tid-mini-title">访问趋势</h3><div class="tio-range-btns"><button type="button" class="tio-range-btn active" disabled>最近三天</button><button type="button" class="tio-range-btn" disabled>最近一月</button></div></div>
-              <div class="tid-chart-body"><v-chart class="dt-trend-chart" :option="trendChartOption" autoresize /></div>
+              <div class="dt-chart-wrap"><v-chart class="dt-trend-chart" :option="trendChartOption" autoresize /></div>
               <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>{{ trendMax }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>{{ trendMin }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>{{ trendAvg }}</strong></span></div>
             </section>
             <div class="tid-bottom-grid">
@@ -98,32 +98,40 @@
       <div class="nv-tab-panel" :class="{ active: activeTab === 'history-sessions' }">
         <div class="tdh-filters">
           <div class="tdh-filter-row">
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">MAC</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">源IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">源端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">目标IP</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="任意IP" disabled /></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">目标端口</span><input class="ou-toolbar-input tdh-filter-input" type="text" placeholder="80 / 8000-8080" disabled /></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">传输协议</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
-          </div>
-          <div class="tdh-filter-row">
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">疑似度</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">解析类型</span><select class="ou-toolbar-select" disabled><option>任意</option></select></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">用户名称</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
-            <label class="tdh-filter-field"><span class="ou-toolbar-label">请求域名</span><input class="ou-toolbar-input tdh-filter-input" type="text" disabled /></label>
-          </div>
-          <div class="tdh-filter-row">
-            <label class="tdh-filter-field tdh-filter-time"><span class="ou-toolbar-label">时间范围</span><input class="ou-toolbar-input tdh-time-range" type="text" value="2026-06-13 23:00:01 - 2026-06-13 23:15:01" disabled /></label>
-            <button type="button" class="ou-search-btn" disabled>搜索</button>
-            <button type="button" class="secondary td-reset-btn" disabled>重置</button>
-            <button type="button" class="link-btn tid-export-btn" disabled>⬇ 导出</button>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">域名</span><input class="ou-toolbar-input tdh-filter-input" v-model="histFilter.domain" type="text" placeholder="模糊搜索" @keyup.enter="loadHistorySessions" /></label>
+            <label class="tdh-filter-field"><span class="ou-toolbar-label">每页</span><select class="ou-toolbar-select" v-model="histFilter.limit"><option value="50">50</option><option value="100">100</option><option value="200">200</option></select></label>
+            <button type="button" class="ou-search-btn" @click="loadHistorySessions">搜索</button>
+            <button type="button" class="secondary td-reset-btn" @click="histFilter.domain=''; histPage=0; loadHistorySessions()">重置</button>
           </div>
         </div>
-        <div class="tdh-table-bar"><button type="button" class="td-icon-btn" disabled>☰</button></div>
-        <div class="ou-table-wrap">
-          <table class="ou-table">
-            <thead><tr><th class="col-idx">序号</th><th class="col-time">请求时间</th><th class="col-mac">MAC</th><th class="col-user">用户名称</th><th class="col-endpoint">源IP</th><th class="col-endpoint">目标IP</th><th class="col-geo">目标地理位置</th><th class="col-proto">传输协议</th><th class="col-resolve">解析类型</th><th class="col-suspect">疑似度</th><th class="col-domain">请求域名</th><th class="col-actions">操作</th></tr></thead>
-            <tbody><tr><td colspan="12" class="ou-empty">无数据</td></tr></tbody>
+        <div class="ou-table-wrap dt-hist-table-wrap">
+          <table class="ou-table dt-hist-table">
+            <thead><tr><th class="col-idx">序号</th><th class="col-time">请求时间</th><th class="col-endpoint">源IP</th><th class="col-endpoint">目标IP:端口</th><th class="col-resolve">查询类型</th><th class="col-domain">请求域名</th><th class="col-resolve">响应码</th><th class="col-domain">解析结果</th><th class="col-resolve">超时</th></tr></thead>
+            <tbody>
+              <template v-if="histRows.length">
+                <tr v-for="(r, i) in histRows" :key="i">
+                  <td class="col-idx">{{ histPage * Number(histFilter.limit) + i + 1 }}</td>
+                  <td class="col-time">{{ r.time }}</td>
+                  <td class="col-endpoint">{{ r.clientIp }}</td>
+                  <td class="col-endpoint">{{ r.serverIp }}:{{ r.serverPort }}</td>
+                  <td class="col-resolve">{{ r.queryType }}</td>
+                  <td class="col-domain"><span class="dt-ellipsis tid-link">{{ r.domain }}</span></td>
+                  <td class="col-resolve">{{ r.rcode }}</td>
+                  <td class="col-domain"><span class="dt-ellipsis">{{ r.answers }}</span></td>
+                  <td class="col-resolve">{{ r.timeout ? '是' : '' }}</td>
+                </tr>
+              </template>
+              <tr v-else><td colspan="9" class="ou-empty">{{ histLoading ? '加载中...' : '无数据' }}</td></tr>
+            </tbody>
           </table>
+        </div>
+        <div class="ou-footer">
+          <div class="ou-footer-left"><div class="ou-pager">
+            <button type="button" class="ou-page-btn" :disabled="histPage===0" @click="histPage--;loadHistorySessions()">‹</button>
+            <span class="ou-page-info">第 {{ histPage + 1 }} 页</span>
+            <button type="button" class="ou-page-btn" :disabled="(histPage+1)*Number(histFilter.limit) >= histTotal" @click="histPage++;loadHistorySessions()">›</button>
+          </div></div>
+          <div class="ou-footer-right"><span>共 {{ histTotal.toLocaleString() }} 条</span></div>
         </div>
       </div>
 
@@ -154,7 +162,7 @@
           <div class="dt-scroll">
             <section class="tid-chart-panel">
               <div class="tid-chart-head"><div class="tid-legend"><span class="tid-legend-item"><i class="tid-legend-dot" style="background:#5470c6"></i>次数</span></div></div>
-              <div class="tid-chart-body"><v-chart class="dt-trend-chart" :option="trendChartOption" autoresize /></div>
+              <div class="dt-chart-wrap"><v-chart class="dt-trend-chart" :option="trendChartOption" autoresize /></div>
               <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>{{ trendMax }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>{{ trendMin }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>{{ trendAvg }}</strong></span></div>
             </section>
             <div class="tid-bottom-grid">
@@ -291,7 +299,36 @@ async function loadDnsTunnel() {
   } catch { /* silent */ }
 }
 
-onMounted(() => { loadDnsTunnel() })
+// ── History sessions (历史会话) ──
+const histFilter = ref({ domain: '', limit: '100' })
+const histPage = ref(0)
+const histTotal = ref(0)
+const histLoading = ref(false)
+const histRows = ref<{time:string;clientIp:string;serverIp:string;serverPort:number;queryType:string;domain:string;rcode:string;answers:string;timeout:boolean}[]>([])
+
+async function loadHistorySessions() {
+  histLoading.value = true
+  try {
+    const params = new URLSearchParams({ limit: histFilter.value.limit, offset: String(histPage.value * Number(histFilter.value.limit)) })
+    if (histFilter.value.domain) params.set('q', histFilter.value.domain)
+    const data = await fetch('/history/dns_transactions?' + params).then(r => r.json())
+    histTotal.value = data.total || 0
+    histRows.value = (data.items || []).map((i: any) => ({
+      time: i.query_ts ? new Date(i.query_ts).toLocaleString('zh-CN', { hour12: false }) : '-',
+      clientIp: i.client_ip,
+      serverIp: i.server_ip,
+      serverPort: i.server_port,
+      queryType: i.query_type || '-',
+      domain: i.domain || '-',
+      rcode: i.rcode_text || '-',
+      answers: (i.response_ips || []).join(', ') || '-',
+      timeout: !!i.timeout,
+    }))
+  } catch { histRows.value = [] }
+  histLoading.value = false
+}
+
+onMounted(() => { loadDnsTunnel(); loadHistorySessions() })
 </script>
 
 <style scoped>
@@ -300,6 +337,9 @@ onMounted(() => { loadDnsTunnel() })
 .dt-type-bar-wrap { display:inline-block; width:80px; height:6px; background:#f0f2f5; border-radius:3px; overflow:hidden; vertical-align:middle; }
 .dt-type-bar { display:block; height:100%; background:linear-gradient(90deg,#5470c6,#409eff); }
 .dt-rs-table th, .dt-rs-table td { font-size:12px; }
-.tid-chart-body { overflow:hidden; }
-.dt-trend-chart { width:100%; height:200px; min-height:0; }
+.dt-chart-wrap { position:relative; width:100%; height:210px; padding:8px 12px; box-sizing:border-box; }
+.dt-trend-chart { position:absolute; inset:0; width:100%; height:100%; }
+.dt-hist-table-wrap { flex:1; min-height:0; overflow:auto; max-height:calc(100vh - 280px); }
+.dt-hist-table th, .dt-hist-table td { font-size:12px; white-space:nowrap; }
+.ou-page-info { font-size:12px; color:#606266; padding:0 8px; }
 </style>
