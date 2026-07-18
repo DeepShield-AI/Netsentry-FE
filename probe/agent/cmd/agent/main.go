@@ -230,19 +230,19 @@ func main() {
 	uplinkManager.StartFlowAgg(context.Background())
 
 	// Create ConfigSync for hot-update from server (wired to heartbeat).
-	if cfg.DeepShield.ServerURL != "" {
+	if cfg.DeepShieldServerURL() != "" {
 		globalConfigSync = uplink.NewConfigSync(uplink.ConfigSyncConfig{
-			ServerURL:   cfg.DeepShield.ServerURL,
+			ServerURL:   cfg.DeepShieldServerURL(),
 			APIKey:      cfg.DeepShield.APIKey,
 			PollTimeout: 10 * time.Second,
 		})
 		uplinkManager.SetConfigSync(globalConfigSync)
 	}
 
-	if cfg.DeepShield.Enabled && cfg.DeepShield.ServerURL != "" {
+	if cfg.DeepShield.Enabled && cfg.DeepShieldServerURL() != "" {
 		gzip := cfg.DeepShield.Gzip
 		if err := uplinkManager.Connect(uplink.ConnectRequest{
-			ServerURL:          cfg.DeepShield.ServerURL,
+			ServerURL:          cfg.DeepShieldServerURL(),
 			APIKey:             cfg.DeepShield.APIKey,
 			OrgID:              cfg.DeepShield.OrgID,
 			BatchRows:          cfg.DeepShield.BatchRows,
@@ -265,7 +265,7 @@ func main() {
 	st = uplinkManager
 	if uplinkManager.Status().Connected {
 		slog.Info("uplink: enabled",
-			"server", cfg.DeepShield.ServerURL,
+			"server", cfg.DeepShieldServerURL(),
 			"probe_id", cfg.Agent.ProbeID)
 	} else {
 		slog.Info("uplink: disabled (connect via dashboard or config)")
@@ -421,19 +421,23 @@ func main() {
 
 	// ─── Intel IOC puller (bulk pull from server for local matching) ────────
 	var iocPuller *intel.Puller
-	if cfg.DeepShield.Enabled && cfg.DeepShield.ServerURL != "" {
+	if cfg.DeepShield.Enabled && cfg.DeepShieldServerURL() != "" {
 		pullerDataDir := "/var/lib/netsentry/intel"
 		pullerCfg := intel.PullerConfig{
-			ServerURL: cfg.DeepShield.ServerURL,
-			APIKey:    cfg.DeepShield.APIKey,
-			AgentID:   uplinkManager.Status().AgentID,
-			OrgID:     cfg.DeepShield.OrgID,
-			DataDir:   pullerDataDir,
-			Interval:  5 * time.Minute,
+			ServerURL:        cfg.DeepShieldServerURL(),
+			APIKey:           cfg.DeepShield.APIKey,
+			AgentID:          uplinkManager.Status().AgentID,
+			OrgID:            cfg.DeepShield.OrgID,
+			DataDir:          pullerDataDir,
+			Interval:         5 * time.Minute,
+			SuricataRulesDir: "/opt/suricata/var/lib/suricata/rules",
 		}
 		iocPuller = intel.NewPuller(pullerCfg, logger.With("component", "intel-puller"))
+		if chQuery != nil {
+			iocPuller.SetClickHouse(chQuery.Conn())
+		}
 		go iocPuller.Run(context.Background())
-		slog.Info("intel IOC puller enabled", "dir", pullerDataDir)
+		slog.Info("intel IOC puller enabled", "dir", pullerDataDir, "clickhouse", chQuery != nil)
 	}
 	_ = iocPuller
 
@@ -618,6 +622,14 @@ func main() {
 	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))
 	// ─── Intel enrichment hits (token-billed server lookups) ─────────────────
 	mux.HandleFunc("/intel/hits", intelHitsHandler(dispatcher.IntelEnricher()))
+	mux.HandleFunc("/intel/hit-stats", intelHitStatsHandler(chQuery))
+
+	// ─── Security Posture 2 (sec2) data APIs ─────────────────────────────────
+	mux.HandleFunc("/sec2/cert-analysis", sec2CertAnalysisHandler(chQuery))
+	mux.HandleFunc("/sec2/dns-tunnel", sec2DnsTunnelHandler(chQuery))
+	mux.HandleFunc("/sec2/passive-domain", sec2PassiveDomainHandler(chQuery))
+	mux.HandleFunc("/sec2/asset-monitor", sec2AssetMonitorHandler(chQuery))
+
 	mux.HandleFunc("/intel/puller", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if iocPuller == nil {
@@ -628,9 +640,70 @@ func main() {
 		stats["enabled"] = true
 		json.NewEncoder(w).Encode(stats)
 	})
+	mux.HandleFunc("/intel/sync-settings", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if iocPuller == nil {
+			http.Error(w, `{"error":"puller not enabled"}`, http.StatusServiceUnavailable)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			json.NewEncoder(w).Encode(iocPuller.GetSyncSettings())
+		case http.MethodPut, http.MethodPost:
+			var s intel.SyncSettings
+			if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
+				http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
+				return
+			}
+			iocPuller.SetSyncSettings(s)
+			json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		default:
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		}
+	})
+	mux.HandleFunc("/intel/sources", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if iocPuller == nil {
+			json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		json.NewEncoder(w).Encode(iocPuller.GetSources())
+	})
+	mux.HandleFunc("/intel/sync-now", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if iocPuller == nil {
+			http.Error(w, `{"error":"puller not enabled"}`, http.StatusServiceUnavailable)
+			return
+		}
+		iocPuller.SyncNow()
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "msg": "sync triggered"})
+	})
+	mux.HandleFunc("/intel/import", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		if iocPuller == nil {
+			http.Error(w, `{"error":"puller not enabled"}`, http.StatusServiceUnavailable)
+			return
+		}
+		iocType := r.URL.Query().Get("type")
+		if iocType == "" {
+			iocType = "all"
+		}
+		// Run import synchronously (the server query is fast enough for typical sizes)
+		var result intel.ImportResult
+		if iocType == "all" {
+			result = iocPuller.ImportAll(r.Context())
+		} else {
+			result = iocPuller.ImportByType(r.Context(), iocType)
+		}
+		json.NewEncoder(w).Encode(result)
+	})
 	// ─── Intel server proxy (forward /intel/server/* → DeepShield Server /api/intel/*) ──
 	mux.HandleFunc("/intel/server/", func(w http.ResponseWriter, r *http.Request) {
-		serverURL := cfg.DeepShield.ServerURL
+		serverURL := cfg.DeepShieldServerURL()
 		apiKey := cfg.DeepShield.APIKey
 		if serverURL == "" {
 			http.Error(w, `{"error":"uplink not configured"}`, http.StatusServiceUnavailable)
@@ -778,8 +851,8 @@ func main() {
 				if uplinkManager != nil {
 					endpoint = uplinkManager.LLMEndpoint()
 				}
-				if endpoint == "" && cfg.DeepShield.ServerURL != "" {
-					endpoint = strings.TrimRight(cfg.DeepShield.ServerURL, "/") + "/api/v1/agent"
+				if endpoint == "" && cfg.DeepShieldServerURL() != "" {
+					endpoint = strings.TrimRight(cfg.DeepShieldServerURL(), "/") + "/api/v1/agent"
 				}
 				if endpoint != "" {
 					return llm.Config{
@@ -850,7 +923,7 @@ func main() {
 	if globalConfigSync != nil {
 		mux.HandleFunc("/api/config/sync/status", configSyncStatusHandler(globalConfigSync))
 		mux.HandleFunc("/api/config/sync/trigger", configSyncTriggerHandler(globalConfigSync))
-		slog.Info("config sync: enabled", "server", cfg.DeepShield.ServerURL)
+		slog.Info("config sync: enabled", "server", cfg.DeepShieldServerURL())
 	}
 
 	// ─── Pull query endpoint (server queries agent's local data) ─────────
@@ -996,6 +1069,12 @@ func main() {
 			TapDevice:       cfg.Suricata.TapDevice,
 		}
 		suricataMgr = suricata.NewManager(suricataCfg, st, caches.Alerts, logger.With("component", "suricata"))
+		// After suricata-update refreshes ET Open rules, merge DeepShield rules before reload
+		if iocPuller != nil {
+			suricataMgr.PostUpdateHook = func() {
+				iocPuller.MergeRulesIntoSuricata()
+			}
+		}
 		if err := suricataMgr.Start(ctx); err != nil {
 			slog.Warn("suricata: failed to start", "err", err)
 		}

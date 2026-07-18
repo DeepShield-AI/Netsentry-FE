@@ -73,6 +73,10 @@ type Manager struct {
 	cancel   context.CancelFunc
 	restarts int
 
+	// PostUpdateHook is called after suricata-update completes but before
+	// Suricata reloads rules. Use this to merge additional rules.
+	PostUpdateHook func()
+
 	// stats (atomic)
 	alertsIngested atomic.Int64
 	alertsTotal    atomic.Int64
@@ -585,6 +589,11 @@ func (m *Manager) updateRules() {
 	}
 	m.lastRuleUpdate = time.Now()
 	m.log.Info("suricata: rules updated successfully")
+
+	// Run post-update hook (e.g. merge DeepShield rules into suricata.rules)
+	if m.PostUpdateHook != nil {
+		m.PostUpdateHook()
+	}
 
 	// Signal Suricata to reload rules (SIGUSR2)
 	m.mu.Lock()

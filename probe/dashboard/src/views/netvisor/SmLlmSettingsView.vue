@@ -14,7 +14,11 @@
           <div class="ss-form">
             <label class="ss-row">
               <span class="ss-label">服务器地址</span>
-              <input class="ss-input" type="text" v-model="form.host" placeholder="IP 或域名，例: 192.168.1.100" />
+              <span class="ss-inline">
+                <input class="ss-input" type="text" v-model="form.host" placeholder="IP 或域名，例: 192.168.1.100" />
+                <span class="ss-port-sep">:</span>
+                <input class="ss-input ss-input-port" type="number" v-model.number="form.port" placeholder="30034" min="1" max="65535" />
+              </span>
             </label>
             <label class="ss-row">
               <span class="ss-label">API-KEY</span>
@@ -85,7 +89,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '@/api/client'
 
-const form = ref({ host: '127.0.0.1', apiKey: '' })
+const form = ref({ host: '127.0.0.1', port: 30034, apiKey: '' })
 const showKey = ref(false)
 const connecting = ref(false)
 const connected = ref(false)
@@ -103,7 +107,8 @@ const canSubmit = computed(() => form.value.host.trim() !== '' && form.value.api
 const serverUrl = computed(() => {
   const h = form.value.host.trim()
   if (!h) return ''
-  return `http://${h}:30033`
+  const p = form.value.port || 30034
+  return `http://${h}:${p}`
 })
 
 const statusClass = computed(() => {
@@ -128,6 +133,7 @@ async function loadCurrentConfig() {
       try {
         const u = new URL(currentConfig.value.url)
         form.value.host = u.hostname
+        if (u.port) form.value.port = parseInt(u.port, 10)
       } catch { /* ignore */ }
       // If already connected (uplink active), auto-show connected state
       if ((currentConfig.value as any).uplink_connected) {
@@ -190,15 +196,16 @@ function startHeartbeat() {
 async function doHeartbeatOnce() {
   const t0 = performance.now()
   try {
-    const result = await api.llmTestConnection({ url: serverUrl.value, api_key: form.value.apiKey || 'ping' })
+    // Use GET /api/llm/config to check uplink status — avoids needing the real API key
+    const cfg = await api.llmGetConfig()
     const latency = Math.round(performance.now() - t0)
     const now = new Date().toLocaleTimeString()
-    if (result.success) {
+    if (cfg && (cfg as any).uplink_connected) {
       heartbeatStatus.value = '在线 (' + now + ')'
       perfLogs.value.unshift({ time: now, ok: true, latency, msg: '服务器响应正常' })
     } else {
       heartbeatStatus.value = '离线 (' + now + ')'
-      perfLogs.value.unshift({ time: now, ok: false, latency, msg: result.error || '无响应' })
+      perfLogs.value.unshift({ time: now, ok: false, latency, msg: '上行链路未连接' })
     }
   } catch (e: any) {
     const latency = Math.round(performance.now() - t0)
@@ -256,6 +263,8 @@ onUnmounted(() => { stopHeartbeat() })
 }
 .ss-input:focus { border-color: #1890ff; outline: none; }
 .ss-input-sm { width: 100px; }
+.ss-input-port { width: 90px; }
+.ss-port-sep { font-size: 16px; font-weight: 600; color: #606266; line-height: 32px; }
 .ss-select {
   height: 32px; padding: 0 8px; border: 1px solid #d9d9d9; border-radius: 4px;
   font-size: 13px; color: #303133; background: #fff;

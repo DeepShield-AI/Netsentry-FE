@@ -75,6 +75,7 @@ type registerRequest struct {
 	CtrlIP   string `json:"ctrl_ip"`
 	CtrlMac  string `json:"ctrl_mac"`
 	Type     int    `json:"type"`
+	Model    string `json:"model"`
 }
 
 type registerResponse struct {
@@ -115,6 +116,7 @@ func (h *Heartbeat) Register(ctx context.Context) error {
 		CtrlIP:   ctrlIP,
 		CtrlMac:  ctrlMac,
 		Type:     h.cfg.RegisterType,
+		Model:    "NetSentry",
 	}
 
 	body, _ := json.Marshal(req)

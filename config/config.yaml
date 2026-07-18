@@ -22,7 +22,7 @@ capture:
     block_count: 128
     block_size: 1048576
     block_timeout_ms: 10
-    capture_mode: af_xdp
+    capture_mode: af_packet
     control_socket: /var/run/netsentry/capture-ctl.sock
     fanout_id: 49374
     flow_expire_seconds: 300
@@ -41,8 +41,10 @@ capture:
         - 22
         - 53
         - 68
+        - 3002
         - 7080
         - 7090
+        - 8765
     xdp_zero_copy: true
 clickhouse:
     batch_rows: 10000
@@ -90,11 +92,12 @@ deepshield:
     gzip: true
     heartbeat_interval_s: 30
     org_id: 1
+    port: 30034
     pull:
         enabled: true
         max_rows: 100000
         max_time_range: 24h
-    server_url: http://127.0.0.1:30033
+    server: 8.130.40.199
     summary_window_s: 300
     upload_policy:
         alert_logs: none
@@ -146,12 +149,12 @@ suricata:
     bin_path: /opt/suricata/bin/suricata
     cluster_id: 99
     config_dir: /var/lib/netsentry/suricata
-    rule_path: /opt/suricata/var/lib/suricata/rules
     enabled: true
     interval_seconds: 15
     max_restarts: 5
     mode: tap
     rule_id_offset: 10000000
+    rule_path: /opt/suricata/var/lib/suricata/rules
     rule_update_hours: 24
     tap_device: nstap0
 watchdog:

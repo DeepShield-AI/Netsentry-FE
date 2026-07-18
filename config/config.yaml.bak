@@ -18,32 +18,33 @@ agent:
         tcp_min_bytes: 0
         tcp_min_packets: 3
 capture:
-    bin_path: /root/NetSentry/probe/capture/target/release/netsentry-capture
-    block_count: 64
+    bin_path: probe/capture/target/release/netsentry-capture
+    block_count: 128
     block_size: 1048576
     block_timeout_ms: 10
-    capture_mode: af_xdp
+    capture_mode: af_packet
     control_socket: /var/run/netsentry/capture-ctl.sock
     fanout_id: 49374
     flow_expire_seconds: 300
     flow_snapshot_interval_ms: 1000
     flow_table_size_per_core: 65536
     frame_size: 2048
-    ipc_backpressure_threshold: 10000
+    ipc_backpressure_threshold: 6553
     max_worker_restarts: 5
     prometheus_port: 9201
-    sample_first_n: 10
+    sample_first_n: 3
     sample_periodic_every: 100
     sample_strategy: all
     snaplen: 1500
-    workers: auto
+    workers: 8
     xdp_pass_ports:
         - 22
         - 53
         - 68
-        - 443
+        - 3002
         - 7080
         - 7090
+        - 8765
     xdp_zero_copy: true
 clickhouse:
     batch_rows: 10000
@@ -73,31 +74,41 @@ clickhouse:
             zeek_ssl: 2000000
     username: default
 dashboard:
-    dist_dir: /root/NetSentry/probe/dashboard/dist
+    dist_dir: probe/dashboard/dist
 deepshield:
-    api_key: ""
+    api_key: sk-traffic-635077b6
     batch_rows: 500
-    enabled: false
+    chat:
+        code_timeout_s: 30
+        max_output_chars: 16384
+        max_rounds: 8
+        max_sql_rows: 200
+        query_timeout_s: 15
+        sql_timeout_s: 10
+        stream_chunk_size: 80
+        tool_timeout_s: 60
+    enabled: true
     flush_interval_s: 5
     gzip: true
     heartbeat_interval_s: 30
     org_id: 1
+    port: 30034
     pull:
         enabled: true
         max_rows: 100000
         max_time_range: 24h
-    server_url: http://127.0.0.1:30033
+    server: 8.130.40.199
     summary_window_s: 300
     upload_policy:
         alert_logs: none
-        host_profiles: full
         dns_transactions: none
+        host_profiles: full
         http_transactions: none
-        tls_sessions: none
-        session_flows: none
         l2_frames: none
+        session_flows: none
+        tls_sessions: none
 flowfeat:
-    bin_path: /root/NetSentry/probe/flowfeat/netsentry-flowfeat
+    bin_path: probe/flowfeat/netsentry-flowfeat
     conn_timeout_s: 3600
     enabled: false
     fft_top_n: 10
@@ -107,34 +118,16 @@ flowfeat:
     work_dir: /var/lib/netsentry/flowfeat
 global:
     data_dir: /var/lib/netsentry
-    log_dir: /root/NetSentry/log
+    log_dir: log
     log_level: info
     probe_id: ""
     tenant_id: default
 ipc:
-    poll_idle_us: 100
+    poll_idle_us: 0
     rescan_interval_s: 5
-    ring_capacity: 65536
+    ring_capacity: 131072
     ring_slot_size: 2048
     shm_dir: /dev/shm/netsentry
-llm:
-    api_key: ""
-    code_timeout_s: 30
-    max_output_chars: 16384
-    max_rounds: 8
-    max_sql_rows: 200
-    query_timeout_s: 15
-    sql_timeout_s: 10
-    stream_chunk_size: 80
-    tool_timeout_s: 60
-    uplink_mode: false
-manager:
-    endpoint: grpc://127.0.0.1:7100
-    heartbeat_interval_s: 10
-    token: ""
-ml:
-    enabled: false
-    endpoint: grpc://127.0.0.1:7200
 network:
     agent_listen: :7080
     iface: eth0
@@ -146,29 +139,29 @@ network:
 pcap:
     dir: /var/lib/netsentry/pcap
     enabled: true
-    max_disk_mb: 4096
+    max_disk_mb: 102400
     max_extract_mb: 200
     retention_seconds: 0
     segment_mb: 256
     segment_seconds: 300
-    snaplen: 65535
+    snaplen: 1500
 suricata:
     bin_path: /opt/suricata/bin/suricata
     cluster_id: 99
     config_dir: /var/lib/netsentry/suricata
     enabled: true
-    iface: eth0
     interval_seconds: 15
     max_restarts: 5
     mode: tap
     rule_id_offset: 10000000
+    rule_path: /opt/suricata/var/lib/suricata/rules
     rule_update_hours: 24
     tap_device: nstap0
 watchdog:
     alerting:
         silence_duration_s: 60
         webhook_url: ""
-    bin_path: /root/NetSentry/probe/watchdog/.run/watchdog
+    bin_path: probe/watchdog/.run/watchdog
     check_interval_s: 5
     processes:
         agent:
@@ -198,5 +191,5 @@ zeek:
     log_format: json
     max_segments_per_tick: 5
     retain_logs_days: 7
-    scripts_dir: /root/NetSentry/tool/zeek/scripts
+    scripts_dir: tool/zeek/scripts
     work_dir: /var/lib/netsentry/zeek

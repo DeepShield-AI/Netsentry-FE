@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	yaml "go.yaml.in/yaml/v3"
@@ -125,8 +126,19 @@ func handleLLMGetConfig(w http.ResponseWriter, r *http.Request) {
 
 	// Primary: read from deepshield section
 	if dsRaw, ok := raw["deepshield"].(map[string]interface{}); ok {
-		if v, ok := dsRaw["server_url"].(string); ok && v != "" {
-			serverURL = v
+		server, _ := dsRaw["server"].(string)
+		port := 0
+		switch p := dsRaw["port"].(type) {
+		case int:
+			port = p
+		case float64:
+			port = int(p)
+		}
+		if server != "" {
+			if port <= 0 {
+				port = 30034
+			}
+			serverURL = fmt.Sprintf("http://%s:%d", server, port)
 		}
 		if v, ok := dsRaw["api_key"].(string); ok && v != "" {
 			if len(v) > 8 {
@@ -137,7 +149,7 @@ func handleLLMGetConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Legacy fallback: if deepshield has no server_url, check llm section
+	// Legacy fallback: if deepshield has no server, check llm section
 	if serverURL == "" {
 		if llmRaw, ok := raw["llm"].(map[string]interface{}); ok {
 			if v, ok := llmRaw["endpoint"].(string); ok && v != "" {
@@ -212,7 +224,21 @@ func handleLLMSaveConfig(w http.ResponseWriter, r *http.Request) {
 		dsSection = map[string]interface{}{}
 	}
 	dsSection["enabled"] = true
-	dsSection["server_url"] = req.URL // base URL e.g. http://127.0.0.1:30033
+	// Parse URL into server + port
+	parsedSave, parseErr := url.Parse(req.URL)
+	if parseErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid URL: " + parseErr.Error()})
+		return
+	}
+	dsSection["server"] = parsedSave.Hostname()
+	if p := parsedSave.Port(); p != "" {
+		if portNum, err := strconv.Atoi(p); err == nil {
+			dsSection["port"] = portNum
+		}
+	} else {
+		dsSection["port"] = 30034
+	}
+	delete(dsSection, "server_url") // remove legacy field
 	dsSection["api_key"] = req.APIKey
 	raw["deepshield"] = dsSection
 

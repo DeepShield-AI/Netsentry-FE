@@ -404,6 +404,32 @@ export const api = {
   causalChain: (txId: number, depth = 10) =>
     getJSON<CausalChain>(`/causal/chain?tx_id=${txId}&depth=${depth}`),
 
+  // ── Intel Sync API ───────────────────────────────────────────────
+  intelSyncSettings: () => getJSON<{ sync_time: string; enabled: boolean }>('/intel/sync-settings'),
+  intelSaveSyncSettings: (settings: { sync_time: string; enabled: boolean }) =>
+    getJSON<{ ok: boolean }>('/intel/sync-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(settings),
+    }),
+  intelSources: () => getJSON<Array<{ name: string; count: number; hit_count: number; sync_time: string; auto_sync: boolean }>>('/intel/sources'),
+  intelSyncNow: () =>
+    getJSON<{ ok: boolean; msg: string }>('/intel/sync-now', { method: 'POST' }),
+  intelImport: (type: string = 'ip') =>
+    getJSON<{ type: string; total: number; new_count: number; source_stats: Record<string, number>; duration: string; error?: string }>(
+      `/intel/import?type=${encodeURIComponent(type)}`, { method: 'POST' },
+    ),
+  intelPuller: () => getJSON<any>('/intel/puller'),
+  intelHitStats: (range: 'day' | 'week' | 'month' = 'day') =>
+    getJSON<{
+      disabled?: boolean
+      summary?: { total_alerts: number; last_24h: number; rule_count: number }
+      trend?: Array<{ time: string; malware_ip: number; blacklist: number; scan: number; malware: number; other: number }>
+      distribution?: Array<{ name: string; value: number }>
+      recent_hits?: Array<{ time: string; src_ip: string; dst_ip: string; proto: string; level: string; ioc: string; rule_id: number }>
+      top_users?: Array<{ ip: string; count: number; last_seen: string }>
+    }>(`/intel/hit-stats?range=${range}`),
+
   // ── AI Chat API (SSE streaming) ────────────────────────────────
   chat: (messages: { role: string; content: string }[]) =>
     getJSON<{ content: string }>('/api/chat', {

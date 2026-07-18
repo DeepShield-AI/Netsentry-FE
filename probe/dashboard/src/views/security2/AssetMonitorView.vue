@@ -317,7 +317,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import {
   Search, Plus, Upload, Download, List, Grid, Menu,
   Monitor, View, Edit, Delete, SuccessFilled, CircleCloseFilled
@@ -360,13 +360,7 @@ interface HostRow {
   avgLatency: string
 }
 
-const hosts = ref<HostRow[]>([
-  { _selected: false, name: '核心交换机-01', host: '192.168.1.1', group: '网络设备组', port: 161, inRate: '125.6 Mbps', outRate: '98.3 Mbps', inTraffic: '1.2 GB', outTraffic: '980 MB', connections: 1523, pps: 45200, failRate: '0.02%', avgLatency: '1.2 ms' },
-  { _selected: false, name: 'Web服务器-01', host: '10.0.1.10', group: '服务器组', port: 80, inRate: '56.2 Mbps', outRate: '120.8 Mbps', inTraffic: '560 MB', outTraffic: '1.5 GB', connections: 892, pps: 12800, failRate: '0.15%', avgLatency: '3.5 ms' },
-  { _selected: false, name: '数据库服务器', host: '10.0.2.20', group: '服务器组', port: 3306, inRate: '32.1 Mbps', outRate: '28.7 Mbps', inTraffic: '320 MB', outTraffic: '290 MB', connections: 456, pps: 8900, failRate: '0.05%', avgLatency: '2.1 ms' },
-  { _selected: false, name: '防火墙-主', host: '192.168.0.1', group: '安全设备组', port: 443, inRate: '200.5 Mbps', outRate: '180.2 Mbps', inTraffic: '2.1 GB', outTraffic: '1.8 GB', connections: 3200, pps: 68000, failRate: '0.01%', avgLatency: '0.8 ms' },
-  { _selected: false, name: '应用服务器-02', host: '10.0.1.12', group: '服务器组', port: 8080, inRate: '45.3 Mbps', outRate: '62.1 Mbps', inTraffic: '450 MB', outTraffic: '620 MB', connections: 678, pps: 9500, failRate: '0.08%', avgLatency: '4.2 ms' },
-])
+const hosts = ref<HostRow[]>([])
 
 const filteredHosts = computed(() => {
   let list = hosts.value
@@ -456,6 +450,47 @@ function deleteHost(idx: number) {
 function doImport() { ElMessage.info('导入功能（Mock）') }
 function doExport() { ElMessage.info('导出功能（Mock）') }
 
+function formatBytes(b: number) {
+  if (b < 1024) return b + ' B'
+  if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB'
+  if (b < 1024*1024*1024) return (b/1024/1024).toFixed(1) + ' MB'
+  return (b/1024/1024/1024).toFixed(2) + ' GB'
+}
+
+async function loadAssetData() {
+  try {
+    const data = await fetch('/sec2/asset-monitor').then(r => r.json())
+    if (data.hosts && data.hosts.length) {
+      hosts.value = data.hosts.map((h: any) => ({
+        _selected: false,
+        name: h.ip,
+        host: h.ip,
+        group: h.alert_count > 0 ? '安全设备组' : '默认组',
+        port: 0,
+        inRate: formatBytes(h.bytes_down) + '/s',
+        outRate: formatBytes(h.bytes_up) + '/s',
+        inTraffic: formatBytes(h.bytes_down),
+        outTraffic: formatBytes(h.bytes_up),
+        connections: h.flow_count,
+        pps: h.dns_queries + h.tls_sessions + h.http_requests,
+        failRate: h.alert_count > 0 ? h.alert_count + ' alerts' : '0',
+        avgLatency: h.max_dga > 0 ? 'DGA:' + h.max_dga.toFixed(2) : '-',
+      }))
+      // Also populate ops tab
+      ips.value = data.hosts.map((h: any) => ({
+        _selected: false,
+        name: h.ip,
+        ip: h.ip,
+        group: '默认组',
+        status: '在线' as const,
+        lastActive: h.last_seen,
+      }))
+    }
+  } catch { /* silent */ }
+}
+
+onMounted(() => { loadAssetData() })
+
 // ── 主机详情 ─
 const detailModalVisible = ref(false)
 const currentHost = ref<HostRow | null>(null)
@@ -479,13 +514,7 @@ interface IpRow {
   lastActive: string
 }
 
-const ips = ref<IpRow[]>([
-  { _selected: false, name: '办公PC-001', ip: '192.168.10.101', group: '默认组', status: '在线', lastActive: '2026-07-13 18:25:00' },
-  { _selected: false, name: '办公PC-002', ip: '192.168.10.102', group: '默认组', status: '在线', lastActive: '2026-07-13 18:20:00' },
-  { _selected: false, name: '打印机-01', ip: '192.168.10.200', group: '默认组', status: '离线', lastActive: '2026-07-12 17:30:00' },
-  { _selected: false, name: 'NAS存储', ip: '192.168.10.50', group: '服务器组', status: '在线', lastActive: '2026-07-13 18:28:00' },
-  { _selected: false, name: '摄像头-大厅', ip: '192.168.10.150', group: '默认组', status: '在线', lastActive: '2026-07-13 18:27:00' },
-])
+const ips = ref<IpRow[]>([])
 
 const filteredIps = computed(() => {
   let list = ips.value

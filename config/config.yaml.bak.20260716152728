@@ -1,0 +1,193 @@
+agent:
+    alert_min_severity: warning
+    alert_ttl_seconds: 60
+    cache:
+        alerts: 1024
+        dns: 2048
+        dns_tx: 2048
+        flows: 4096
+        http: 2048
+        http_tx: 2048
+        icmp: 1024
+        l2_events: 512
+        tls: 2048
+    flow_filter:
+        enabled: true
+        ignore_ports:
+            - 7890
+        tcp_min_bytes: 0
+        tcp_min_packets: 3
+capture:
+    bin_path: probe/capture/target/release/netsentry-capture
+    block_count: 64
+    block_size: 1048576
+    block_timeout_ms: 10
+    capture_mode: af_xdp
+    control_socket: /var/run/netsentry/capture-ctl.sock
+    fanout_id: 49374
+    flow_expire_seconds: 300
+    flow_snapshot_interval_ms: 3000
+    flow_table_size_per_core: 65536
+    frame_size: 2048
+    ipc_backpressure_threshold: 26214
+    max_worker_restarts: 5
+    prometheus_port: 9201
+    sample_first_n: 3
+    sample_periodic_every: 100
+    sample_strategy: all
+    snaplen: 1500
+    workers: auto
+    xdp_pass_ports:
+        - 22
+        - 53
+        - 68
+        - 443
+        - 7080
+        - 7090
+    xdp_zero_copy: true
+clickhouse:
+    batch_rows: 10000
+    database: netsentry
+    dial_timeout_s: 5
+    endpoint: tcp://127.0.0.1:9000
+    flush_conns: 4
+    flush_interval_ms: 500
+    l2_frames: false
+    password: ""
+    queue_cap: 16384
+    retention:
+        enabled: true
+        interval_seconds: 300
+        max_rows:
+            alert_logs: 1000000
+            dns_transactions: 2000000
+            flow_features: 5000000
+            http_transactions: 2000000
+            l2_frames: 2000000
+            session_flows: 5000000
+            tls_sessions: 1000000
+            zeek_conn: 5000000
+            zeek_dns: 3000000
+            zeek_files: 2000000
+            zeek_http: 3000000
+            zeek_ssl: 2000000
+    username: default
+dashboard:
+    dist_dir: probe/dashboard/dist
+deepshield:
+    api_key: sk-traffic-635077b6
+    batch_rows: 500
+    chat:
+        code_timeout_s: 30
+        max_output_chars: 16384
+        max_rounds: 8
+        max_sql_rows: 200
+        query_timeout_s: 15
+        sql_timeout_s: 10
+        stream_chunk_size: 80
+        tool_timeout_s: 60
+    enabled: true
+    flush_interval_s: 5
+    gzip: true
+    heartbeat_interval_s: 30
+    org_id: 1
+    pull:
+        enabled: true
+        max_rows: 100000
+        max_time_range: 24h
+    server_url: http://127.0.0.1:30033
+    summary_window_s: 300
+    upload_policy:
+        alert_logs: none
+        dns_transactions: none
+        host_profiles: full
+        http_transactions: none
+        l2_frames: none
+        session_flows: none
+        tls_sessions: none
+flowfeat:
+    bin_path: probe/flowfeat/netsentry-flowfeat
+    conn_timeout_s: 3600
+    enabled: false
+    fft_top_n: 10
+    interval_seconds: 300
+    max_segments_per_tick: 0
+    udp_timeout_s: 30
+    work_dir: /var/lib/netsentry/flowfeat
+global:
+    data_dir: /var/lib/netsentry
+    log_dir: log
+    log_level: info
+    probe_id: ""
+    tenant_id: default
+ipc:
+    poll_idle_us: 50
+    rescan_interval_s: 5
+    ring_capacity: 131072
+    ring_slot_size: 2048
+    shm_dir: /dev/shm/netsentry
+network:
+    agent_listen: :7080
+    iface: eth0
+    local_cidrs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+    watchdog_listen: :7090
+pcap:
+    dir: /var/lib/netsentry/pcap
+    enabled: false
+    max_disk_mb: 102400
+    max_extract_mb: 200
+    retention_seconds: 0
+    segment_mb: 256
+    segment_seconds: 300
+    snaplen: 256
+suricata:
+    bin_path: /opt/suricata/bin/suricata
+    cluster_id: 99
+    config_dir: /var/lib/netsentry/suricata
+    rule_path: /opt/suricata/var/lib/suricata/rules
+    enabled: true
+    interval_seconds: 15
+    max_restarts: 5
+    mode: tap
+    rule_id_offset: 10000000
+    rule_update_hours: 24
+    tap_device: nstap0
+watchdog:
+    alerting:
+        silence_duration_s: 60
+        webhook_url: ""
+    bin_path: probe/watchdog/.run/watchdog
+    check_interval_s: 5
+    processes:
+        agent:
+            check: http
+            fail_threshold: 3
+            http_url: http://127.0.0.1:7080/health
+            max_restarts: 10
+            restart_delay_s: 2
+        capture:
+            check: process_name
+            fail_threshold: 3
+            max_restarts: 10
+            restart_delay_s: 2
+        clickhouse:
+            check: systemd
+            fail_threshold: 2
+            max_restarts: 5
+            restart_delay_s: 5
+            systemd_unit: clickhouse-server
+    sysmon:
+        disk_critical_mb: 512
+        disk_warn_gb: 2
+zeek:
+    bin_path: /opt/zeek/bin/zeek
+    enabled: false
+    interval_seconds: 300
+    log_format: json
+    max_segments_per_tick: 5
+    retain_logs_days: 7
+    scripts_dir: tool/zeek/scripts
+    work_dir: /var/lib/netsentry/zeek

@@ -123,7 +123,8 @@ type AgentConfig struct {
 	// Chat hyperparameters (previously in the llm section) are under Chat.
 	DeepShield struct {
 		Enabled            bool              `yaml:"enabled"`
-		ServerURL          string            `yaml:"server_url"`
+		Server             string            `yaml:"server"`
+		Port               int               `yaml:"port"`
 		APIKey             string            `yaml:"api_key"`
 		OrgID              uint16            `yaml:"org_id"`
 		BatchRows          int               `yaml:"batch_rows"`
@@ -227,6 +228,19 @@ type AgentConfig struct {
 	} `yaml:"netvisor"`
 }
 
+// DeepShieldServerURL constructs the full HTTP URL from Server + Port.
+// Supports IP addresses and DNS hostnames.
+func (c *AgentConfig) DeepShieldServerURL() string {
+	if c.DeepShield.Server == "" {
+		return ""
+	}
+	port := c.DeepShield.Port
+	if port <= 0 {
+		port = 30034
+	}
+	return fmt.Sprintf("http://%s:%d", c.DeepShield.Server, port)
+}
+
 // PeerConfig identifies a remote probe agent endpoint for multi-machine
 // PCAP extraction fan-out.
 type PeerConfig struct {
@@ -303,7 +317,8 @@ func DefaultAgentConfig() AgentConfig {
 	c.LLM.StreamChunkSize = 80
 
 	c.DeepShield.Enabled = false
-	c.DeepShield.ServerURL = ""
+	c.DeepShield.Server = ""
+	c.DeepShield.Port = 30034
 	c.DeepShield.APIKey = ""
 	c.DeepShield.OrgID = 1
 	c.DeepShield.BatchRows = 500
@@ -486,8 +501,11 @@ func mergeAgentConfig(c, f *AgentConfig) {
 	// separately via a pointer overlay in loadAgentConfig.
 
 	// DeepShield uplink
-	if f.DeepShield.ServerURL != "" {
-		c.DeepShield.ServerURL = f.DeepShield.ServerURL
+	if f.DeepShield.Server != "" {
+		c.DeepShield.Server = f.DeepShield.Server
+	}
+	if f.DeepShield.Port > 0 {
+		c.DeepShield.Port = f.DeepShield.Port
 	}
 	if f.DeepShield.APIKey != "" {
 		c.DeepShield.APIKey = f.DeepShield.APIKey
@@ -695,7 +713,8 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 		} `yaml:"dashboard"`
 		DeepShield struct {
 			Enabled            bool              `yaml:"enabled"`
-			ServerURL          string            `yaml:"server_url"`
+			Server             string            `yaml:"server"`
+			Port               int               `yaml:"port"`
 			APIKey             string            `yaml:"api_key"`
 			OrgID              uint16            `yaml:"org_id"`
 			BatchRows          int               `yaml:"batch_rows"`
@@ -709,6 +728,16 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 				MaxTimeRange string `yaml:"max_time_range"`
 				MaxRows      int    `yaml:"max_rows"`
 			} `yaml:"pull"`
+			Chat struct {
+				MaxRounds       int `yaml:"max_rounds"`
+				MaxOutputChars  int `yaml:"max_output_chars"`
+				CodeTimeoutS    int `yaml:"code_timeout_s"`
+				SQLTimeoutS     int `yaml:"sql_timeout_s"`
+				ToolTimeoutS    int `yaml:"tool_timeout_s"`
+				QueryTimeoutS   int `yaml:"query_timeout_s"`
+				MaxSQLRows      int `yaml:"max_sql_rows"`
+				StreamChunkSize int `yaml:"stream_chunk_size"`
+			} `yaml:"chat"`
 		} `yaml:"deepshield"`
 		LLM struct {
 			Endpoint   string `yaml:"endpoint"`
@@ -894,8 +923,11 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	// DeepShield uplink
 	cfg.DeepShield.Enabled = u.DeepShield.Enabled
-	if u.DeepShield.ServerURL != "" {
-		cfg.DeepShield.ServerURL = u.DeepShield.ServerURL
+	if u.DeepShield.Server != "" {
+		cfg.DeepShield.Server = u.DeepShield.Server
+	}
+	if u.DeepShield.Port > 0 {
+		cfg.DeepShield.Port = u.DeepShield.Port
 	}
 	if u.DeepShield.APIKey != "" {
 		cfg.DeepShield.APIKey = u.DeepShield.APIKey
@@ -938,6 +970,56 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if u.LLM.UplinkMode {
 		cfg.LLM.UplinkMode = true
+	}
+	// DeepShield Chat params (tool loop config)
+	if u.DeepShield.Chat.MaxRounds > 0 {
+		cfg.DeepShield.Chat.MaxRounds = u.DeepShield.Chat.MaxRounds
+	}
+	if u.DeepShield.Chat.MaxOutputChars > 0 {
+		cfg.DeepShield.Chat.MaxOutputChars = u.DeepShield.Chat.MaxOutputChars
+	}
+	if u.DeepShield.Chat.CodeTimeoutS > 0 {
+		cfg.DeepShield.Chat.CodeTimeoutS = u.DeepShield.Chat.CodeTimeoutS
+	}
+	if u.DeepShield.Chat.SQLTimeoutS > 0 {
+		cfg.DeepShield.Chat.SQLTimeoutS = u.DeepShield.Chat.SQLTimeoutS
+	}
+	if u.DeepShield.Chat.ToolTimeoutS > 0 {
+		cfg.DeepShield.Chat.ToolTimeoutS = u.DeepShield.Chat.ToolTimeoutS
+	}
+	if u.DeepShield.Chat.QueryTimeoutS > 0 {
+		cfg.DeepShield.Chat.QueryTimeoutS = u.DeepShield.Chat.QueryTimeoutS
+	}
+	if u.DeepShield.Chat.MaxSQLRows > 0 {
+		cfg.DeepShield.Chat.MaxSQLRows = u.DeepShield.Chat.MaxSQLRows
+	}
+	if u.DeepShield.Chat.StreamChunkSize > 0 {
+		cfg.DeepShield.Chat.StreamChunkSize = u.DeepShield.Chat.StreamChunkSize
+	}
+	// Fallback: if chat params still zero, apply defaults from LLM section
+	if cfg.DeepShield.Chat.MaxRounds == 0 {
+		cfg.DeepShield.Chat.MaxRounds = 8
+	}
+	if cfg.DeepShield.Chat.MaxOutputChars == 0 {
+		cfg.DeepShield.Chat.MaxOutputChars = 16384
+	}
+	if cfg.DeepShield.Chat.CodeTimeoutS == 0 {
+		cfg.DeepShield.Chat.CodeTimeoutS = 30
+	}
+	if cfg.DeepShield.Chat.SQLTimeoutS == 0 {
+		cfg.DeepShield.Chat.SQLTimeoutS = 10
+	}
+	if cfg.DeepShield.Chat.ToolTimeoutS == 0 {
+		cfg.DeepShield.Chat.ToolTimeoutS = 60
+	}
+	if cfg.DeepShield.Chat.QueryTimeoutS == 0 {
+		cfg.DeepShield.Chat.QueryTimeoutS = 15
+	}
+	if cfg.DeepShield.Chat.MaxSQLRows == 0 {
+		cfg.DeepShield.Chat.MaxSQLRows = 200
+	}
+	if cfg.DeepShield.Chat.StreamChunkSize == 0 {
+		cfg.DeepShield.Chat.StreamChunkSize = 80
 	}
 	return cfg, nil
 }

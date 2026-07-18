@@ -25,6 +25,15 @@
           <div class="ti-section-header">
             <h3 class="ti-section-title">情报来源</h3>
             <span class="ti-section-count">共 {{ intelSources.length }} 个情报源</span>
+            <div style="margin-left:auto;display:flex;gap:8px;">
+              <button class="ti-btn ti-btn-primary" :disabled="importLoading" @click="manualImportAll">
+                {{ importLoading ? '导入中...' : '手动导入威胁情报' }}
+              </button>
+            </div>
+          </div>
+          <div v-if="importResult" class="ti-import-result">
+            <span v-if="!importResult.error" style="color:#67c23a;">✓ 导入完成：共 {{ importResult.total.toLocaleString() }} 条威胁情报，新增 {{ importResult.new_count.toLocaleString() }} 条，耗时 {{ importResult.duration }}</span>
+            <span v-else style="color:#f56c6c;">✗ 导入失败：{{ importResult.error }}</span>
           </div>
           <div class="ti-table-wrap">
             <table class="ti-table">
@@ -58,7 +67,7 @@
                   <td class="col-auto"><el-switch v-model="source.autoSync" @change="saveSourceToggle(source, 'autoSync')" /></td>
                   <td class="col-time">{{ source.syncTime }}</td>
                   <td class="col-actions">
-                    <button class="ti-table-btn">手动导入</button>
+                    <button class="ti-table-btn" :disabled="importLoading" @click="manualImportAll">手动导入</button>
                   </td>
                 </tr>
               </tbody>
@@ -1895,13 +1904,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive } from 'vue'
+import { ref, computed, reactive, onMounted, watch } from 'vue'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart, PieChart } from 'echarts/charts'
 import { TitleComponent, TooltipComponent, LegendComponent, GridComponent } from 'echarts/components'
 import { ElSwitch, ElDialog } from 'element-plus'
+import { api } from '@/api/client'
 
 use([CanvasRenderer, LineChart, PieChart, TitleComponent, TooltipComponent, LegendComponent, GridComponent])
 
@@ -1924,11 +1934,45 @@ const tabs = [
   { key: 'account-stats', label: '账号统计' },
 ]
 
-const intelSources = ref([
-  { id: 1, name: '奇安信威胁情报平台', authInfo: '开始2025-01-01 00:00:00 结束2030-12-05', encryptionStatus: '已加密', count: '2108660/106830', hitCount: '457676', matchEnabled: true, alertEnabled: true, autoSync: true, syncTime: '2026-07-09 03:30:25' },
-  { id: 2, name: '奇安信社区情报平台', authInfo: '未授权', encryptionStatus: '未加密', count: '—', hitCount: '0', matchEnabled: false, alertEnabled: false, autoSync: false, syncTime: '—' },
-  { id: 3, name: '免费情报', authInfo: '永久免费', encryptionStatus: '未加密', count: '0', hitCount: '0', matchEnabled: true, alertEnabled: false, autoSync: true, syncTime: '2026-07-08 00:00:00' },
-])
+const intelSources = ref<any[]>([])
+
+// Source name display mapping (by IOC type — DeepShield Server merges all feeds)
+const sourceDisplayNames: Record<string, string> = {
+  malicious_ip: '恶意IP情报库',
+  malicious_domain: '恶意域名情报库',
+  malicious_url: '恶意URL情报库',
+  malicious_hash: '恶意文件哈希库',
+  malicious_ja3: 'JA3指纹情报库',
+  malicious_email: '恶意邮箱情报库',
+  malicious_ip_range: '恶意IP段情报库',
+  malicious_unknown: '其他情报',
+  suricata_rules: 'Suricata入侵检测规则',
+  whitelist: '白名单',
+}
+
+function getSourceDisplayName(key: string): string {
+  return sourceDisplayNames[key] || key
+}
+
+async function loadIntelSources() {
+  try {
+    const sources = await api.intelSources()
+    intelSources.value = (sources || []).map((s: any, idx: number) => ({
+      id: idx + 1,
+      name: getSourceDisplayName(s.name),
+      authInfo: s.feed_count ? `DeepShield Server (${s.feed_count}个源合并)` : 'DeepShield Server',
+      encryptionStatus: '已加密',
+      count: s.count?.toLocaleString() || '0',
+      hitCount: String(s.hit_count || 0),
+      matchEnabled: true,
+      alertEnabled: true,
+      autoSync: s.auto_sync,
+      syncTime: s.sync_time || '—',
+    }))
+  } catch (e) {
+    console.warn('Failed to load intel sources:', e)
+  }
+}
 
 const selectedSources = ref<number[]>([])
 const selectAllSources = computed({
@@ -1941,60 +1985,91 @@ function saveSourceToggle(source: any, field: string) {
   console.log('Save source toggle:', source.name, field, source[field])
 }
 
-const hitLogs = ref([
-  { id: 1, time: '2026-07-09 10:45:32', srcIp: '192.168.1.105', dstIp: '104.16.181.15', proto: 'HTTPS', level: 'high', ioc: 'malicious.example.com' },
-  { id: 2, time: '2026-07-09 10:42:18', srcIp: '192.168.1.108', dstIp: '104.16.181.16', proto: 'HTTPS', level: 'medium', ioc: 'suspicious.net' },
-  { id: 3, time: '2026-07-09 10:38:45', srcIp: '192.168.1.112', dstIp: '198.51.100.20', proto: 'HTTP', level: 'low', ioc: 'adware.com' },
-  { id: 4, time: '2026-07-09 10:35:22', srcIp: '192.168.1.105', dstIp: '104.16.181.15', proto: 'HTTPS', level: 'high', ioc: 'malicious.example.com' },
-  { id: 5, time: '2026-07-09 10:30:15', srcIp: '192.168.1.115', dstIp: '104.16.181.17', proto: 'DNS', level: 'medium', ioc: 'suspicious-dns.net' },
-])
+const hitLogs = ref<any[]>([])
+const topUsers = ref<any[]>([])
 
-const topUsers = ref([
-  { ip: '192.168.1.105', mac: '54-2b-de-6d-10-ae', name: '张三', hitCount: 45 },
-  { ip: '192.168.1.108', mac: '54-2b-de-6d-10-be', name: '李四', hitCount: 23 },
-  { ip: '192.168.1.112', mac: '54-2b-de-6d-10-ce', name: '王五', hitCount: 15 },
-  { ip: '192.168.1.115', mac: '54-2b-de-6d-10-de', name: '赵六', hitCount: 8 },
-])
+// Real data from /intel/hit-stats API
+const hitStatsData = ref<any>(null)
+
+async function loadHitStats() {
+  try {
+    const data = await api.intelHitStats(timeRange.value as 'day' | 'week' | 'month')
+    if (data && !data.disabled) {
+      hitStatsData.value = data
+      // Map recent_hits → hitLogs
+      hitLogs.value = (data.recent_hits || []).map((h: any, i: number) => ({
+        id: i + 1,
+        time: h.time,
+        srcIp: h.src_ip,
+        dstIp: h.dst_ip,
+        proto: h.proto,
+        level: h.level === 'critical' ? 'high' : h.level === 'error' ? 'high' : h.level === 'warning' ? 'medium' : 'low',
+        ioc: (h.ioc || '').replace('suricata.', ''),
+      }))
+      // Map top_users
+      topUsers.value = (data.top_users || []).map((u: any) => ({
+        ip: u.ip,
+        mac: '-',
+        name: '-',
+        hitCount: u.count,
+      }))
+    }
+  } catch (e) {
+    console.warn('loadHitStats failed', e)
+  }
+}
 
 const trendXData = computed(() => {
+  const t = hitStatsData.value?.trend
+  if (t && t.length > 0) return t.map((b: any) => b.time)
   if (timeRange.value === 'day') return Array.from({ length: 24 }, (_, i) => `${i.toString().padStart(2, '0')}:00`)
   if (timeRange.value === 'week') return ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
   return ['1日', '5日', '10日', '15日', '20日', '25日', '30日']
 })
 
-const trendChartOption = computed(() => ({
-  tooltip: { trigger: 'axis', backgroundColor: 'rgba(255,255,255,0.95)', borderColor: '#e4e7ed', borderWidth: 1, textStyle: { color: '#303133' } },
-  legend: { data: ['恶意软件', '钓鱼网站', 'C&C服务器', '矿池', '垃圾邮件', '其他'], bottom: 0, textStyle: { fontSize: 12 } },
-  grid: { left: '40', right: '20', top: '20', bottom: '45' },
-  xAxis: { type: 'category', data: trendXData.value, axisLine: { lineStyle: { color: '#c8ccd0' } }, axisLabel: { fontSize: 11 } },
-  yAxis: { type: 'value', axisLine: { show: false }, splitLine: { lineStyle: { color: '#f0f2f5', type: 'dashed' } } },
-  series: [
-    { name: '恶意软件', type: 'line', smooth: true, data: [23, 18, 15, 12, 10, 8, 15, 35, 45, 52, 48, 55, 62, 58, 45, 38, 42, 55, 68, 72, 65, 58, 42, 28], lineStyle: { color: '#409eff' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(64,158,255,0.2)' }, { offset: 1, color: 'rgba(64,158,255,0.02)' }] } } },
-    { name: '钓鱼网站', type: 'line', smooth: true, data: [8, 6, 5, 4, 3, 2, 6, 12, 18, 22, 20, 24, 28, 25, 18, 14, 16, 22, 28, 32, 28, 24, 16, 10], lineStyle: { color: '#67c23a' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(103,194,58,0.2)' }, { offset: 1, color: 'rgba(103,194,58,0.02)' }] } } },
-    { name: 'C&C服务器', type: 'line', smooth: true, data: [12, 10, 8, 6, 5, 4, 8, 18, 22, 26, 24, 28, 32, 28, 22, 18, 20, 26, 32, 36, 32, 28, 20, 14], lineStyle: { color: '#f56c6c' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(245,108,108,0.2)' }, { offset: 1, color: 'rgba(245,108,108,0.02)' }] } } },
-    { name: '矿池', type: 'line', smooth: true, data: [5, 4, 3, 2, 2, 1, 4, 8, 12, 15, 14, 16, 18, 16, 12, 10, 11, 16, 20, 22, 18, 16, 12, 7], lineStyle: { color: '#e6a23c' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(230,162,60,0.2)' }, { offset: 1, color: 'rgba(230,162,60,0.02)' }] } } },
-    { name: '垃圾邮件', type: 'line', smooth: true, data: [15, 12, 10, 8, 6, 5, 10, 25, 32, 38, 35, 40, 45, 42, 35, 28, 32, 40, 48, 52, 45, 40, 30, 18], lineStyle: { color: '#909399' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(144,147,153,0.2)' }, { offset: 1, color: 'rgba(144,147,153,0.02)' }] } } },
-    { name: '其他', type: 'line', smooth: true, data: [8, 6, 5, 4, 3, 2, 6, 12, 16, 20, 18, 22, 26, 24, 18, 14, 16, 22, 28, 30, 26, 22, 16, 10], lineStyle: { color: '#9b59b6' }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(155,89,182,0.2)' }, { offset: 1, color: 'rgba(155,89,182,0.02)' }] } } },
-  ],
-}))
-
-const pieChartOption = computed(() => ({
-  tooltip: { trigger: 'item', formatter: '{b}: {c}次 ({d}%)' },
-  legend: { orient: 'vertical', right: '5%', top: 'center', textStyle: { fontSize: 12 } },
-  series: [{
-    name: '命中分布', type: 'pie', radius: ['45%', '75%'], center: ['35%', '50%'],
-    itemStyle: { borderRadius: 4, borderColor: '#fff', borderWidth: 2 },
-    label: { show: true, position: 'inside', fontSize: 11, fontWeight: 600, color: '#fff', formatter: '{d}%' },
-    data: [
-      { name: '恶意软件', value: 42, itemStyle: { color: '#409eff' } },
-      { name: '钓鱼网站', value: 18, itemStyle: { color: '#67c23a' } },
-      { name: 'C&C服务器', value: 15, itemStyle: { color: '#f56c6c' } },
-      { name: '矿池', value: 8, itemStyle: { color: '#e6a23c' } },
-      { name: '垃圾邮件', value: 12, itemStyle: { color: '#909399' } },
-      { name: '其他', value: 5, itemStyle: { color: '#9b59b6' } },
+const trendChartOption = computed(() => {
+  const t = hitStatsData.value?.trend || []
+  const makeSeries = (name: string, field: string, color: string) => ({
+    name, type: 'line', smooth: true,
+    data: t.map((b: any) => b[field] || 0),
+    lineStyle: { color },
+    areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: color.replace(')', ',0.2)').replace('rgb', 'rgba') }, { offset: 1, color: color.replace(')', ',0.02)').replace('rgb', 'rgba') }] } },
+  })
+  return {
+    tooltip: { trigger: 'axis', backgroundColor: 'rgba(255,255,255,0.95)', borderColor: '#e4e7ed', borderWidth: 1, textStyle: { color: '#303133' } },
+    legend: { data: ['恶意IP/域名', '黑名单IP', '网络扫描', '木马/恶意软件', '其他'], bottom: 0, textStyle: { fontSize: 12 } },
+    grid: { left: '40', right: '20', top: '20', bottom: '45' },
+    xAxis: { type: 'category', data: trendXData.value, axisLine: { lineStyle: { color: '#c8ccd0' } }, axisLabel: { fontSize: 11 } },
+    yAxis: { type: 'value', axisLine: { show: false }, splitLine: { lineStyle: { color: '#f0f2f5', type: 'dashed' } } },
+    series: [
+      makeSeries('恶意IP/域名', 'malware_ip', '#f56c6c'),
+      makeSeries('黑名单IP', 'blacklist', '#e6a23c'),
+      makeSeries('网络扫描', 'scan', '#409eff'),
+      makeSeries('木马/恶意软件', 'malware', '#9b59b6'),
+      makeSeries('其他', 'other', '#909399'),
     ],
-  }],
-}))
+  }
+})
+
+const pieColors = ['#f56c6c', '#e6a23c', '#409eff', '#9b59b6', '#67c23a', '#909399', '#00b4d8']
+const pieChartOption = computed(() => {
+  const dist = hitStatsData.value?.distribution || []
+  const data = dist.map((d: any, i: number) => ({
+    name: d.name,
+    value: d.value,
+    itemStyle: { color: pieColors[i % pieColors.length] },
+  }))
+  return {
+    tooltip: { trigger: 'item', formatter: '{b}: {c}次 ({d}%)' },
+    legend: { orient: 'vertical', right: '5%', top: 'center', textStyle: { fontSize: 12 } },
+    series: [{
+      name: '命中分布', type: 'pie', radius: ['45%', '75%'], center: ['35%', '50%'],
+      itemStyle: { borderRadius: 4, borderColor: '#fff', borderWidth: 2 },
+      label: { show: true, position: 'inside', fontSize: 11, fontWeight: 600, color: '#fff', formatter: '{d}%' },
+      data: data.length > 0 ? data : [{ name: '暂无数据', value: 1, itemStyle: { color: '#ddd' } }],
+    }],
+  }
+})
 
 function getMiniTrendOption(data: number[]) {
   return {
@@ -3101,19 +3176,68 @@ function saveCustomIntel() { console.log('Save custom intel') }
 
 const syncConfirmModal = reactive({ visible: false })
 function openSyncConfirmModal() { syncConfirmModal.visible = true }
-function confirmSync() {
+async function confirmSync() {
   syncConfirmModal.visible = false
   loading.value = true
   loadingText.value = '正在同步情报数据...'
-  setTimeout(() => {
+  try {
+    await api.intelSyncNow()
+    // Wait a bit for the pull to complete then reload sources
+    setTimeout(async () => {
+      await loadIntelSources()
+      loading.value = false
+      loadingText.value = '数据加载中...'
+    }, 5000)
+  } catch (e) {
+    console.error('Sync failed:', e)
     loading.value = false
     loadingText.value = '数据加载中...'
-  }, 3000)
+  }
 }
 
 const syncSettingsModal = reactive({ visible: false, syncTime: '03:00' })
-function openSyncSettingsModal() { syncSettingsModal.visible = true }
-function saveSyncSettings() { console.log('Save sync settings:', syncSettingsModal.syncTime) }
+function openSyncSettingsModal() {
+  // Load current settings from API
+  api.intelSyncSettings().then(s => {
+    syncSettingsModal.syncTime = s.sync_time || '03:00'
+  }).catch(() => {})
+  syncSettingsModal.visible = true
+}
+async function saveSyncSettings() {
+  try {
+    await api.intelSaveSyncSettings({ sync_time: syncSettingsModal.syncTime, enabled: true })
+    syncSettingsModal.visible = false
+  } catch (e) {
+    console.error('Failed to save sync settings:', e)
+  }
+}
+
+const importLoading = ref(false)
+const importResult = ref<{ total: number; new_count: number; duration: string; error?: string } | null>(null)
+
+async function manualImportAll() {
+  importLoading.value = true
+  importResult.value = null
+  try {
+    const result = await api.intelImport('all')
+    importResult.value = result
+    // Reload sources to show updated data
+    await loadIntelSources()
+  } catch (e: any) {
+    importResult.value = { total: 0, new_count: 0, duration: '', error: e.message || String(e) }
+  } finally {
+    importLoading.value = false
+  }
+}
+
+onMounted(async () => {
+  await loadIntelSources()
+  await loadHitStats()
+})
+
+watch(timeRange, () => {
+  loadHitStats()
+})
 
 const ipProfileModal = reactive({ visible: false, ip: '', activeTab: 'traffic' })
 const ipProfileTabs = [
@@ -3190,6 +3314,12 @@ function closeAllModals() {
 .ti-action-btn:hover { border-color: #409eff; color: #409eff; }
 .ti-action-btn-primary { background: #409eff; color: #fff; border-color: #409eff; }
 .ti-action-btn-primary:hover { background: #66b1ff; }
+.ti-btn { padding: 6px 14px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: #606266; font-size: 13px; cursor: pointer; transition: all 0.2s; }
+.ti-btn:hover { border-color: #409eff; color: #409eff; }
+.ti-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.ti-btn-primary { background: #409eff; color: #fff; border-color: #409eff; }
+.ti-btn-primary:hover { background: #66b1ff; border-color: #66b1ff; }
+.ti-import-result { padding: 8px 14px; font-size: 13px; background: #f0f9eb; border-bottom: 1px solid #e1f3d8; }
 
 .ti-overview { flex: 1; overflow: auto; padding: 12px; background: #f5f7fa; }
 .ti-section { background: #fff; border: 1px solid #ebeef5; border-radius: 4px; margin-bottom: 12px; }

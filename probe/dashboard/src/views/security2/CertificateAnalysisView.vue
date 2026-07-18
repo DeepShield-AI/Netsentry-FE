@@ -628,7 +628,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import VChart from 'vue-echarts'
 
 const activeTab = ref('realtime')
@@ -647,27 +647,25 @@ const SVG_TEMP = '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor
 const SVG_SELF = '<path d="M12 2 4 6v6c0 5.2 3.4 9.6 8 10.8C16.6 21.6 20 17.2 20 12V6l-8-4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
 const SVG_CA = '<path d="M12 2 4 6v6c0 5.2 3.4 9.6 8 10.8C16.6 21.6 20 17.2 20 12V6l-8-4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m9 12 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
 
-const statCards = [
-  { type: 'expiring', label: '待处理的证书数量', val: 18, svg: SVG_EXPIRING },
-  { type: 'expired', label: '已过期的证书数量', val: 1, svg: SVG_EXPIRED },
-  { type: 'normal', label: '正常证书', val: 45, svg: SVG_NORMAL },
-  { type: 'temp', label: '吊销证书', val: 14, svg: SVG_TEMP },
-  { type: 'self', label: '异常的证书', val: 20, svg: SVG_SELF },
-  { type: 'ca', label: 'CA证书', val: 58, svg: SVG_CA },
-]
+const certStats = ref({ total: 0, with_cert: 0, expired: 0, expiring_soon: 0, normal: 0, self_signed: 0, ca_issued: 0 })
+const statCards = computed(() => [
+  { type: 'expiring', label: '待处理的证书数量', val: certStats.value.expiring_soon, svg: SVG_EXPIRING },
+  { type: 'expired', label: '已过期的证书数量', val: certStats.value.expired, svg: SVG_EXPIRED },
+  { type: 'normal', label: '正常证书', val: certStats.value.normal, svg: SVG_NORMAL },
+  { type: 'temp', label: 'TLS会话总数', val: certStats.value.total, svg: SVG_TEMP },
+  { type: 'self', label: '自签名证书', val: certStats.value.self_signed, svg: SVG_SELF },
+  { type: 'ca', label: 'CA签发', val: certStats.value.ca_issued, svg: SVG_CA },
+])
 
-// Pie chart
+// Pie chart — TLS version distribution from API
+const tlsVersions = ref<{version:string;count:number}[]>([])
 const pieOption = computed(() => ({
   tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
   legend: { orient: 'vertical', right: 10, top: 'center', textStyle: { fontSize: 12 } },
   series: [{
     type: 'pie', radius: ['40%', '70%'], center: ['35%', '50%'],
     label: { show: false },
-    data: [
-      { value: 45, name: '正常证书 (60%)', itemStyle: { color: '#67c23a' } },
-      { value: 20, name: '异常证书 (25%)', itemStyle: { color: '#f56c6c' } },
-      { value: 14, name: '吊销证书 (15%)', itemStyle: { color: '#e6a23c' } },
-    ]
+    data: tlsVersions.value.length ? tlsVersions.value.map(v => ({ value: v.count, name: v.version || '未知' })) : [{ value: 1, name: '暂无数据', itemStyle: { color: '#ddd' } }]
   }]
 }))
 
@@ -675,46 +673,14 @@ const pieOption = computed(() => ({
 interface CertItem { name: string; date: string; dstIp: string; ca: string; location: string }
 interface HistorySession { id: number; time: string; mac: string; vendor: string; srcIp: string; dstIp: string; location: string; summaryLines: string[] }
 
-// Mock data
-const pendingCerts: CertItem[] = [
-  { name: '*.eagleyun.cn', date: '2025-7-08 -- 2026-7-09', dstIp: '47.96.147.121:443', ca: '是', location: '浙江杭州网易' },
-  { name: '*.yunjiweiyi.com', date: '2025-9-10 -- 2026-9-10', dstIp: '109.244.173.150:443', ca: '是', location: '天津天津阿里云' },
-  { name: '*.cngold.com', date: '2025-3-08 -- 2026-3-08', dstIp: '47.98.232.20:443', ca: '是', location: '天津天津阿里云' },
-  { name: '*.xiaofangxiu.cn', date: '2025-3-08 -- 2026-3-08', dstIp: '118.178.92.7:443', ca: '是', location: '天津天津阿里云' },
-  { name: '*.sogou.com', date: '2025-3-08 -- 2026-3-08', dstIp: '120.27.238.1:443', ca: '是', location: '天津天津阿里云' },
-  { name: '*.ebay.com', date: '2025-6-02 -- 2026-7-07', dstIp: '175.27.9.128:443', ca: '是', location: '天津天津阿里云' },
-  { name: '*.ksoo8.com', date: '2025-10-17 -- 2026-10-17', dstIp: '120.92.122.9:443', ca: '是', location: '北京北京IDC' },
-  { name: '*.ksoo8.com', date: '2026-3-06 -- 2026-6-21', dstIp: '111.31.88.78:443', ca: '是', location: '天津天津阿里云' },
-  { name: '*.carline1.com', date: '2025-7-08 -- 2026-7-09', dstIp: '119.62.150.48:443', ca: '是', location: '浙江杭州网易' },
-  { name: '*.baidu.com', date: '2025-8-05 -- 2026-8-05', dstIp: '11.66.28.98.76:443', ca: '是', location: '天津天津阿里云' },
-]
+// Data loaded from API
+const pendingCerts = ref<CertItem[]>([])
 
-const expiredCerts: CertItem[] = [
-  { name: 'dns.tuna.tsinghua.edu.cn', date: '2024-11-25 -- 2025-11-25', dstIp: '101.6.6.853', ca: '是', location: '北京北京教育网' },
-]
+const expiredCerts = ref<CertItem[]>([])
 
-const revokedCerts: CertItem[] = [
-  { name: 'tuna.tsinghua.edu.cn', date: '2025-4-14 -- 2026-4-15', dstIp: '101.6.15.150:443', ca: '是', location: '北京北京教育网' },
-  { name: 'sp.tonyuansen.com', date: '2025-7-12 -- 2026-7-12', dstIp: '101.6.15.150:443', ca: '否', location: '北京北京教育网' },
-  { name: 'tuna.tsinghua.edu.cn', date: '2025-4-12 -- 2026-4-12', dstIp: '101.6.15.150:443', ca: '是', location: '北京北京教育网' },
-  { name: 'cisco.tsinghua.edu.cn', date: '2025-11-23 -- 2026-11-23', dstIp: '101.6.15.150:443', ca: '是', location: '北京北京教育网' },
-  { name: 'dev1703.com', date: '2025-8-18 -- 2026-8-17', dstIp: '81.70.127.217:443', ca: '否', location: '北京北京教育网' },
-  { name: '1703.com', date: '2025-6-10 -- 2026-6-10', dstIp: '184.50.189.189:443', ca: '否', location: '北京北京教育网' },
-  { name: 'storage.googleapis.com', date: '2026-0-22 -- 2026-0-16', dstIp: '14.125.199.207:443', ca: '是', location: '北京北京教育网' },
-  { name: 'mirrors.aliyun.com', date: '2026-6-06 -- 2026-6-07', dstIp: '47.92.301.249:443', ca: '是', location: '北京北京教育网' },
-  { name: 'www.ubuntu.com', date: '2025-5-26 -- 2026-5-26', dstIp: '114.215.177.177:443', ca: '是', location: '北京北京教育网' },
-]
+const revokedCerts = ref<CertItem[]>([])
 
-const normalCerts: CertItem[] = [
-  { name: 'dns.tuna.tsinghua.edu.cn', date: '2024-11-25 -- 2025-11-25', dstIp: '101.6.6.853', ca: '是', location: '北京北京教育网' },
-  { name: '*.google-analytics.com', date: '2025-5-12 -- 2026-5-12', dstIp: '101.6.234.80:90', ca: '否', location: '北京北京教育网' },
-  { name: '*.tmgc.edu.cn', date: '2025-6-12 -- 2026-6-12', dstIp: '111.12.28.167:443', ca: '是', location: '北京北京教育网' },
-  { name: '*.jlgc.edu.cn', date: '2025-6-12 -- 2026-6-12', dstIp: '202.205.184.10:443', ca: '是', location: '北京北京教育网' },
-  { name: '*.jd.com', date: '2025-8-18 -- 2026-8-18', dstIp: '42.186.194.77:443', ca: '否', location: '北京北京教育网' },
-  { name: '*.qzone.qq.com', date: '2025-8-18 -- 2026-8-18', dstIp: '45.203.145.166:443', ca: '否', location: '北京北京教育网' },
-  { name: '*.com', date: '2025-6-22 -- 2026-6-22', dstIp: '104.17.58.96:443', ca: '否', location: '北京北京教育网' },
-  { name: '*.google-analytics.com', date: '2025-6-22 -- 2026-6-22', dstIp: '223.88.198.111:443', ca: '否', location: '北京北京教育网' },
-]
+const normalCerts = ref<CertItem[]>([])
 
 // History overview stats (different from realtime)
 const historyStatCards = [
@@ -788,50 +754,9 @@ const historyExpiredPage = ref(1); const historyExpiredPageSize = ref(10)
 const historyTempPage = ref(1); const historyTempPageSize = ref(10)
 const historyNormalPage = ref(1); const historyNormalPageSize = ref(10)
 
-// History sessions mock data (17001 total)
-const hsTotalCount = 17001
-const historySessions: HistorySession[] = [
-  {
-    id: 1, time: '2026-07-10 10:13:51', mac: '54-2b-de-6d-6c-0e', vendor: 'NewH3CTec...',
-    srcIp: '69.113.225.211:32960', dstIp: '101.6.15.130:443', location: '北京(教育网...',
-    summaryLines: ['生效日期: 2026-01-14 22:15:42', '失效日期: 2026-07-13 22:15:41', '主题: /CN=tuna.tsinghua.edu.cn', '发行人: /C=US/O=Let\'s Encrypt/CN=R12', '备用名称: tuna.tsinghua.edu.cn'],
-  },
-  {
-    id: 2, time: '2026-07-10 10:13:51', mac: '30-80-9b-8d-90-01', vendor: 'NewH3CTec...',
-    srcIp: '101.6.15.22:63842', dstIp: '109.244.240.64:443', location: '天津腾讯...',
-    summaryLines: ['生效日期: 2025-11-19 08:00:00', '失效日期: 2026-11-19 07:59:59', '主题: /CN=*.gameooup.com.cn', '发行人: /C=US/O=DigiCert Inc/OU=www.digicert.com/CN=Encryption Every...', '备用名称: *.gameooup.com.cn'],
-  },
-  {
-    id: 3, time: '2026-07-10 10:13:51', mac: '54-2b-de-6d-6c-0e', vendor: 'NewH3CTec...',
-    srcIp: '59.66.28.93:51146', dstIp: '101.6.9.234:8090', location: '北京(教育网...',
-    summaryLines: ['生效日期: 2019-10-17 13:53:50', '失效日期: 2025-10-14 13:53:50', '主题: /CN=*.kpses.com', '发行人: /C=CN/ST=Beijing/L=Beijing/O=TopSec Co., Ltd./OU=CloudCN=est.kpses.com.cn/emailAddress=cloud_sdk_edr@kpses.com.cn', '备用名称: est.kpses.com.cn/mailAddress=cloud_sdk_edr@kpses.com.cn'],
-  },
-  {
-    id: 4, time: '2026-07-10 10:13:51', mac: '54-2b-de-6d-6c-0e', vendor: 'NewH3CTec...',
-    srcIp: '101.6.210.2:39119', dstIp: '101.6.9.234:8090', location: '北京(教育网...',
-    summaryLines: ['生效日期: 2019-10-17 13:53:50', '失效日期: 2025-10-14 13:53:50', '主题: /CN=*.kpses.com', '发行人: /C=CN/ST=Beijing/L=Beijing/O=TopSec Co., Ltd./OU=CloudCN=est.kpses.com.cn/emailAddress=cloud_sdk_edr@kpses.com.cn', '备用名称: est.kpses.com.cn/mailAddress=cloud_sdk_edr@kpses.com.cn'],
-  },
-  {
-    id: 5, time: '2026-07-10 10:13:51', mac: '54-2b-de-6d-6c-0e', vendor: 'NewH3CTec...',
-    srcIp: '101.6.210.2:39111', dstIp: '101.6.9.234:8090', location: '北京(教育网...',
-    summaryLines: ['生效日期: 2019-10-17 13:53:50', '失效日期: 2025-10-14 13:53:50', '主题: /CN=*.kpses.com', '发行人: /C=CN/ST=Beijing/L=Beijing/O=TopSec Co., Ltd./OU=CloudCN=est.kpses.com.cn/emailAddress=cloud_sdk_edr@kpses.com.cn', '备用名称: est.kpses.com.cn/mailAddress=cloud_sdk_edr@kpses.com.cn'],
-  },
-  {
-    id: 6, time: '2026-07-10 10:13:51', mac: '54-2b-de-6d-6c-0e', vendor: 'NewH3CTec...',
-    srcIp: '101.6.210.2:39085', dstIp: '101.6.9.234:8090', location: '北京(教育网...',
-    summaryLines: ['生效日期: 2019-10-17 13:53:50', '失效日期: 2025-10-14 13:53:50', '主题: /CN=*.kpses.com', '发行人: /C=CN/ST=Beijing/L=Beijing/O=TopSec Co., Ltd./OU=CloudCN=est.kpses.com.cn/emailAddress=cloud_sdk_edr@kpses.com.cn', '备用名称: est.kpses.com.cn/mailAddress=cloud_sdk_edr@kpses.com.cn'],
-  },
-  {
-    id: 7, time: '2026-07-10 10:13:51', mac: '54-2b-de-6d-6c-0e', vendor: 'NewH3CTec...',
-    srcIp: '101.6.210.2:39094', dstIp: '101.6.9.234:8090', location: '北京(教育网...',
-    summaryLines: ['生效日期: 2019-10-17 13:53:50', '失效日期: 2025-10-14 13:53:50', '主题: /CN=*.kpses.com', '发行人: /C=CN/ST=Beijing/L=Beijing/O=TopSec Co., Ltd./OU=CloudCN=est.kpses.com.cn/emailAddress=cloud_sdk_edr@kpses.com.cn', '备用名称: est.kpses.com.cn/mailAddress=cloud_sdk_edr@kpses.com.cn'],
-  },
-  {
-    id: 8, time: '2026-07-10 10:13:51', mac: '54-2b-de-6d-6c-0e', vendor: 'NewH3CTec...',
-    srcIp: '101.6.210.2:39091', dstIp: '101.6.9.234:8090', location: '北京(教育网...',
-    summaryLines: ['生效日期: 2019-10-17 13:53:50', '失效日期: 2025-10-14 13:53:50', '主题: /CN=*.kpses.com', '发行人: /C=CN/ST=Beijing/L=Beijing/O=TopSec Co., Ltd./OU=CloudCN=est.kpses.com.cn/emailAddress=cloud_sdk_edr@kpses.com.cn', '备用名称: est.kpses.com.cn/mailAddress=cloud_sdk_edr@kpses.com.cn'],
-  },
-]
+// History sessions — loaded from API
+const hsTotalCount = ref(0)
+const historySessions: HistorySession[] = []
 
 // Pagination state
 const pendingPage = ref(1); const pendingPageSize = ref(10)
@@ -1030,6 +955,36 @@ function openEditCertModal(item: CertAlertItem) {
   addCertForm.value = { domain: item.domain, name: item.name, threshold: item.threshold, issueDate: item.issueDate, endDate: item.endDate }
   addCertVisible.value = true
 }
+
+// Load data from API
+async function loadCertData() {
+  try {
+    const data = await fetch('/sec2/cert-analysis').then(r => r.json())
+    if (data.stats) certStats.value = data.stats
+    if (data.tls_versions) tlsVersions.value = data.tls_versions
+    if (data.certs && data.certs.length) {
+      const all: CertItem[] = data.certs.map((c: any) => ({
+        name: c.sni || c.cert_subject || '-',
+        date: (c.not_before && c.not_before !== '1970-01-01 08:00:00' ? c.not_before : '-') + ' -- ' + (c.not_after && c.not_after !== '1970-01-01 08:00:00' ? c.not_after : '-'),
+        dstIp: c.dst_ip + ':' + c.dst_port,
+        ca: c.cert_issuer ? '是' : '否',
+        location: c.tls_version || '-',
+      }))
+      normalCerts.value = all
+      historySessions.splice(0, historySessions.length, ...data.certs.slice(0, 8).map((c: any, i: number) => ({
+        id: i + 1, time: c.timestamp, mac: '-', vendor: '-',
+        srcIp: c.dst_ip + ':' + c.dst_port, dstIp: c.dst_ip + ':' + c.dst_port, location: '-',
+        summaryLines: [
+          c.cert_subject ? '主题: ' + c.cert_subject : 'SNI: ' + c.sni,
+          c.cert_issuer ? '发行人: ' + c.cert_issuer : '',
+          'TLS: ' + (c.tls_version || '-'),
+        ].filter(Boolean),
+      })))
+    }
+  } catch { /* silent */ }
+}
+
+onMounted(() => { loadCertData() })
 
 // Helpers
 function totalPages(total: number, pageSize: number) { return Math.max(1, Math.ceil(total / pageSize)) }

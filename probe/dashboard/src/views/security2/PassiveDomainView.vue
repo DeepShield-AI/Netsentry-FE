@@ -137,7 +137,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 
 const activeTab = ref('history-overview')
 const tabs = [
@@ -145,39 +145,47 @@ const tabs = [
   { key: 'history-sessions', label: '历史会话' },
 ]
 
-const hoTables = [
-  { title: '源IP', rows: [
-    ['101.6.15.28', 1864], ['183.159.168.190', 1286], ['111.226.166.248', 942], ['172.28.8.9', 628],
-    ['10.0.12.36', 486], ['36.170.9.48', 312], ['101.6.68.247', 268], ['5.231.242.20', 224],
-    ['81.177.6.131', 198], ['166.111.5.212', 172], ['101.6.28.183', 146], ['47.96.147.121', 128],
-  ] },
-  { title: '目标IP', rows: [
-    ['101.6.15.130', 1428], ['8.8.8.8', 986], ['1.1.1.1', 742], ['101.6.6.6', 512],
-    ['47.96.147.121', 386], ['101.6.8.149', 248], ['101.6.15.67', 212], ['101.6.28.183', 186],
-    ['106.11.248.134', 164], ['202.205.184.10', 142], ['111.203.29.114', 118], ['166.111.5.212', 96],
-  ] },
-  { title: '请求域名', rows: [
-    ['microsoft.com', 864], ['baidu.com', 628], ['qq.com', 486], ['raw.githubusercontent.com', 312],
-    ['cn.bing.com', 248], ['dns.google', 186], ['api.github.com', 164], ['st.todesk.com', 142],
-    ['slapi.oray.net', 128], ['update.microsoft.com', 112], ['www.baidu.com', 98], ['clients2.google.com', 86],
-  ] },
-  { title: '解析结果', rows: [
-    ['101.6.15.130', 742], ['20.205.243.166', 628], ['182.254.118.119', 486], ['8.8.8.8', 312],
-    ['47.96.147.121', 248], ['1.1.1.1', 186], ['182.254.118.119', 164], ['185.199.108.153', 142],
-    ['106.11.248.134', 128], ['202.205.184.10', 112], ['111.203.29.114', 98], ['101.6.15.67', 86],
-  ] },
-]
+const hoTables = ref([
+  { title: '源IP', rows: [] as any[][] },
+  { title: '目标IP', rows: [] as any[][] },
+  { title: '请求域名', rows: [] as any[][] },
+  { title: '解析结果', rows: [] as any[][] },
+])
 
-const hsRows = [
-  { t: '2026-06-13 22:45:12', src: '101.6.15.28:52816', dst: '101.6.15.130:53', geo: '🇨🇳 北京|BGP', domain: 'microsoft.com', resolve: '20.205.243.166' },
-  { t: '2026-06-13 22:45:08', src: '183.159.168.190:49218', dst: '8.8.8.8:53', geo: '🇺🇸 美国', domain: 'baidu.com', resolve: '182.254.118.119' },
-  { t: '2026-06-13 22:44:56', src: '111.226.166.248:38412', dst: '101.6.6.6:53', geo: '🇨🇳 北京|BGP', domain: 'qq.com', resolve: '101.6.15.130' },
-  { t: '2026-06-13 22:44:41', src: '172.28.8.9:60124', dst: '1.1.1.1:53', geo: '🇺🇸 美国', domain: 'raw.githubusercontent.com', resolve: '185.199.108.153' },
-  { t: '2026-06-13 22:44:28', src: '10.0.12.36:44328', dst: '101.6.8.149:53', geo: '🇨🇳 北京|BGP', domain: 'cn.bing.com', resolve: '202.205.184.10' },
-  { t: '2026-06-13 22:44:15', src: '36.170.9.48:51206', dst: '47.96.147.121:53', geo: '🇨🇳 浙江', domain: 'dns.google', resolve: '8.8.8.8' },
-  { t: '2026-06-13 22:44:02', src: '101.6.68.247:39876', dst: '101.6.15.67:53', geo: '🇨🇳 北京|BGP', domain: 'api.github.com', resolve: '20.205.243.166' },
-  { t: '2026-06-13 22:43:48', src: '5.231.242.20:55602', dst: '101.6.28.183:53', geo: '🇨🇳 北京|BGP', domain: 'st.todesk.com', resolve: '101.6.15.130' },
-]
+const hsRows = ref<{t:string;src:string;dst:string;geo:string;domain:string;resolve:string}[]>([])
+
+async function loadPassiveDomain() {
+  try {
+    const [pdData, dnsData] = await Promise.all([
+      fetch('/sec2/passive-domain').then(r => r.json()),
+      fetch('/sec2/dns-tunnel').then(r => r.json()),
+    ])
+    // Use DNS data for history overview tables
+    if (dnsData.top_src_ips && dnsData.top_src_ips.length) {
+      hoTables.value[0] = { title: '源IP', rows: dnsData.top_src_ips.map((i: any) => [i.ip, i.count]) }
+    }
+    if (dnsData.top_dst_ips && dnsData.top_dst_ips.length) {
+      hoTables.value[1] = { title: '目标IP', rows: dnsData.top_dst_ips.map((i: any) => [i.ip, i.count]) }
+    }
+    // Use domain profiles for domain list
+    if (pdData.domains && pdData.domains.length) {
+      hoTables.value[2] = { title: '请求域名', rows: pdData.domains.map((d: any) => [d.domain, d.queries]) }
+    }
+    // Use TLD distribution as "解析结果"
+    if (pdData.tld_dist && pdData.tld_dist.length) {
+      hoTables.value[3] = { title: '解析结果', rows: pdData.tld_dist.map((t: any) => ['.' + t.tld, t.count]) }
+    }
+    // History sessions from DNS data
+    if (dnsData.sessions && dnsData.sessions.length) {
+      hsRows.value = dnsData.sessions.slice(0, 20).map((s: any) => ({
+        t: s.time, src: s.client_ip, dst: s.server_ip + ':' + s.server_port,
+        geo: s.direction || '-', domain: s.domain, resolve: s.rcode_text || '-',
+      }))
+    }
+  } catch { /* silent */ }
+}
+
+onMounted(() => { loadPassiveDomain() })
 </script>
 
 <style scoped>

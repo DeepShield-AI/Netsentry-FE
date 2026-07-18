@@ -325,8 +325,11 @@ fi
 # 默认覆盖 SSH/DNS/DHCP/HTTP/NTP/HTTPS + dashboard + watchdog 管理端口
 UI_PORT="${LISTEN##*:}"
 WD_PORT="${WATCHDOG_LISTEN##*:}"
+# 从 config.yaml 读取 deepshield 端口，加入 XDP 放行白名单
+DS_PORT="$(_yaml_section_get "$CONFIG" deepshield port)"
+DS_PORT="${DS_PORT:-30034}"
 if [[ -z "$XDP_PASS_PORTS" ]]; then
-    XDP_PASS_PORTS="[22, 53, 68, ${UI_PORT:-7080}, ${WD_PORT:-7090}]"
+    XDP_PASS_PORTS="[22, 53, 68, ${UI_PORT:-7080}, ${WD_PORT:-7090}, ${DS_PORT}]"
 elif [[ "$XDP_PASS_PORTS" != \[* ]]; then
     XDP_PASS_PORTS="[${XDP_PASS_PORTS}]"
 fi

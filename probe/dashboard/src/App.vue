@@ -25,12 +25,10 @@
           class="nav-menu"
         >
         <!-- 1. AI Bit -->
-        <router-link to="/chat" class="ai-bit-link">
-          <el-menu-item index="/chat">
-            <el-icon><ChatDotRound /></el-icon>
-            <span>AI Bit</span>
-          </el-menu-item>
-        </router-link>
+        <el-menu-item index="/chat">
+          <el-icon><ChatDotRound /></el-icon>
+          <span>AI Bit</span>
+        </el-menu-item>
 
         <!-- 2. 流量概况 -->
         <el-sub-menu index="nv-overview">
@@ -449,12 +447,6 @@ const openDocs = () => {
 .nav-menu :deep(.el-sub-menu__icon-arrow) {
   color: var(--sg-sidebar-fg-muted) !important;
   font-size: 11px;
-}
-
-.ai-bit-link {
-  text-decoration: none;
-  color: inherit;
-  display: block;
 }
 
 .sidebar-foot {
