@@ -324,7 +324,7 @@ agent:
 
     # 最低告警级别，低于此级别的告警不输出
     # 可选: info | warning | critical
-    alert_min_severity: warning
+    alert_min_severity: critical
 
     # ── 流过滤 ──
     # 过滤掉不感兴趣的微小流量，减少噪声
