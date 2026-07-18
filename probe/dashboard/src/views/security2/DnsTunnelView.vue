@@ -32,8 +32,8 @@
           <div class="dt-scroll">
             <section class="tid-chart-panel">
               <div class="tid-chart-head"><h3 class="tid-mini-title">访问趋势</h3><div class="tio-range-btns"><button type="button" class="tio-range-btn active" disabled>最近三天</button><button type="button" class="tio-range-btn" disabled>最近一月</button></div></div>
-              <div class="tid-chart-body"><span class="tid-yunit">#Session</span><div class="to-chart-plot"><div class="to-chart-placeholder">图表占位</div></div></div>
-              <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>2</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>0</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>1</strong></span></div>
+              <div class="tid-chart-body"><v-chart class="dt-trend-chart" :option="trendChartOption" autoresize /></div>
+              <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>{{ trendMax }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>{{ trendMin }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>{{ trendAvg }}</strong></span></div>
             </section>
             <div class="tid-bottom-grid">
               <section v-for="tbl in roTables" :key="tbl.title" class="tid-mini-panel">
@@ -154,8 +154,8 @@
           <div class="dt-scroll">
             <section class="tid-chart-panel">
               <div class="tid-chart-head"><div class="tid-legend"><span class="tid-legend-item"><i class="tid-legend-dot" style="background:#5470c6"></i>次数</span></div></div>
-              <div class="tid-chart-body"><span class="tid-yunit">#Session</span><div class="to-chart-plot"><div class="to-chart-placeholder">图表占位</div></div></div>
-              <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>0</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>0</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>0</strong></span></div>
+              <div class="tid-chart-body"><v-chart class="dt-trend-chart" :option="trendChartOption" autoresize /></div>
+              <div class="dtt-chart-stats"><span class="dtt-stat"><i class="dtt-stat-badge max">MAX</i>最大值 <strong>{{ trendMax }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge min">MIN</i>最小值 <strong>{{ trendMin }}</strong></span><span class="dtt-stat"><i class="dtt-stat-badge avg">AVG</i>平均值 <strong>{{ trendAvg }}</strong></span></div>
             </section>
             <div class="tid-bottom-grid">
               <section v-for="title in ['源IP', '域名 / 目标IP', '域名', '用户账号']" :key="title" class="tid-mini-panel">
@@ -208,8 +208,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import VChart from 'vue-echarts'
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import '../netvisor/nv-shared.css'
+
+use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent])
 
 const activeTab = ref('realtime-overview')
 const tabs = [
@@ -229,9 +236,37 @@ const roTables = ref([
 
 const rsRows = ref<{t:string;mac:string;src:string;dst:string;geo:string;domain:string}[]>([])
 
+const trendData = ref<{time:string;count:number}[]>([])
+const trendMax = computed(() => trendData.value.length ? Math.max(...trendData.value.map(b => b.count)) : 0)
+const trendMin = computed(() => trendData.value.length ? Math.min(...trendData.value.map(b => b.count)) : 0)
+const trendAvg = computed(() => {
+  if (!trendData.value.length) return 0
+  return Math.round(trendData.value.reduce((s, b) => s + b.count, 0) / trendData.value.length)
+})
+
+const trendChartOption = computed(() => {
+  const times = trendData.value.map(b => b.time)
+  const counts = trendData.value.map(b => b.count)
+  return {
+    tooltip: { trigger: 'axis', backgroundColor: 'rgba(255,255,255,0.95)', borderColor: '#e4e7ed', borderWidth: 1, textStyle: { color: '#303133', fontSize: 12 } },
+    grid: { left: 50, right: 20, top: 20, bottom: 30 },
+    xAxis: { type: 'category', data: times, axisLine: { lineStyle: { color: '#c8ccd0' } }, axisLabel: { fontSize: 11 } },
+    yAxis: { type: 'value', name: '#Session', nameTextStyle: { fontSize: 11, color: '#909399' }, axisLine: { show: false }, splitLine: { lineStyle: { color: '#f0f2f5', type: 'dashed' } } },
+    series: [{
+      name: 'DNS会话数', type: 'line', smooth: true, data: counts,
+      lineStyle: { color: '#5470c6', width: 2 },
+      areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(84,112,198,0.25)' }, { offset: 1, color: 'rgba(84,112,198,0.02)' }] } },
+      symbol: 'circle', symbolSize: 4, itemStyle: { color: '#5470c6' },
+    }],
+  }
+})
+
 async function loadDnsTunnel() {
   try {
     const data = await fetch('/sec2/dns-tunnel').then(r => r.json())
+    if (data.trend && data.trend.length) {
+      trendData.value = data.trend
+    }
     if (data.top_src_ips && data.top_src_ips.length) {
       const maxCnt = data.top_src_ips[0].count || 1
       roTables.value[0] = { title: '源IP', total: data.top_src_ips.length, rows: data.top_src_ips.slice(0, 8).map((i: any) => [i.ip, i.count, Math.round(i.count / maxCnt * 100)]) }
@@ -243,6 +278,9 @@ async function loadDnsTunnel() {
     if (data.top_domains && data.top_domains.length) {
       const maxCnt = data.top_domains[0].count || 1
       roTables.value[2] = { title: '域名', total: data.top_domains.length, rows: data.top_domains.slice(0, 8).map((i: any) => [i.domain, i.count, Math.round(i.count / maxCnt * 100)]) }
+    }
+    if (data.overview) {
+      // overview stats available for future use
     }
     if (data.sessions && data.sessions.length) {
       rsRows.value = data.sessions.slice(0, 20).map((s: any) => ({
@@ -262,4 +300,5 @@ onMounted(() => { loadDnsTunnel() })
 .dt-type-bar-wrap { display:inline-block; width:80px; height:6px; background:#f0f2f5; border-radius:3px; overflow:hidden; vertical-align:middle; }
 .dt-type-bar { display:block; height:100%; background:linear-gradient(90deg,#5470c6,#409eff); }
 .dt-rs-table th, .dt-rs-table td { font-size:12px; }
+.dt-trend-chart { width:100%; height:220px; }
 </style>
