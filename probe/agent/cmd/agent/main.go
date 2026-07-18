@@ -324,7 +324,8 @@ func main() {
 	// Enumerate every IPv4/IPv6 address bound on this host so the
 	// dispatcher can label sessions as outbound / inbound / internal /
 	// unknown. This runs once at startup; we don't watch for IP changes.
-	if locals := enumerateLocalIPs(); len(locals) > 0 {
+	locals := enumerateLocalIPs()
+	if len(locals) > 0 {
 		dispatcher.SetLocalIPs(locals)
 		slog.Info("direction: local IPs detected", "count", len(locals))
 	} else {
@@ -622,7 +623,7 @@ func main() {
 	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))
 	// ─── Intel enrichment hits (token-billed server lookups) ─────────────────
 	mux.HandleFunc("/intel/hits", intelHitsHandler(dispatcher.IntelEnricher()))
-	mux.HandleFunc("/intel/hit-stats", intelHitStatsHandler(chQuery))
+	mux.HandleFunc("/intel/hit-stats", intelHitStatsHandler(chQuery, locals))
 
 	// ─── Security Posture 2 (sec2) data APIs ─────────────────────────────────
 	mux.HandleFunc("/sec2/cert-analysis", sec2CertAnalysisHandler(chQuery))

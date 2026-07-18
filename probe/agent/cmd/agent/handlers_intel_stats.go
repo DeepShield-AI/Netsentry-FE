@@ -17,7 +17,7 @@ import (
 // Query params:
 //
 //	range=day|week|month (default: day)
-func intelHitStatsHandler(ch *store.ClickHouse) http.HandlerFunc {
+func intelHitStatsHandler(ch *store.ClickHouse, localIPs []string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if ch == nil {
@@ -166,12 +166,24 @@ func intelHitStatsHandler(ch *store.ClickHouse) http.HandlerFunc {
 		}
 		var topUsers []topUser
 
+		// Exclude local/probe IPs so TOP users shows real external actors.
+		excludeClause := ""
+		if len(localIPs) > 0 {
+			excludeClause = " AND src_ip NOT IN ('"
+			for i, ip := range localIPs {
+				if i > 0 {
+					excludeClause += "','"
+				}
+				excludeClause += ip
+			}
+			excludeClause += "') AND src_ip != '::' AND src_ip != '127.0.0.1'"
+		}
 		topSQL := `SELECT src_ip, count() AS cnt, max(timestamp) AS last
 			FROM netsentry.alert_logs
 			WHERE timestamp >= ? AND rule_type = 'suricata'
 				AND rule_name NOT LIKE '%invalid checksum%'
-				AND rule_name NOT LIKE '%truncated packet%'
-			GROUP BY src_ip ORDER BY cnt DESC LIMIT 10`
+				AND rule_name NOT LIKE '%truncated packet%'` + excludeClause + `
+			GROUP BY src_ip ORDER BY cnt DESC LIMIT 50`
 
 		rows4, err := conn.Query(ctx, topSQL, since)
 		if err == nil {
