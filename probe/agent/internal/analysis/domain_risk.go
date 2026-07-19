@@ -214,7 +214,7 @@ func (d *DomainRiskScorer) checkIOCMatches(ctx context.Context, domains []string
 		SELECT DISTINCT indicator
 		FROM netsentry.iocs_local
 		WHERE indicator IN (%s)
-		  AND indicator_type = 'domain'`,
+		  AND type = 'domain'`,
 		domainList)
 
 	rows, err := d.conn.Query(ctx, query)

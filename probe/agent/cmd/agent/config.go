@@ -843,6 +843,66 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			IntervalSeconds int  `yaml:"interval_seconds"`
 			RetentionDays   int  `yaml:"retention_days"`
 		} `yaml:"results_sync"`
+		Analysis struct {
+			Enabled    bool `yaml:"enabled"`
+			DNSAnomaly struct {
+				Enabled              bool    `yaml:"enabled"`
+				IntervalSeconds      int     `yaml:"interval_seconds"`
+				DGAThreshold         float64 `yaml:"dga_threshold"`
+				DGAClusterMin        int     `yaml:"dga_cluster_min"`
+				NXDomainRatioThresh  float64 `yaml:"nxdomain_ratio_threshold"`
+				NXDomainMinQueries   int     `yaml:"nxdomain_min_queries"`
+				TunnelQueryThreshold int     `yaml:"tunnel_query_threshold"`
+				TunnelAvgLenThresh   float64 `yaml:"tunnel_avg_len_threshold"`
+				MaxResults           int     `yaml:"max_results"`
+				CriticalThreshold    float64 `yaml:"critical_threshold"`
+			} `yaml:"dns_anomaly"`
+			Beaconing struct {
+				Enabled           bool    `yaml:"enabled"`
+				IntervalSeconds   int     `yaml:"interval_seconds"`
+				MinConnections    int     `yaml:"min_connections"`
+				MaxStddevSeconds  float64 `yaml:"max_stddev_seconds"`
+				MaxJitter         float64 `yaml:"max_jitter"`
+				MaxResults        int     `yaml:"max_results"`
+				MinGapSeconds     float64 `yaml:"min_gap_seconds"`
+				MaxGapSeconds     float64 `yaml:"max_gap_seconds"`
+				EmitThreshold     float64 `yaml:"emit_threshold"`
+				CriticalThreshold float64 `yaml:"critical_threshold"`
+			} `yaml:"beaconing"`
+			DomainRisk struct {
+				Enabled          bool    `yaml:"enabled"`
+				IntervalSeconds  int     `yaml:"interval_seconds"`
+				TopN             int     `yaml:"top_n"`
+				MinRiskThreshold float64 `yaml:"min_risk_threshold"`
+				WeightDGA        float64 `yaml:"weight_dga"`
+				WeightIOC        float64 `yaml:"weight_ioc"`
+				WeightClient     float64 `yaml:"weight_client"`
+				WeightNXDomain   float64 `yaml:"weight_nxdomain"`
+				WeightFrequency  float64 `yaml:"weight_frequency"`
+				WeightLength     float64 `yaml:"weight_length"`
+				FrequencyDivisor float64 `yaml:"frequency_divisor"`
+			} `yaml:"domain_risk"`
+			Correlator struct {
+				Enabled           bool    `yaml:"enabled"`
+				LookbackSeconds   int     `yaml:"lookback_seconds"`
+				MinStages         int     `yaml:"min_stages"`
+				MaxAlerts         int     `yaml:"max_alerts"`
+				MaxIOCHits        int     `yaml:"max_ioc_hits"`
+				CriticalThreshold float64 `yaml:"critical_threshold"`
+				HighThreshold     float64 `yaml:"high_threshold"`
+			} `yaml:"correlator"`
+			DailyReport struct {
+				Enabled        bool    `yaml:"enabled"`
+				Hour           int     `yaml:"hour"`
+				OutputDir      string  `yaml:"output_dir"`
+				TopN           int     `yaml:"top_n"`
+				WeightCritical float32 `yaml:"weight_critical"`
+				WeightWarning  float32 `yaml:"weight_warning"`
+				WeightIOC      float32 `yaml:"weight_ioc"`
+				WeightSuricata float32 `yaml:"weight_suricata"`
+				MaxRiskScore   float32 `yaml:"max_risk_score"`
+			} `yaml:"daily_report"`
+		} `yaml:"analysis"`
 	}
 	if err := yaml.Unmarshal(data, &u); err != nil {
 		return cfg, fmt.Errorf("parse unified config: %w", err)
@@ -1118,6 +1178,139 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if cfg.DeepShield.Chat.StreamChunkSize == 0 {
 		cfg.DeepShield.Chat.StreamChunkSize = 80
+	}
+	// Analysis engine
+	cfg.Analysis.Enabled = u.Analysis.Enabled
+	cfg.Analysis.DNSAnomaly.Enabled = u.Analysis.DNSAnomaly.Enabled
+	if u.Analysis.DNSAnomaly.IntervalSeconds > 0 {
+		cfg.Analysis.DNSAnomaly.IntervalSeconds = u.Analysis.DNSAnomaly.IntervalSeconds
+	}
+	if u.Analysis.DNSAnomaly.DGAThreshold > 0 {
+		cfg.Analysis.DNSAnomaly.DGAThreshold = u.Analysis.DNSAnomaly.DGAThreshold
+	}
+	if u.Analysis.DNSAnomaly.DGAClusterMin > 0 {
+		cfg.Analysis.DNSAnomaly.DGAClusterMin = u.Analysis.DNSAnomaly.DGAClusterMin
+	}
+	if u.Analysis.DNSAnomaly.NXDomainRatioThresh > 0 {
+		cfg.Analysis.DNSAnomaly.NXDomainRatioThresh = u.Analysis.DNSAnomaly.NXDomainRatioThresh
+	}
+	if u.Analysis.DNSAnomaly.NXDomainMinQueries > 0 {
+		cfg.Analysis.DNSAnomaly.NXDomainMinQueries = u.Analysis.DNSAnomaly.NXDomainMinQueries
+	}
+	if u.Analysis.DNSAnomaly.TunnelQueryThreshold > 0 {
+		cfg.Analysis.DNSAnomaly.TunnelQueryThreshold = u.Analysis.DNSAnomaly.TunnelQueryThreshold
+	}
+	if u.Analysis.DNSAnomaly.TunnelAvgLenThresh > 0 {
+		cfg.Analysis.DNSAnomaly.TunnelAvgLenThresh = u.Analysis.DNSAnomaly.TunnelAvgLenThresh
+	}
+	if u.Analysis.DNSAnomaly.MaxResults > 0 {
+		cfg.Analysis.DNSAnomaly.MaxResults = u.Analysis.DNSAnomaly.MaxResults
+	}
+	if u.Analysis.DNSAnomaly.CriticalThreshold > 0 {
+		cfg.Analysis.DNSAnomaly.CriticalThreshold = u.Analysis.DNSAnomaly.CriticalThreshold
+	}
+	cfg.Analysis.Beaconing.Enabled = u.Analysis.Beaconing.Enabled
+	if u.Analysis.Beaconing.IntervalSeconds > 0 {
+		cfg.Analysis.Beaconing.IntervalSeconds = u.Analysis.Beaconing.IntervalSeconds
+	}
+	if u.Analysis.Beaconing.MinConnections > 0 {
+		cfg.Analysis.Beaconing.MinConnections = u.Analysis.Beaconing.MinConnections
+	}
+	if u.Analysis.Beaconing.MaxStddevSeconds > 0 {
+		cfg.Analysis.Beaconing.MaxStddevSeconds = u.Analysis.Beaconing.MaxStddevSeconds
+	}
+	if u.Analysis.Beaconing.MaxJitter > 0 {
+		cfg.Analysis.Beaconing.MaxJitter = u.Analysis.Beaconing.MaxJitter
+	}
+	if u.Analysis.Beaconing.MaxResults > 0 {
+		cfg.Analysis.Beaconing.MaxResults = u.Analysis.Beaconing.MaxResults
+	}
+	if u.Analysis.Beaconing.MinGapSeconds > 0 {
+		cfg.Analysis.Beaconing.MinGapSeconds = u.Analysis.Beaconing.MinGapSeconds
+	}
+	if u.Analysis.Beaconing.MaxGapSeconds > 0 {
+		cfg.Analysis.Beaconing.MaxGapSeconds = u.Analysis.Beaconing.MaxGapSeconds
+	}
+	if u.Analysis.Beaconing.EmitThreshold > 0 {
+		cfg.Analysis.Beaconing.EmitThreshold = u.Analysis.Beaconing.EmitThreshold
+	}
+	if u.Analysis.Beaconing.CriticalThreshold > 0 {
+		cfg.Analysis.Beaconing.CriticalThreshold = u.Analysis.Beaconing.CriticalThreshold
+	}
+	cfg.Analysis.DomainRisk.Enabled = u.Analysis.DomainRisk.Enabled
+	if u.Analysis.DomainRisk.IntervalSeconds > 0 {
+		cfg.Analysis.DomainRisk.IntervalSeconds = u.Analysis.DomainRisk.IntervalSeconds
+	}
+	if u.Analysis.DomainRisk.TopN > 0 {
+		cfg.Analysis.DomainRisk.TopN = u.Analysis.DomainRisk.TopN
+	}
+	if u.Analysis.DomainRisk.MinRiskThreshold > 0 {
+		cfg.Analysis.DomainRisk.MinRiskThreshold = u.Analysis.DomainRisk.MinRiskThreshold
+	}
+	if u.Analysis.DomainRisk.WeightDGA > 0 {
+		cfg.Analysis.DomainRisk.WeightDGA = u.Analysis.DomainRisk.WeightDGA
+	}
+	if u.Analysis.DomainRisk.WeightIOC > 0 {
+		cfg.Analysis.DomainRisk.WeightIOC = u.Analysis.DomainRisk.WeightIOC
+	}
+	if u.Analysis.DomainRisk.WeightClient > 0 {
+		cfg.Analysis.DomainRisk.WeightClient = u.Analysis.DomainRisk.WeightClient
+	}
+	if u.Analysis.DomainRisk.WeightNXDomain > 0 {
+		cfg.Analysis.DomainRisk.WeightNXDomain = u.Analysis.DomainRisk.WeightNXDomain
+	}
+	if u.Analysis.DomainRisk.WeightFrequency > 0 {
+		cfg.Analysis.DomainRisk.WeightFrequency = u.Analysis.DomainRisk.WeightFrequency
+	}
+	if u.Analysis.DomainRisk.WeightLength > 0 {
+		cfg.Analysis.DomainRisk.WeightLength = u.Analysis.DomainRisk.WeightLength
+	}
+	if u.Analysis.DomainRisk.FrequencyDivisor > 0 {
+		cfg.Analysis.DomainRisk.FrequencyDivisor = u.Analysis.DomainRisk.FrequencyDivisor
+	}
+	cfg.Analysis.Correlator.Enabled = u.Analysis.Correlator.Enabled
+	if u.Analysis.Correlator.LookbackSeconds > 0 {
+		cfg.Analysis.Correlator.LookbackSeconds = u.Analysis.Correlator.LookbackSeconds
+	}
+	if u.Analysis.Correlator.MinStages > 0 {
+		cfg.Analysis.Correlator.MinStages = u.Analysis.Correlator.MinStages
+	}
+	if u.Analysis.Correlator.MaxAlerts > 0 {
+		cfg.Analysis.Correlator.MaxAlerts = u.Analysis.Correlator.MaxAlerts
+	}
+	if u.Analysis.Correlator.MaxIOCHits > 0 {
+		cfg.Analysis.Correlator.MaxIOCHits = u.Analysis.Correlator.MaxIOCHits
+	}
+	if u.Analysis.Correlator.CriticalThreshold > 0 {
+		cfg.Analysis.Correlator.CriticalThreshold = u.Analysis.Correlator.CriticalThreshold
+	}
+	if u.Analysis.Correlator.HighThreshold > 0 {
+		cfg.Analysis.Correlator.HighThreshold = u.Analysis.Correlator.HighThreshold
+	}
+	cfg.Analysis.DailyReport.Enabled = u.Analysis.DailyReport.Enabled
+	if u.Analysis.DailyReport.Hour > 0 {
+		cfg.Analysis.DailyReport.Hour = u.Analysis.DailyReport.Hour
+	}
+	if u.Analysis.DailyReport.OutputDir != "" {
+		cfg.Analysis.DailyReport.OutputDir = u.Analysis.DailyReport.OutputDir
+	}
+	if u.Analysis.DailyReport.TopN > 0 {
+		cfg.Analysis.DailyReport.TopN = u.Analysis.DailyReport.TopN
+	}
+	if u.Analysis.DailyReport.WeightCritical > 0 {
+		cfg.Analysis.DailyReport.WeightCritical = u.Analysis.DailyReport.WeightCritical
+	}
+	if u.Analysis.DailyReport.WeightWarning > 0 {
+		cfg.Analysis.DailyReport.WeightWarning = u.Analysis.DailyReport.WeightWarning
+	}
+	if u.Analysis.DailyReport.WeightIOC > 0 {
+		cfg.Analysis.DailyReport.WeightIOC = u.Analysis.DailyReport.WeightIOC
+	}
+	if u.Analysis.DailyReport.WeightSuricata > 0 {
+		cfg.Analysis.DailyReport.WeightSuricata = u.Analysis.DailyReport.WeightSuricata
+	}
+	if u.Analysis.DailyReport.MaxRiskScore > 0 {
+		cfg.Analysis.DailyReport.MaxRiskScore = u.Analysis.DailyReport.MaxRiskScore
 	}
 	// ResultsSync
 	cfg.ResultsSync.Enabled = u.ResultsSync.Enabled

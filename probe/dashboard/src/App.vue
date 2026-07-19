@@ -63,6 +63,26 @@
           <el-menu-item index="/sec2/asset-monitor">资产监测</el-menu-item>
         </el-sub-menu>
 
+        <!-- 4. 安全监测 (Security Analysis Engine) -->
+        <el-sub-menu index="sec-analysis">
+          <template #title>
+            <el-icon><Monitor /></el-icon>
+            <span>安全监测</span>
+          </template>
+          <el-menu-item index="/sec/analysis">监测总览</el-menu-item>
+          <el-menu-item index="/sec/analysis/dns-anomaly">DNS异常</el-menu-item>
+          <el-menu-item index="/sec/analysis/http-anomaly">HTTP异常</el-menu-item>
+          <el-menu-item index="/sec/analysis/tls-anomaly">TLS异常</el-menu-item>
+          <el-menu-item index="/sec/analysis/beaconing">心跳检测</el-menu-item>
+          <el-menu-item index="/sec/analysis/domain-risk">域名风险</el-menu-item>
+          <el-menu-item index="/sec/analysis/host-baseline">主机基线</el-menu-item>
+          <el-menu-item index="/sec/analysis/traffic-cluster">流量聚类</el-menu-item>
+          <el-menu-item index="/sec/analysis/kill-chain">攻击链</el-menu-item>
+          <el-menu-item index="/sec/analysis/scenarios">场景检测</el-menu-item>
+          <el-menu-item index="/sec/analysis/incidents">安全事件</el-menu-item>
+          <el-menu-item index="/sec/analysis/daily-stats">每日报告</el-menu-item>
+        </el-sub-menu>
+
         <!-- 5. 行为审计 -->
         <el-sub-menu index="nv-audit">
           <template #title>
@@ -233,7 +253,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Document, VideoCamera, SetUp, Files, Cpu } from '@element-plus/icons-vue'
+import { Document, VideoCamera, SetUp, Files, Cpu, Monitor } from '@element-plus/icons-vue'
 import ConnectionBadge from '@/components/ConnectionBadge.vue'
 
 const route = useRoute()
@@ -253,6 +273,7 @@ const openedMenus = computed(() => {
   // NetVisor groups
   if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/packet-drop') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
   if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/alerts') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly') || p.startsWith('/sec2/')) opened.push('nv-security')
+  if (p.startsWith('/sec/analysis')) opened.push('sec-analysis')
   if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
   if (p.startsWith('/nv/pq-') || p.startsWith('/protocol')) opened.push('nv-quality')
   if (p.startsWith('/nv/ta-')) opened.push('nv-trace')

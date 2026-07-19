@@ -617,6 +617,93 @@ export interface VpnDetectionStats {
   low_conf: number
 }
 
+// ── Security Analysis Engine ─────────────────────────────────────
+
+export interface AnalysisStatus {
+  enabled: boolean
+  dns_anomaly: boolean
+  beaconing: boolean
+  domain_risk: boolean
+  correlator: boolean
+  daily_report: boolean
+  latest_dns_count: number
+  latest_beaconing_count: number
+  latest_domain_risk_count: number
+  latest_incident_count: number
+  has_daily_stats: boolean
+}
+
+export interface DNSAnomalyResult {
+  client_ip: string
+  anomaly_type: string       // dga_cluster, nxdomain_storm, dns_tunnel
+  domain_count?: number
+  domains?: string[]
+  nx_ratio?: number
+  total_queries?: number
+  avg_query_len?: number
+  score: number
+}
+
+export interface BeaconingResult {
+  src_ip: string
+  dst_ip: string
+  dst_port: number
+  conn_count: number
+  avg_gap_sec: number
+  stddev_sec: number
+  jitter: number             // stddev/avg — lower = more suspicious
+  score: number
+}
+
+export interface DomainRiskScore {
+  tenant_id: string
+  probe_id: string
+  timestamp: string
+  domain: string
+  risk_score: number
+  dga_score: number
+  ioc_matched: number
+  client_count: number
+  query_count: number
+  factors: string            // JSON scoring breakdown
+}
+
+export interface IncidentChain {
+  tenant_id: string
+  probe_id: string
+  incident_id: number
+  created_at: string
+  updated_at: string
+  severity: string           // low/medium/high/critical
+  score: number
+  kill_chain_stages: string[]
+  involved_src_ips: string[]
+  involved_dst_ips: string[]
+  involved_domains: string[]
+  alert_ids: number[]
+  summary: string
+}
+
+export interface SecurityDailyStats {
+  tenant_id: string
+  probe_id: string
+  date: string               // YYYY-MM-DD
+  total_flows: number
+  total_bytes: number
+  unique_src_ips: number
+  unique_dst_ips: number
+  alert_info: number
+  alert_warning: number
+  alert_critical: number
+  ioc_hit_count: number
+  suricata_count: number
+  top_src_ips: string[]
+  top_dst_ips: string[]
+  top_domains: string[]
+  risk_score: number
+  available?: boolean
+}
+
 // ── IP Lookup ──────────────────────────────────────────────────────
 
 export interface IPInfo {

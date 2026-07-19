@@ -327,33 +327,64 @@ func (e *Engine) LatestDailyStats() *DailyStats {
 }
 
 // RunManual triggers a specific analyzer on-demand (for API use).
+// Results are also cached in the latest* fields so the status/list APIs reflect them.
 func (e *Engine) RunManual(ctx context.Context, analyzer string) (any, error) {
 	switch analyzer {
 	case "dns_anomaly":
 		if e.dnsDetector == nil {
 			return nil, fmt.Errorf("dns_anomaly not enabled")
 		}
-		return e.dnsDetector.Run(ctx)
+		results, err := e.dnsDetector.Run(ctx)
+		if err == nil {
+			e.latestMu.Lock()
+			e.latestDNS = results
+			e.latestMu.Unlock()
+		}
+		return results, err
 	case "beaconing":
 		if e.beaconing == nil {
 			return nil, fmt.Errorf("beaconing not enabled")
 		}
-		return e.beaconing.Run(ctx)
+		results, err := e.beaconing.Run(ctx)
+		if err == nil {
+			e.latestMu.Lock()
+			e.latestBeaconing = results
+			e.latestMu.Unlock()
+		}
+		return results, err
 	case "domain_risk":
 		if e.domainRisk == nil {
 			return nil, fmt.Errorf("domain_risk not enabled")
 		}
-		return e.domainRisk.Run(ctx)
+		results, err := e.domainRisk.Run(ctx)
+		if err == nil {
+			e.latestMu.Lock()
+			e.latestDomainRisk = results
+			e.latestMu.Unlock()
+		}
+		return results, err
 	case "correlator":
 		if e.correlator == nil {
 			return nil, fmt.Errorf("correlator not enabled")
 		}
-		return e.correlator.Run(ctx)
+		results, err := e.correlator.Run(ctx)
+		if err == nil {
+			e.latestMu.Lock()
+			e.latestIncidents = results
+			e.latestMu.Unlock()
+		}
+		return results, err
 	case "daily_report":
 		if e.dailyReport == nil {
 			return nil, fmt.Errorf("daily_report not enabled")
 		}
-		return e.dailyReport.Run(ctx, "")
+		stats, err := e.dailyReport.Run(ctx, "")
+		if err == nil && stats != nil {
+			e.latestMu.Lock()
+			e.latestDailyStats = stats
+			e.latestMu.Unlock()
+		}
+		return stats, err
 	default:
 		return nil, fmt.Errorf("unknown analyzer: %s", analyzer)
 	}

@@ -455,7 +455,7 @@ suricata:
 # 基于 PCAP 分段提取流级别统计特征（用于 ML 异常检测）
 flowfeat:
     # 是否启用流特征提取
-    enabled: false
+    enabled: true
 
     # FlowFeat 可执行文件路径
     bin_path: probe/flowfeat/netsentry-flowfeat
@@ -485,7 +485,7 @@ flowfeat:
 # 无需依赖 PCAP 文件，适合高速实时场景。
 flowfeat_online:
     # 是否启用在线特征提取
-    enabled: false
+    enabled: true
 
     # FFT 频域特征 Top N（默认 10）
     fft_top_n: 10
@@ -514,7 +514,7 @@ flowfeat_online:
 # 依赖：需启用 ClickHouse（store.clickhouse.endpoint 非空）。
 analysis:
     # 总开关
-    enabled: false
+    enabled: true
 
     # DNS 异常检测（DGA 集群 + NXDOMAIN 风暴 + DNS 隧道）
     dns_anomaly:
@@ -584,7 +584,7 @@ analysis:
 zeek:
     # 是否启用 Zeek 分析
     # 需先安装 Zeek: https://docs.zeek.org/en/current/install.html
-    enabled: false
+    enabled: true
 
     # Zeek 可执行文件路径
     bin_path: /opt/zeek/bin/zeek

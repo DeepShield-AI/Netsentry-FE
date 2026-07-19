@@ -273,6 +273,20 @@ const router = createRouter({
     { path: '/nv/sm-log-settings', name: 'nv-sm-log-settings', component: () => import('@/views/netvisor/SmLogSettingsView.vue'), meta: { title: 'NetVisor — 日志设置' } },
     { path: '/nv/sm-llm-settings', name: 'nv-sm-llm-settings', component: () => import('@/views/netvisor/SmLlmSettingsView.vue'), meta: { title: 'NetVisor — 大模型设置' } },
 
+    // ── 11b. 安全监测 (Security Analysis Engine) ─────────────────────
+    { path: '/sec/analysis', name: 'sec-analysis-overview', component: () => import('@/views/analysis/SecurityOverviewView.vue'), meta: { title: '安全监测 — 总览' } },
+    { path: '/sec/analysis/dns-anomaly', name: 'sec-dns-anomaly', component: () => import('@/views/analysis/DnsAnomalyView.vue'), meta: { title: '安全监测 — DNS异常' } },
+    { path: '/sec/analysis/beaconing', name: 'sec-beaconing', component: () => import('@/views/analysis/BeaconingView.vue'), meta: { title: '安全监测 — 心跳检测' } },
+    { path: '/sec/analysis/domain-risk', name: 'sec-domain-risk', component: () => import('@/views/analysis/DomainRiskView.vue'), meta: { title: '安全监测 — 域名风险' } },
+    { path: '/sec/analysis/incidents', name: 'sec-incidents', component: () => import('@/views/analysis/IncidentView.vue'), meta: { title: '安全监测 — 安全事件' } },
+    { path: '/sec/analysis/daily-stats', name: 'sec-daily-stats', component: () => import('@/views/analysis/DailyStatsView.vue'), meta: { title: '安全监测 — 每日报告' } },
+    { path: '/sec/analysis/http-anomaly', name: 'sec-http-anomaly', component: () => import('@/views/analysis/HttpAnomalyView.vue'), meta: { title: '安全监测 — HTTP异常' } },
+    { path: '/sec/analysis/tls-anomaly', name: 'sec-tls-anomaly', component: () => import('@/views/analysis/TlsAnomalyView.vue'), meta: { title: '安全监测 — TLS异常' } },
+    { path: '/sec/analysis/host-baseline', name: 'sec-host-baseline', component: () => import('@/views/analysis/HostBaselineView.vue'), meta: { title: '安全监测 — 主机基线' } },
+    { path: '/sec/analysis/kill-chain', name: 'sec-kill-chain', component: () => import('@/views/analysis/KillChainView.vue'), meta: { title: '安全监测 — 攻击链' } },
+    { path: '/sec/analysis/scenarios', name: 'sec-scenarios', component: () => import('@/views/analysis/ScenarioView.vue'), meta: { title: '安全监测 — 场景检测' } },
+    { path: '/sec/analysis/traffic-cluster', name: 'sec-traffic-cluster', component: () => import('@/views/analysis/TrafficClusterView.vue'), meta: { title: '安全监测 — 流量聚类' } },
+
     // ── 12. 安全态势2（from Netsentry-FE）─────────────────────────────
     { path: '/sec2/threat-intel', name: 'sec2-threat-intel', component: () => import('@/views/security2/ThreatIntelView.vue'), meta: { title: '安全态势2 — 威胁情报' } },
     { path: '/sec2/certificate-analysis', name: 'sec2-certificate-analysis', component: () => import('@/views/security2/CertificateAnalysisView.vue'), meta: { title: '安全态势2 — 证书分析' } },

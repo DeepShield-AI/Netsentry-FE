@@ -42,6 +42,12 @@ import type {
   VpnDetection,
   VpnDetectionStats,
   IPInfo,
+  AnalysisStatus,
+  DNSAnomalyResult,
+  BeaconingResult,
+  DomainRiskScore,
+  IncidentChain,
+  SecurityDailyStats,
 } from './types'
 
 // historyQS serialises a HistoryQuery into a `?k=v&...` string. Empty /
@@ -429,6 +435,23 @@ export const api = {
       recent_hits?: Array<{ time: string; src_ip: string; dst_ip: string; proto: string; level: string; ioc: string; rule_id: number }>
       top_users?: Array<{ ip: string; count: number; last_seen: string }>
     }>(`/intel/hit-stats?range=${range}`),
+
+  // ── Security Analysis Engine API ────────────────────────────────
+  analysisStatus: () => getJSON<AnalysisStatus>('/analysis/status'),
+  analysisDnsAnomalies: () =>
+    getJSON<{ count: number; results: DNSAnomalyResult[] }>('/analysis/dns-anomalies'),
+  analysisBeaconing: () =>
+    getJSON<{ count: number; results: BeaconingResult[] }>('/analysis/beaconing'),
+  analysisDomainRisk: () =>
+    getJSON<{ count: number; results: DomainRiskScore[] }>('/analysis/domain-risk'),
+  analysisIncidents: () =>
+    getJSON<{ count: number; results: IncidentChain[] }>('/analysis/incidents'),
+  analysisDailyStats: () =>
+    getJSON<SecurityDailyStats>('/analysis/daily-stats'),
+  analysisRunManual: (analyzer: string) =>
+    getJSON<{ analyzer: string; result: any }>('/analysis/run?analyzer=' + encodeURIComponent(analyzer), {
+      method: 'POST',
+    }),
 
   // ── AI Chat API (SSE streaming) ────────────────────────────────
   chat: (messages: { role: string; content: string }[]) =>
