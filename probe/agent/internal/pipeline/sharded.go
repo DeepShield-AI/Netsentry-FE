@@ -34,6 +34,7 @@ package pipeline
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"runtime"
 	"sync"
@@ -42,6 +43,7 @@ import (
 	"netsentry/probe/agent/internal/alert"
 	"netsentry/probe/agent/internal/anomaly"
 	"netsentry/probe/agent/internal/correlate"
+	"netsentry/probe/agent/internal/flowfeat"
 	"netsentry/probe/agent/internal/intel"
 	"netsentry/probe/agent/internal/intel/ja3"
 	"netsentry/probe/agent/internal/ipc"
@@ -49,6 +51,7 @@ import (
 	"netsentry/probe/agent/internal/store"
 	"netsentry/probe/agent/internal/trafficstats"
 	"netsentry/probe/agent/internal/vpndetect"
+	"netsentry/probe/agent/pkg/model"
 )
 
 // flowSink is the subset of Dispatcher behaviour that the IPC pump layer
@@ -373,4 +376,40 @@ func (s *ShardedDispatcher) SetIOCHitDir(dir string) {
 // TrafficStats returns the shared traffic aggregator (identical across shards).
 func (s *ShardedDispatcher) TrafficStats() *trafficstats.Aggregator {
 	return s.shards[0].TrafficStats()
+}
+
+// SetFlowFeatManagers creates and installs per-shard flow feature managers.
+// Each shard gets its own Manager (no cross-shard locking) with a shared
+// emitter that pushes features to the store.
+func (s *ShardedDispatcher) SetFlowFeatManagers(cfg flowfeat.Config, st store.Store, log func(int) *slog.Logger) {
+	for i, d := range s.shards {
+		mgr := flowfeat.NewManager(cfg, func(f *model.FlowFeature) {
+			st.PushFlowFeature(f)
+		}, log(i))
+		d.SetFlowFeatManager(mgr)
+	}
+}
+
+// RunFlowFeatSweepers starts per-shard background sweepers. Blocks until ctx
+// is cancelled. All sweepers run in separate goroutines; the returned channel
+// signals when all have exited.
+func (s *ShardedDispatcher) RunFlowFeatSweepers(ctx context.Context, interval time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, d := range s.shards {
+		mgr := d.FlowFeatManager()
+		if mgr == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(m *flowfeat.Manager) {
+			defer wg.Done()
+			m.RunSweeper(ctx, interval)
+		}(mgr)
+	}
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	return done
 }

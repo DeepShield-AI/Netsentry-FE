@@ -479,6 +479,106 @@ flowfeat:
     fft_top_n: 10
 
 
+# ─── FlowFeat Online 实时流特征提取 ──────────────────────────────
+# 在线模式：每个 IP 包实时更新流级统计特征（Welford 统计、t-digest
+# 分位数、FFT 频域），流关闭时自动写入 flow_features 表。
+# 无需依赖 PCAP 文件，适合高速实时场景。
+flowfeat_online:
+    # 是否启用在线特征提取
+    enabled: false
+
+    # FFT 频域特征 Top N（默认 10）
+    fft_top_n: 10
+
+    # 每方向每流 IAT 采样上限（用于 FFT，默认 10000）
+    max_iat_samples: 10000
+
+    # 最大并发跟踪流数（防止 OOM，默认 500000）
+    max_flows: 500000
+
+    # 空闲超时（秒）：流无新包超过此时间自动 flush（默认 120）
+    idle_timeout_s: 120
+
+    # 后台清扫间隔（秒）：定期检查并 flush 超时流（默认 30）
+    sweep_interval_s: 30
+
+    # t-digest 压缩因子（默认 100，越大精度越高但内存更多）
+    tdigest_compression: 100
+
+
+# ─── Security Analysis 安全分析引擎 ──────────────────────────────
+# 基于 ClickHouse 多表数据的周期性安全分析：DNS 异常检测、Beaconing
+# 检测、域名风险评分、多源攻击链关联、每日安全态势报告。
+# 结果写入专属表：security_events, domain_risk_scores, incident_chains,
+# security_daily_stats。
+# 依赖：需启用 ClickHouse（store.clickhouse.endpoint 非空）。
+analysis:
+    # 总开关
+    enabled: false
+
+    # DNS 异常检测（DGA 集群 + NXDOMAIN 风暴 + DNS 隧道）
+    dns_anomaly:
+        enabled: true
+        interval_seconds: 300        # 5 分钟检测窗口
+        dga_threshold: 0.7           # DGA 评分阈值（0-1）
+        dga_cluster_min: 5           # 同一客户端 DGA 域名数 ≥ 此值触发
+        nxdomain_ratio_threshold: 0.5  # NXDOMAIN 比率阈值
+        nxdomain_min_queries: 100    # 最少查询数才评估 NXDOMAIN 比率
+        tunnel_query_threshold: 200  # 同一 2LD 查询数超过此值视为隧道嫌疑
+        tunnel_avg_len_threshold: 40 # 域名平均长度超过此值视为隧道嫌疑
+        max_results: 50              # 每类检测最大返回条数
+        critical_threshold: 0.8      # 评分 ≥ 此值为 critical 级别
+
+    # Beaconing 检测（周期性 C2 回连识别）
+    beaconing:
+        enabled: true
+        interval_seconds: 3600       # 1 小时窗口
+        min_connections: 20          # 最少连接数
+        max_stddev_seconds: 2.0      # 间隔标准差 < 此值 = 周期性
+        max_jitter: 0.1              # stddev/avg < 此值 = 高度可疑
+        max_results: 100             # 最大返回候选数
+        min_gap_seconds: 5           # 过滤掉间隔 < 5s 的 keep-alive
+        max_gap_seconds: 7200        # 忽略间隔 > 2h 的连接
+        emit_threshold: 0.5          # 评分 ≥ 此值才生成告警
+        critical_threshold: 0.8      # 评分 ≥ 此值为 critical
+
+    # 域名风险评分（多信号加权评估）
+    domain_risk:
+        enabled: true
+        interval_seconds: 3600       # 1 小时评估一次
+        top_n: 100                   # 每次评估 Top N 活跃域名
+        min_risk_threshold: 0.2      # 最小输出阈值
+        weight_dga: 0.25             # DGA 信号权重
+        weight_ioc: 0.20             # IOC 命中权重
+        weight_client: 0.15          # 客户端分布权重
+        weight_nxdomain: 0.10        # NXDOMAIN 比率权重
+        weight_frequency: 0.15       # 查询频率权重
+        weight_length: 0.15          # 域名长度权重
+        frequency_divisor: 500       # 频率归一化除数
+
+    # 攻击链关联（多源融合 Kill Chain 映射）
+    correlator:
+        enabled: true
+        lookback_seconds: 3600       # 回溯 1 小时的告警
+        min_stages: 3                # 覆盖 ≥ 3 个 Kill Chain 阶段才升级
+        max_alerts: 5000             # 单次查询告警上限
+        max_ioc_hits: 2000           # 单次 IOC 命中查询上限
+        critical_threshold: 0.7      # 归一化分 ≥ 此值 = critical
+        high_threshold: 0.4          # 归一化分 ≥ 此值 = high
+
+    # 每日安全摘要
+    daily_report:
+        enabled: true
+        hour: 2                      # 每天 UTC 凌晨 2 点生成
+        output_dir: results/reports  # 报告输出目录
+        top_n: 10                    # Top N 实体（源 IP/目的 IP/域名）
+        weight_critical: 10          # 每条 critical 告警的风险分贡献
+        weight_warning: 2            # 每条 warning 告警的风险分贡献
+        weight_ioc: 5                # 每条 IOC 命中的风险分贡献
+        weight_suricata: 3           # 每条 Suricata 事件的风险分贡献
+        max_risk_score: 100          # 每日风险分上限
+
+
 # ─── Zeek 深度协议分析 ───────────────────────────────────────────
 # 集成 Zeek (前 Bro) 进行离线深度协议解析
 zeek:

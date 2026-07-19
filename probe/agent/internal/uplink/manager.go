@@ -159,16 +159,17 @@ func (m *Manager) SetConfigSync(cs *ConfigSync) {
 
 func (m *Manager) store() store.Store { return m.Store() }
 
-func (m *Manager) PushTLS(s *model.Session)            { m.store().PushTLS(s) }
-func (m *Manager) PushFlow(f *model.Flow)              { m.store().PushFlow(f) }
-func (m *Manager) PushL2Frame(f *model.Flow)           { m.store().PushL2Frame(f) }
-func (m *Manager) PushAlert(a *model.Alert)            { m.store().PushAlert(a) }
-func (m *Manager) PushDNSTx(t *model.DNSTransaction)   { m.store().PushDNSTx(t) }
-func (m *Manager) PushHTTPTx(t *model.HTTPTransaction) { m.store().PushHTTPTx(t) }
-func (m *Manager) PushSegment(s *model.PcapSegment)    { m.store().PushSegment(s) }
-func (m *Manager) PushSSH(s *model.Session)            { m.store().PushSSH(s) }
-func (m *Manager) Stats() *store.Stats                 { return m.store().Stats() }
-func (m *Manager) Close(ctx context.Context) error     { return m.store().Close(ctx) }
+func (m *Manager) PushTLS(s *model.Session)             { m.store().PushTLS(s) }
+func (m *Manager) PushFlow(f *model.Flow)               { m.store().PushFlow(f) }
+func (m *Manager) PushL2Frame(f *model.Flow)            { m.store().PushL2Frame(f) }
+func (m *Manager) PushAlert(a *model.Alert)             { m.store().PushAlert(a) }
+func (m *Manager) PushDNSTx(t *model.DNSTransaction)    { m.store().PushDNSTx(t) }
+func (m *Manager) PushHTTPTx(t *model.HTTPTransaction)  { m.store().PushHTTPTx(t) }
+func (m *Manager) PushSegment(s *model.PcapSegment)     { m.store().PushSegment(s) }
+func (m *Manager) PushSSH(s *model.Session)             { m.store().PushSSH(s) }
+func (m *Manager) PushFlowFeature(f *model.FlowFeature) { m.store().PushFlowFeature(f) }
+func (m *Manager) Stats() *store.Stats                  { return m.store().Stats() }
+func (m *Manager) Close(ctx context.Context) error      { return m.store().Close(ctx) }
 
 // Connect establishes the uplink: creates client, batcher, heartbeat,
 // wraps the store with TeeStore, and starts goroutines.
@@ -626,13 +627,14 @@ type flowAggStore struct {
 	flowAgg *store.FlowAggregator
 }
 
-func (f *flowAggStore) PushTLS(s *model.Session)             { f.inner.PushTLS(s) }
-func (f *flowAggStore) PushFlow(fl *model.Flow)              { f.flowAgg.Push(fl) }
-func (f *flowAggStore) PushL2Frame(fl *model.Flow)           { f.inner.PushL2Frame(fl) }
-func (f *flowAggStore) PushAlert(a *model.Alert)             { f.inner.PushAlert(a) }
-func (f *flowAggStore) PushDNSTx(tx *model.DNSTransaction)   { f.inner.PushDNSTx(tx) }
-func (f *flowAggStore) PushHTTPTx(tx *model.HTTPTransaction) { f.inner.PushHTTPTx(tx) }
-func (f *flowAggStore) PushSegment(s *model.PcapSegment)     { f.inner.PushSegment(s) }
-func (f *flowAggStore) PushSSH(s *model.Session)             { f.inner.PushSSH(s) }
-func (f *flowAggStore) Stats() *store.Stats                  { return f.inner.Stats() }
-func (f *flowAggStore) Close(ctx context.Context) error      { return f.inner.Close(ctx) }
+func (f *flowAggStore) PushTLS(s *model.Session)              { f.inner.PushTLS(s) }
+func (f *flowAggStore) PushFlow(fl *model.Flow)               { f.flowAgg.Push(fl) }
+func (f *flowAggStore) PushL2Frame(fl *model.Flow)            { f.inner.PushL2Frame(fl) }
+func (f *flowAggStore) PushAlert(a *model.Alert)              { f.inner.PushAlert(a) }
+func (f *flowAggStore) PushDNSTx(tx *model.DNSTransaction)    { f.inner.PushDNSTx(tx) }
+func (f *flowAggStore) PushHTTPTx(tx *model.HTTPTransaction)  { f.inner.PushHTTPTx(tx) }
+func (f *flowAggStore) PushSegment(s *model.PcapSegment)      { f.inner.PushSegment(s) }
+func (f *flowAggStore) PushSSH(s *model.Session)              { f.inner.PushSSH(s) }
+func (f *flowAggStore) PushFlowFeature(ff *model.FlowFeature) { f.inner.PushFlowFeature(ff) }
+func (f *flowAggStore) Stats() *store.Stats                   { return f.inner.Stats() }
+func (f *flowAggStore) Close(ctx context.Context) error       { return f.inner.Close(ctx) }

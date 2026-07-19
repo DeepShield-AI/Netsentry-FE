@@ -82,6 +82,20 @@ type AgentConfig struct {
 		FFTTopN      int `yaml:"fft_top_n"`      // number of top IAT FFT frequency features
 	} `yaml:"flowfeat"`
 
+	// FlowfeatOnline enables real-time per-packet flow feature extraction
+	// without PCAP dependency. Features are computed using Welford (stats),
+	// t-digest (quantiles), and FFT (frequency), then emitted to ClickHouse
+	// when flows close (FIN/RST) or idle-timeout.
+	FlowfeatOnline struct {
+		Enabled        bool `yaml:"enabled"`             // enable online extraction (default false)
+		FFTTopN        int  `yaml:"fft_top_n"`           // top-N FFT frequency features (default 10)
+		MaxIATSamples  int  `yaml:"max_iat_samples"`     // max IAT samples per direction per flow (default 10000)
+		MaxFlows       int  `yaml:"max_flows"`           // max concurrent tracked flows (default 500000)
+		IdleTimeoutS   int  `yaml:"idle_timeout_s"`      // flush flows after idle seconds (default 120)
+		SweepIntervalS int  `yaml:"sweep_interval_s"`    // background sweep cadence (default 30)
+		TDigestComp    int  `yaml:"tdigest_compression"` // t-digest compression factor (default 100)
+	} `yaml:"flowfeat_online"`
+
 	// ML controls the inference client that sends flow feature vectors to
 	// the netsentry-ml service (Python FastAPI + ONNX Runtime).
 	ML struct {
@@ -234,6 +248,72 @@ type AgentConfig struct {
 	NetVisor struct {
 		ControllerURL string `yaml:"controller_url"` // e.g. "http://127.0.0.1:9091"
 	} `yaml:"netvisor"`
+
+	// Analysis is the security analysis engine: periodic anomaly detection,
+	// domain risk scoring, beaconing detection, attack chain correlation,
+	// and daily security posture reports. Results are batch-persisted to
+	// dedicated ClickHouse tables (security_events, domain_risk_scores,
+	// incident_chains, security_daily_stats).
+	Analysis struct {
+		Enabled    bool `yaml:"enabled"`
+		DNSAnomaly struct {
+			Enabled              bool    `yaml:"enabled"`
+			IntervalSeconds      int     `yaml:"interval_seconds"`
+			DGAThreshold         float64 `yaml:"dga_threshold"`
+			DGAClusterMin        int     `yaml:"dga_cluster_min"`
+			NXDomainRatioThresh  float64 `yaml:"nxdomain_ratio_threshold"`
+			NXDomainMinQueries   int     `yaml:"nxdomain_min_queries"`
+			TunnelQueryThreshold int     `yaml:"tunnel_query_threshold"`
+			TunnelAvgLenThresh   float64 `yaml:"tunnel_avg_len_threshold"`
+			MaxResults           int     `yaml:"max_results"`
+			CriticalThreshold    float64 `yaml:"critical_threshold"`
+		} `yaml:"dns_anomaly"`
+		Beaconing struct {
+			Enabled           bool    `yaml:"enabled"`
+			IntervalSeconds   int     `yaml:"interval_seconds"`
+			MinConnections    int     `yaml:"min_connections"`
+			MaxStddevSeconds  float64 `yaml:"max_stddev_seconds"`
+			MaxJitter         float64 `yaml:"max_jitter"`
+			MaxResults        int     `yaml:"max_results"`
+			MinGapSeconds     float64 `yaml:"min_gap_seconds"`
+			MaxGapSeconds     float64 `yaml:"max_gap_seconds"`
+			EmitThreshold     float64 `yaml:"emit_threshold"`
+			CriticalThreshold float64 `yaml:"critical_threshold"`
+		} `yaml:"beaconing"`
+		DomainRisk struct {
+			Enabled          bool    `yaml:"enabled"`
+			IntervalSeconds  int     `yaml:"interval_seconds"`
+			TopN             int     `yaml:"top_n"`
+			MinRiskThreshold float64 `yaml:"min_risk_threshold"`
+			WeightDGA        float64 `yaml:"weight_dga"`
+			WeightIOC        float64 `yaml:"weight_ioc"`
+			WeightClient     float64 `yaml:"weight_client"`
+			WeightNXDomain   float64 `yaml:"weight_nxdomain"`
+			WeightFrequency  float64 `yaml:"weight_frequency"`
+			WeightLength     float64 `yaml:"weight_length"`
+			FrequencyDivisor float64 `yaml:"frequency_divisor"`
+		} `yaml:"domain_risk"`
+		Correlator struct {
+			Enabled           bool    `yaml:"enabled"`
+			LookbackSeconds   int     `yaml:"lookback_seconds"`
+			MinStages         int     `yaml:"min_stages"`
+			MaxAlerts         int     `yaml:"max_alerts"`
+			MaxIOCHits        int     `yaml:"max_ioc_hits"`
+			CriticalThreshold float64 `yaml:"critical_threshold"`
+			HighThreshold     float64 `yaml:"high_threshold"`
+		} `yaml:"correlator"`
+		DailyReport struct {
+			Enabled        bool    `yaml:"enabled"`
+			Hour           int     `yaml:"hour"`
+			OutputDir      string  `yaml:"output_dir"`
+			TopN           int     `yaml:"top_n"`
+			WeightCritical float32 `yaml:"weight_critical"`
+			WeightWarning  float32 `yaml:"weight_warning"`
+			WeightIOC      float32 `yaml:"weight_ioc"`
+			WeightSuricata float32 `yaml:"weight_suricata"`
+			MaxRiskScore   float32 `yaml:"max_risk_score"`
+		} `yaml:"daily_report"`
+	} `yaml:"analysis"`
 }
 
 // DeepShieldServerURL constructs the full HTTP URL from Server + Port.

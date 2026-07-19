@@ -24,9 +24,11 @@ import (
 	"time"
 
 	"netsentry/probe/agent/internal/alert"
+	"netsentry/probe/agent/internal/analysis"
 	"netsentry/probe/agent/internal/cache"
 	"netsentry/probe/agent/internal/causal"
 	"netsentry/probe/agent/internal/correlate"
+	"netsentry/probe/agent/internal/flowfeat"
 	"netsentry/probe/agent/internal/intel"
 	"netsentry/probe/agent/internal/intel/ja3"
 	"netsentry/probe/agent/internal/ipc"
@@ -1067,6 +1069,149 @@ func main() {
 		go runFlowfeatWorker(ctx, fw)
 	} else if cfg.Flowfeat.Enabled {
 		slog.Warn("flowfeat: enabled but inactive (needs ClickHouse + flowfeat.bin_path)")
+	}
+
+	// ─── flowfeat online: real-time per-packet feature extraction ──────────
+	if cfg.FlowfeatOnline.Enabled {
+		ffCfg := flowfeat.Config{
+			Enabled:       true,
+			FFTTopN:       cfg.FlowfeatOnline.FFTTopN,
+			MaxIATSamples: cfg.FlowfeatOnline.MaxIATSamples,
+			MaxFlows:      cfg.FlowfeatOnline.MaxFlows,
+			IdleTimeout:   time.Duration(cfg.FlowfeatOnline.IdleTimeoutS) * time.Second,
+			TDigestComp:   cfg.FlowfeatOnline.TDigestComp,
+		}
+		// Apply defaults for zero-value config fields.
+		if ffCfg.FFTTopN <= 0 {
+			ffCfg.FFTTopN = 10
+		}
+		if ffCfg.MaxIATSamples <= 0 {
+			ffCfg.MaxIATSamples = 10000
+		}
+		if ffCfg.MaxFlows <= 0 {
+			ffCfg.MaxFlows = 500000
+		}
+		if ffCfg.IdleTimeout <= 0 {
+			ffCfg.IdleTimeout = 120 * time.Second
+		}
+		if ffCfg.TDigestComp <= 0 {
+			ffCfg.TDigestComp = 100
+		}
+		sweepInterval := time.Duration(cfg.FlowfeatOnline.SweepIntervalS) * time.Second
+		if sweepInterval <= 0 {
+			sweepInterval = 30 * time.Second
+		}
+		dispatcher.SetFlowFeatManagers(ffCfg, st, func(shard int) *slog.Logger {
+			return logger.With("component", "flowfeat-online", "shard", shard)
+		})
+		dispatcher.RunFlowFeatSweepers(ctx, sweepInterval)
+		slog.Info("flowfeat-online: enabled",
+			"fft_top_n", ffCfg.FFTTopN,
+			"max_iat_samples", ffCfg.MaxIATSamples,
+			"max_flows", ffCfg.MaxFlows,
+			"idle_timeout", ffCfg.IdleTimeout,
+			"sweep_interval", sweepInterval,
+			"shards", dispatcher.ShardCount())
+	}
+
+	// ─── Security Analysis Engine ─────────────────────────────────────────
+	// Periodic anomaly detection (DNS, beaconing, TLS), domain risk scoring,
+	// multi-source attack chain correlation, and daily security posture
+	// reports. Results batch-persisted to dedicated ClickHouse tables.
+	var analysisEngine *analysis.Engine
+	if cfg.Analysis.Enabled && chQuery != nil {
+		// Ensure ClickHouse tables exist
+		if err := analysis.EnsureTables(ctx, chQuery.Conn()); err != nil {
+			slog.Warn("analysis: table creation failed (non-fatal)", "err", err)
+		}
+
+		analysisCfg := analysis.Config{
+			Enabled:  true,
+			TenantID: cfg.Agent.TenantID,
+			ProbeID:  cfg.Agent.ProbeID,
+			DNSAnomaly: analysis.DNSAnomalyConfig{
+				Enabled:              cfg.Analysis.DNSAnomaly.Enabled,
+				IntervalSeconds:      cfg.Analysis.DNSAnomaly.IntervalSeconds,
+				DGAThreshold:         cfg.Analysis.DNSAnomaly.DGAThreshold,
+				DGAClusterMin:        cfg.Analysis.DNSAnomaly.DGAClusterMin,
+				NXDomainRatioThresh:  cfg.Analysis.DNSAnomaly.NXDomainRatioThresh,
+				NXDomainMinQueries:   cfg.Analysis.DNSAnomaly.NXDomainMinQueries,
+				TunnelQueryThreshold: cfg.Analysis.DNSAnomaly.TunnelQueryThreshold,
+				TunnelAvgLenThresh:   cfg.Analysis.DNSAnomaly.TunnelAvgLenThresh,
+				MaxResults:           cfg.Analysis.DNSAnomaly.MaxResults,
+				CriticalThreshold:    cfg.Analysis.DNSAnomaly.CriticalThreshold,
+			},
+			Beaconing: analysis.BeaconingConfig{
+				Enabled:           cfg.Analysis.Beaconing.Enabled,
+				IntervalSeconds:   cfg.Analysis.Beaconing.IntervalSeconds,
+				MinConnections:    cfg.Analysis.Beaconing.MinConnections,
+				MaxStddevSeconds:  cfg.Analysis.Beaconing.MaxStddevSeconds,
+				MaxJitter:         cfg.Analysis.Beaconing.MaxJitter,
+				MaxResults:        cfg.Analysis.Beaconing.MaxResults,
+				MinGapSeconds:     cfg.Analysis.Beaconing.MinGapSeconds,
+				MaxGapSeconds:     cfg.Analysis.Beaconing.MaxGapSeconds,
+				EmitThreshold:     cfg.Analysis.Beaconing.EmitThreshold,
+				CriticalThreshold: cfg.Analysis.Beaconing.CriticalThreshold,
+			},
+			DomainRisk: analysis.DomainRiskConfig{
+				Enabled:          cfg.Analysis.DomainRisk.Enabled,
+				IntervalSeconds:  cfg.Analysis.DomainRisk.IntervalSeconds,
+				TopN:             cfg.Analysis.DomainRisk.TopN,
+				MinRiskThreshold: cfg.Analysis.DomainRisk.MinRiskThreshold,
+				WeightDGA:        cfg.Analysis.DomainRisk.WeightDGA,
+				WeightIOC:        cfg.Analysis.DomainRisk.WeightIOC,
+				WeightClient:     cfg.Analysis.DomainRisk.WeightClient,
+				WeightNXDomain:   cfg.Analysis.DomainRisk.WeightNXDomain,
+				WeightFrequency:  cfg.Analysis.DomainRisk.WeightFrequency,
+				WeightLength:     cfg.Analysis.DomainRisk.WeightLength,
+				FrequencyDivisor: cfg.Analysis.DomainRisk.FrequencyDivisor,
+			},
+			Correlator: analysis.CorrelatorConfig{
+				Enabled:           cfg.Analysis.Correlator.Enabled,
+				LookbackSeconds:   cfg.Analysis.Correlator.LookbackSeconds,
+				MinStages:         cfg.Analysis.Correlator.MinStages,
+				MaxAlerts:         cfg.Analysis.Correlator.MaxAlerts,
+				MaxIOCHits:        cfg.Analysis.Correlator.MaxIOCHits,
+				CriticalThreshold: cfg.Analysis.Correlator.CriticalThreshold,
+				HighThreshold:     cfg.Analysis.Correlator.HighThreshold,
+			},
+			DailyReport: analysis.DailyReportConfig{
+				Enabled:        cfg.Analysis.DailyReport.Enabled,
+				Hour:           cfg.Analysis.DailyReport.Hour,
+				OutputDir:      cfg.Analysis.DailyReport.OutputDir,
+				TopN:           cfg.Analysis.DailyReport.TopN,
+				WeightCritical: cfg.Analysis.DailyReport.WeightCritical,
+				WeightWarning:  cfg.Analysis.DailyReport.WeightWarning,
+				WeightIOC:      cfg.Analysis.DailyReport.WeightIOC,
+				WeightSuricata: cfg.Analysis.DailyReport.WeightSuricata,
+				MaxRiskScore:   cfg.Analysis.DailyReport.MaxRiskScore,
+			},
+		}
+
+		conn := chQuery.Conn()
+		analysisEngine = analysis.NewEngine(analysisCfg, conn,
+			logger.With("component", "analysis"),
+			func(ctx context.Context, events []*analysis.SecurityEvent) error {
+				return analysis.FlushSecurityEvents(ctx, conn, events)
+			},
+			func(ctx context.Context, scores []*analysis.DomainRiskScore) error {
+				return analysis.FlushDomainRiskScores(ctx, conn, scores)
+			},
+			func(ctx context.Context, chains []*analysis.IncidentChain) error {
+				return analysis.FlushIncidentChains(ctx, conn, chains)
+			},
+			func(ctx context.Context, stats []*analysis.DailyStats) error {
+				return analysis.FlushDailyStats(ctx, conn, stats)
+			},
+		)
+		go analysisEngine.Run(ctx)
+		analysisEngine.RegisterHandlers(mux)
+		slog.Info("analysis engine: started",
+			"dns_anomaly", cfg.Analysis.DNSAnomaly.Enabled,
+			"beaconing", cfg.Analysis.Beaconing.Enabled,
+			"domain_risk", cfg.Analysis.DomainRisk.Enabled,
+			"correlator", cfg.Analysis.Correlator.Enabled,
+			"daily_report", cfg.Analysis.DailyReport.Enabled)
 	}
 
 	// ─── Suricata IDS (managed subprocess) ─────────────────────────────

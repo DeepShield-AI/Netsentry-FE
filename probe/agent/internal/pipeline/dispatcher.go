@@ -33,6 +33,7 @@ import (
 	"netsentry/probe/agent/internal/anomaly"
 	"netsentry/probe/agent/internal/cache"
 	"netsentry/probe/agent/internal/correlate"
+	"netsentry/probe/agent/internal/flowfeat"
 	"netsentry/probe/agent/internal/intel"
 	"netsentry/probe/agent/internal/intel/ja3"
 	"netsentry/probe/agent/internal/ipc"
@@ -367,6 +368,11 @@ type Dispatcher struct {
 	iocCheckedGen uint8     // 0 or 1 — active generation
 	iocLastSwap   time.Time // last generation swap timestamp
 
+	// flowfeatMgr is the online flow feature extractor. When non-nil, every
+	// IP packet is fed to the accumulator and features are emitted on flow
+	// close. Nil-safe; nil disables online extraction.
+	flowfeatMgr *flowfeat.Manager
+
 	// parseLevel controls L7 parsing depth on the hot path:
 	//   0 = none (pure flow-snapshot mode, zero L7 CPU)
 	//   1 = DNS + TLS/JA3 only (security essentials)
@@ -452,6 +458,16 @@ func (d *Dispatcher) SetTrafficStats(a *trafficstats.Aggregator) {
 
 // TrafficStats returns the traffic stats aggregator (may be nil).
 func (d *Dispatcher) TrafficStats() *trafficstats.Aggregator { return d.trafficStats }
+
+// SetFlowFeatManager enables online flow feature extraction. When set, every
+// IP packet is fed to the manager's accumulator and features are emitted on
+// flow close or idle timeout. Pass nil to disable.
+func (d *Dispatcher) SetFlowFeatManager(m *flowfeat.Manager) {
+	d.flowfeatMgr = m
+}
+
+// FlowFeatManager returns the online flow feature manager (may be nil).
+func (d *Dispatcher) FlowFeatManager() *flowfeat.Manager { return d.flowfeatMgr }
 
 // SetIntelEnricher enables server-side threat intel enrichment (token-billed).
 func (d *Dispatcher) SetIntelEnricher(e *intel.Enricher) {
@@ -1179,6 +1195,14 @@ func (d *Dispatcher) OnPacket(p ipc.PacketFrame) {
 		d.stats.IncNdpiProto(p.MasterProto, p.AppProto)
 	}
 
+	// ── Online flow feature extraction ───────────────────────────────
+	// Feed EVERY IP packet (TCP/UDP/ICMP) to the flow accumulator
+	// BEFORE the L7 gate so no packets are missed. The hot-path cost is
+	// ~100ns per packet (counter updates + Welford add).
+	if d.flowfeatMgr != nil && len(p.Bytes) > 0 && (p.Protocol == 6 || p.Protocol == 17 || p.Protocol == 1 || p.Protocol == 58) {
+		d.feedFlowFeat(&p)
+	}
+
 	// 没有 payload 字节则跳过解析（capture 端通常会带，理论上可能为 nil）
 	if len(p.Bytes) == 0 {
 		return
@@ -1648,6 +1672,13 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 	// hash against the pulled IOC set. All O(1) map lookups. Called once per
 	// flow snapshot — the per-packet hot path is unaffected.
 	d.checkIOCMatches(ft, f.FlowHash, flow.Host, flow.HTTPUrl, flow.TLSCertSHA1, now)
+
+	// Online flow feature extraction: when the capture engine signals this
+	// flow is final (connection terminated), finalize and emit the feature
+	// vector. This catches flows that closed without FIN/RST (nDPI timeout).
+	if d.flowfeatMgr != nil && final {
+		d.flowfeatMgr.OnFlowFinal(f.FlowHash)
+	}
 }
 
 // ───── Audit cache synthesis from flow-snapshot L7 fields ──────────────────
@@ -2642,6 +2673,48 @@ func formatDNSAnswers(buf [64]byte, count uint8) string {
 		}
 	}
 	return strings.Join(ips, ",")
+}
+
+// feedFlowFeat extracts per-packet metadata and feeds the online flow feature
+// accumulator. Called on the hot path for every IP packet when the manager is
+// enabled. Cost: ~150ns for TCP (header parse + counter updates), ~50ns for UDP.
+func (d *Dispatcher) feedFlowFeat(p *ipc.PacketFrame) {
+	srcIP := d.ipFromBytesInterned(p.SrcIP, p.IsV6)
+	dstIP := d.ipFromBytesInterned(p.DstIP, p.IsV6)
+
+	pi := flowfeat.PacketInfo{
+		TsNs:     p.TsNs,
+		FlowHash: p.FlowHash,
+		SrcIP:    srcIP,
+		DstIP:    dstIP,
+		SrcPort:  p.SrcPort,
+		DstPort:  p.DstPort,
+		Protocol: p.Protocol,
+		IsV6:     p.IsV6,
+		OrigLen:  p.OrigLen,
+	}
+
+	if p.Protocol == 6 { // TCP: extract seq/ack/flags/SACK from header
+		hdr := parser.ExtractTCPHeader(p.Bytes, p.IsV6, p.VlanDepth)
+		if hdr.Ok {
+			pi.TCPFlags = hdr.Flags
+			pi.TCPSeq = hdr.Seq
+			pi.TCPAck = hdr.Ack
+			pi.TCPWindow = hdr.Window
+			pi.TCPHdrLen = hdr.DataOffset
+			pi.PayloadLen = hdr.PayloadLen
+			pi.HasSACK = hdr.HasSACK
+			pi.SACKBlocks = hdr.SACKBlocks
+		}
+	} else if p.Protocol == 17 { // UDP: payload = frame - headers
+		// UDP has 8-byte header; payload estimation
+		payload := parser.L4Payload(p.Bytes, p.IsV6, 17, p.VlanDepth)
+		if payload != nil {
+			pi.PayloadLen = uint32(len(payload))
+		}
+	}
+
+	d.flowfeatMgr.Observe(&pi)
 }
 
 // splitDomain splits "sub.example.com" → base="example.com", sub="sub".

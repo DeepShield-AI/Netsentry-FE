@@ -71,6 +71,9 @@ type Store interface {
 	PushSegment(s *model.PcapSegment)
 	// PushSSH records an SSH audit session (ssh_sessions table).
 	PushSSH(s *model.Session)
+	// PushFlowFeature records a per-connection feature vector (flow_features
+	// table). Source: online flow feature extractor or lzprobe offline.
+	PushFlowFeature(f *model.FlowFeature)
 
 	// Stats returns a pointer to the live atomic counters.
 	Stats() *Stats
@@ -102,13 +105,14 @@ type Noop struct {
 // and for running the agent without any database configured.
 func NewNoop() *Noop { return &Noop{} }
 
-func (n *Noop) PushTLS(*model.Session)            { n.stats.Pushed.Add(1) }
-func (n *Noop) PushFlow(*model.Flow)              { n.stats.Pushed.Add(1) }
-func (n *Noop) PushL2Frame(*model.Flow)           { n.stats.Pushed.Add(1) }
-func (n *Noop) PushAlert(*model.Alert)            { n.stats.Pushed.Add(1) }
-func (n *Noop) PushDNSTx(*model.DNSTransaction)   { n.stats.Pushed.Add(1) }
-func (n *Noop) PushHTTPTx(*model.HTTPTransaction) { n.stats.Pushed.Add(1) }
-func (n *Noop) PushSegment(*model.PcapSegment)    { n.stats.Pushed.Add(1) }
-func (n *Noop) PushSSH(*model.Session)            { n.stats.Pushed.Add(1) }
-func (n *Noop) Stats() *Stats                     { return &n.stats }
-func (n *Noop) Close(_ context.Context) error     { return nil }
+func (n *Noop) PushTLS(*model.Session)             { n.stats.Pushed.Add(1) }
+func (n *Noop) PushFlow(*model.Flow)               { n.stats.Pushed.Add(1) }
+func (n *Noop) PushL2Frame(*model.Flow)            { n.stats.Pushed.Add(1) }
+func (n *Noop) PushAlert(*model.Alert)             { n.stats.Pushed.Add(1) }
+func (n *Noop) PushDNSTx(*model.DNSTransaction)    { n.stats.Pushed.Add(1) }
+func (n *Noop) PushHTTPTx(*model.HTTPTransaction)  { n.stats.Pushed.Add(1) }
+func (n *Noop) PushSegment(*model.PcapSegment)     { n.stats.Pushed.Add(1) }
+func (n *Noop) PushSSH(*model.Session)             { n.stats.Pushed.Add(1) }
+func (n *Noop) PushFlowFeature(*model.FlowFeature) { n.stats.Pushed.Add(1) }
+func (n *Noop) Stats() *Stats                      { return &n.stats }
+func (n *Noop) Close(_ context.Context) error      { return nil }

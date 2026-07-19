@@ -115,16 +115,17 @@ type flowDirectStore struct {
 	tee *TeeStore
 }
 
-func (f *flowDirectStore) PushTLS(s *model.Session)             {}
-func (f *flowDirectStore) PushFlow(fl *model.Flow)              { f.tee.pushFlowDirect(fl) }
-func (f *flowDirectStore) PushL2Frame(fl *model.Flow)           {}
-func (f *flowDirectStore) PushAlert(a *model.Alert)             {}
-func (f *flowDirectStore) PushDNSTx(tx *model.DNSTransaction)   {}
-func (f *flowDirectStore) PushHTTPTx(tx *model.HTTPTransaction) {}
-func (f *flowDirectStore) PushSegment(s *model.PcapSegment)     {}
-func (f *flowDirectStore) PushSSH(s *model.Session)             {}
-func (f *flowDirectStore) Stats() *store.Stats                  { return f.tee.local.Stats() }
-func (f *flowDirectStore) Close(ctx context.Context) error      { return nil }
+func (f *flowDirectStore) PushTLS(s *model.Session)              {}
+func (f *flowDirectStore) PushFlow(fl *model.Flow)               { f.tee.pushFlowDirect(fl) }
+func (f *flowDirectStore) PushL2Frame(fl *model.Flow)            {}
+func (f *flowDirectStore) PushAlert(a *model.Alert)              {}
+func (f *flowDirectStore) PushDNSTx(tx *model.DNSTransaction)    {}
+func (f *flowDirectStore) PushHTTPTx(tx *model.HTTPTransaction)  {}
+func (f *flowDirectStore) PushSegment(s *model.PcapSegment)      {}
+func (f *flowDirectStore) PushSSH(s *model.Session)              {}
+func (f *flowDirectStore) PushFlowFeature(ff *model.FlowFeature) {}
+func (f *flowDirectStore) Stats() *store.Stats                   { return f.tee.local.Stats() }
+func (f *flowDirectStore) Close(ctx context.Context) error       { return nil }
 
 func (t *TeeStore) PushL2Frame(f *model.Flow) {
 	t.local.PushL2Frame(f)
@@ -157,6 +158,11 @@ func (t *TeeStore) PushSegment(s *model.PcapSegment) {
 func (t *TeeStore) PushSSH(s *model.Session) {
 	t.local.PushSSH(s)
 	t.push("ssh_sessions", MarshalRow(s))
+}
+
+func (t *TeeStore) PushFlowFeature(f *model.FlowFeature) {
+	t.local.PushFlowFeature(f)
+	t.push("flow_features", MarshalRow(f))
 }
 
 func (t *TeeStore) Stats() *store.Stats {
