@@ -424,12 +424,14 @@ func main() {
 	var iocPuller *intel.Puller
 	if cfg.DeepShield.Enabled && cfg.DeepShieldServerURL() != "" {
 		pullerDataDir := "/var/lib/netsentry/intel"
+		pullerRulesDir := "/var/lib/netsentry/rules"
 		pullerCfg := intel.PullerConfig{
 			ServerURL:        cfg.DeepShieldServerURL(),
 			APIKey:           cfg.DeepShield.APIKey,
 			AgentID:          uplinkManager.Status().AgentID,
 			OrgID:            cfg.DeepShield.OrgID,
 			DataDir:          pullerDataDir,
+			RulesDir:         pullerRulesDir,
 			Interval:         5 * time.Minute,
 			SuricataRulesDir: "/opt/suricata/var/lib/suricata/rules",
 		}
@@ -440,7 +442,12 @@ func main() {
 		go iocPuller.Run(context.Background())
 		slog.Info("intel IOC puller enabled", "dir", pullerDataDir, "clickhouse", chQuery != nil)
 	}
-	_ = iocPuller
+	// Wire IOC puller into dispatcher for local O(1) matching
+	if iocPuller != nil {
+		dispatcher.SetIOCPuller(iocPuller)
+		dispatcher.SetIOCHitDir("/var/lib/netsentry/results/ioc_hits")
+		slog.Info("IOC matching enabled on dispatcher", "ioc_hits_dir", "/var/lib/netsentry/results/ioc_hits")
+	}
 
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
 	reader := ipc.New(ipc.Config{
@@ -1058,6 +1065,7 @@ func main() {
 			Enabled:         true,
 			BinPath:         cfg.Suricata.BinPath,
 			ConfigDir:       cfg.Suricata.ConfigDir,
+			OutputDir:       "/var/lib/netsentry/results/suricata",
 			Mode:            suricataMode,
 			Iface:           cfg.Suricata.Iface,
 			ClusterID:       cfg.Suricata.ClusterID,

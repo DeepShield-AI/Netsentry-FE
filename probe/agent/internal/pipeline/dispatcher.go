@@ -17,10 +17,13 @@ package pipeline
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,6 +151,7 @@ type Stats struct {
 	NdpiRiskFlagged  atomic.Uint64 // 数据包带 NDPI_RISK_* 非 0
 	AlertsEmitted    atomic.Uint64 // 派发到 store 的告警数（经 limiter 通过）
 	AlertsSuppressed atomic.Uint64 // 被 (flow,rule) limiter 抑制的告警数
+	IocHits          atomic.Uint64 // IOC 匹配命中数（IP/域名/URL/证书）
 
 	// Robustness/resilience counters (forwarded from capture heartbeat).
 	WorkerRestarts    atomic.Uint64
@@ -339,6 +343,18 @@ type Dispatcher struct {
 	// to check IP/domain reputation. Nil-safe; nil disables.
 	intelEnricher *intel.Enricher
 
+	// iocPuller provides local O(1) IOC matching against the pulled IOC
+	// set (IP/domain/URL/hash). Nil-safe; nil disables.
+	iocPuller *intel.Puller
+
+	// iocHitDir is where IOC hit records are written as JSONL files.
+	// Empty = no file output (alerts still go through emitAlert).
+	iocHitDir string
+
+	// iocHitFile is the open JSONL file for IOC hit logging.
+	iocHitFile *os.File
+	iocHitMu   sync.Mutex
+
 	// parseLevel controls L7 parsing depth on the hot path:
 	//   0 = none (pure flow-snapshot mode, zero L7 CPU)
 	//   1 = DNS + TLS/JA3 only (security essentials)
@@ -428,6 +444,177 @@ func (d *Dispatcher) TrafficStats() *trafficstats.Aggregator { return d.trafficS
 // SetIntelEnricher enables server-side threat intel enrichment (token-billed).
 func (d *Dispatcher) SetIntelEnricher(e *intel.Enricher) {
 	d.intelEnricher = e
+}
+
+// SetIOCPuller enables local IOC matching (IP/domain/URL/hash) against the
+// pulled IOC set. The puller's MatchIP/MatchDomain/MatchIndicator are O(1)
+// map lookups protected by RWMutex — safe for hot-path calls.
+func (d *Dispatcher) SetIOCPuller(p *intel.Puller) {
+	d.iocPuller = p
+}
+
+// SetIOCHitDir configures the directory for IOC hit JSONL output.
+// The file is opened lazily on first hit.
+func (d *Dispatcher) SetIOCHitDir(dir string) {
+	if dir == "" {
+		return
+	}
+	_ = os.MkdirAll(dir, 0755)
+	d.iocHitDir = dir
+}
+
+// writeIOCHit appends a JSONL record to the IOC hits file. Called only on
+// IOC matches (rare relative to packet rate), so the mutex + json.Marshal
+// overhead is negligible.
+func (d *Dispatcher) writeIOCHit(rec map[string]any) {
+	if d.iocHitDir == "" {
+		return
+	}
+	d.iocHitMu.Lock()
+	defer d.iocHitMu.Unlock()
+	if d.iocHitFile == nil {
+		path := filepath.Join(d.iocHitDir, "ioc_hits.jsonl")
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		if err != nil {
+			return
+		}
+		d.iocHitFile = f
+	}
+	b, _ := json.Marshal(rec)
+	d.iocHitFile.Write(b)
+	d.iocHitFile.Write([]byte{'\n'})
+}
+
+// checkIOCMatches runs all IOC checks for a flow and emits alerts + hit records.
+// Called once per flow snapshot (not per packet) — the hot path stays clean.
+// Uses MatchAll for a single RLock critical section covering all 5 lookups.
+func (d *Dispatcher) checkIOCMatches(ft model.FiveTuple, flowHash uint64, host, httpURL, certSHA1 string, now time.Time) {
+	if d.iocPuller == nil {
+		return
+	}
+
+	// Single RLock for all 5 lookups (src IP, dst IP, domain, URL, cert hash)
+	r := d.iocPuller.MatchAll(ft.SrcIP, ft.DstIP, host, httpURL, certSHA1)
+
+	if r.SrcIP != nil {
+		d.emitAlert(&model.Alert{
+			Timestamp:  now,
+			RuleID:     9800001,
+			RuleName:   "IOC: Malicious source IP: " + ft.SrcIP,
+			RuleType:   "ioc_ip",
+			AlertLevel: severityFromConfidence(r.SrcIP.Confidence),
+			FiveTuple:  ft,
+			FlowHash:   flowHash,
+			Details:    fmt.Sprintf("src_ip=%s type=%s sources=%v threat=%s", ft.SrcIP, r.SrcIP.Type, r.SrcIP.Sources, r.SrcIP.ThreatType),
+		})
+		d.writeIOCHit(map[string]any{
+			"ts":         now.Format(time.RFC3339Nano),
+			"match_type": "ip_src",
+			"indicator":  ft.SrcIP,
+			"ioc":        r.SrcIP,
+			"flow_hash":  flowHash,
+			"five_tuple": ft,
+		})
+		d.stats.IocHits.Add(1)
+	}
+	if r.DstIP != nil {
+		d.emitAlert(&model.Alert{
+			Timestamp:  now,
+			RuleID:     9800002,
+			RuleName:   "IOC: Malicious dest IP: " + ft.DstIP,
+			RuleType:   "ioc_ip",
+			AlertLevel: severityFromConfidence(r.DstIP.Confidence),
+			FiveTuple:  ft,
+			FlowHash:   flowHash,
+			Details:    fmt.Sprintf("dst_ip=%s type=%s sources=%v threat=%s", ft.DstIP, r.DstIP.Type, r.DstIP.Sources, r.DstIP.ThreatType),
+		})
+		d.writeIOCHit(map[string]any{
+			"ts":         now.Format(time.RFC3339Nano),
+			"match_type": "ip_dst",
+			"indicator":  ft.DstIP,
+			"ioc":        r.DstIP,
+			"flow_hash":  flowHash,
+			"five_tuple": ft,
+		})
+		d.stats.IocHits.Add(1)
+	}
+	if r.Domain != nil {
+		d.emitAlert(&model.Alert{
+			Timestamp:  now,
+			RuleID:     9800003,
+			RuleName:   "IOC: Malicious domain: " + host,
+			RuleType:   "ioc_domain",
+			AlertLevel: severityFromConfidence(r.Domain.Confidence),
+			FiveTuple:  ft,
+			FlowHash:   flowHash,
+			Details:    fmt.Sprintf("domain=%s type=%s sources=%v threat=%s", host, r.Domain.Type, r.Domain.Sources, r.Domain.ThreatType),
+		})
+		d.writeIOCHit(map[string]any{
+			"ts":         now.Format(time.RFC3339Nano),
+			"match_type": "domain",
+			"indicator":  host,
+			"ioc":        r.Domain,
+			"flow_hash":  flowHash,
+			"five_tuple": ft,
+		})
+		d.stats.IocHits.Add(1)
+	}
+	if r.URL != nil {
+		d.emitAlert(&model.Alert{
+			Timestamp:  now,
+			RuleID:     9800004,
+			RuleName:   "IOC: Malicious URL detected",
+			RuleType:   "ioc_url",
+			AlertLevel: severityFromConfidence(r.URL.Confidence),
+			FiveTuple:  ft,
+			FlowHash:   flowHash,
+			Details:    fmt.Sprintf("url=%s type=%s sources=%v threat=%s", httpURL, r.URL.Type, r.URL.Sources, r.URL.ThreatType),
+		})
+		d.writeIOCHit(map[string]any{
+			"ts":         now.Format(time.RFC3339Nano),
+			"match_type": "url",
+			"indicator":  httpURL,
+			"ioc":        r.URL,
+			"flow_hash":  flowHash,
+			"five_tuple": ft,
+		})
+		d.stats.IocHits.Add(1)
+	}
+	if r.CertHash != nil {
+		d.emitAlert(&model.Alert{
+			Timestamp:  now,
+			RuleID:     9800005,
+			RuleName:   "IOC: Malicious certificate hash: " + certSHA1,
+			RuleType:   "ioc_cert",
+			AlertLevel: severityFromConfidence(r.CertHash.Confidence),
+			FiveTuple:  ft,
+			FlowHash:   flowHash,
+			Details:    fmt.Sprintf("cert_sha1=%s type=%s sources=%v threat=%s", certSHA1, r.CertHash.Type, r.CertHash.Sources, r.CertHash.ThreatType),
+		})
+		d.writeIOCHit(map[string]any{
+			"ts":         now.Format(time.RFC3339Nano),
+			"match_type": "cert_hash",
+			"indicator":  certSHA1,
+			"ioc":        r.CertHash,
+			"flow_hash":  flowHash,
+			"five_tuple": ft,
+		})
+		d.stats.IocHits.Add(1)
+	}
+}
+
+// severityFromConfidence maps IOC confidence (0.0-1.0) to alert severity.
+func severityFromConfidence(c float32) string {
+	if c >= 0.8 {
+		return "critical"
+	}
+	if c >= 0.5 {
+		return "error"
+	}
+	if c >= 0.3 {
+		return "warning"
+	}
+	return "info"
 }
 
 // IntelEnricher returns the intel enricher (may be nil).
@@ -1395,6 +1582,11 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			return true
 		})
 	}
+
+	// IOC matching: check src/dst IP, domain (host), HTTP URL, and TLS cert
+	// hash against the pulled IOC set. All O(1) map lookups. Called once per
+	// flow snapshot — the per-packet hot path is unaffected.
+	d.checkIOCMatches(ft, f.FlowHash, flow.Host, flow.HTTPUrl, flow.TLSCertSHA1, now)
 }
 
 // ───── Audit cache synthesis from flow-snapshot L7 fields ──────────────────

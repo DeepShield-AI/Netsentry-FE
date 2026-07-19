@@ -353,6 +353,23 @@ func (s *ShardedDispatcher) IntelEnricher() *intel.Enricher {
 	return s.shards[0].IntelEnricher()
 }
 
+// SetIOCPuller shares one IOC puller across all shards. Each shard gets
+// the same pointer so O(1) map lookups hit the same cached IOC set.
+func (s *ShardedDispatcher) SetIOCPuller(p *intel.Puller) {
+	for _, d := range s.shards {
+		d.SetIOCPuller(p)
+	}
+}
+
+// SetIOCHitDir sets the IOC hit output directory on all shards. Only
+// shard 0 actually writes (others have iocHitDir="" to avoid duplicate
+// writes), but all shards need iocPuller set for matching.
+func (s *ShardedDispatcher) SetIOCHitDir(dir string) {
+	if len(s.shards) > 0 {
+		s.shards[0].SetIOCHitDir(dir)
+	}
+}
+
 // TrafficStats returns the shared traffic aggregator (identical across shards).
 func (s *ShardedDispatcher) TrafficStats() *trafficstats.Aggregator {
 	return s.shards[0].TrafficStats()

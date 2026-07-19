@@ -35,7 +35,8 @@ import (
 type Config struct {
 	Enabled         bool   `yaml:"enabled"`
 	BinPath         string `yaml:"bin_path"`          // /opt/suricata/bin/suricata
-	ConfigDir       string `yaml:"config_dir"`        // dir for generated suricata.yaml + eve output
+	ConfigDir       string `yaml:"config_dir"`        // dir for generated suricata.yaml
+	OutputDir       string `yaml:"output_dir"`        // dir for eve.json output (default: ConfigDir)
 	RulePath        string `yaml:"rule_path"`         // directory containing suricata.rules
 	Mode            string `yaml:"mode"`              // "af_packet" (default) or "pcap" (offline segments)
 	Iface           string `yaml:"iface"`             // capture interface (af_packet mode)
@@ -227,7 +228,13 @@ func (m *Manager) runLoop(ctx context.Context, yamlPath string) {
 }
 
 func (m *Manager) runOnce(ctx context.Context, yamlPath string) error {
-	evePath := filepath.Join(m.cfg.ConfigDir, "eve.json")
+	// eve.json goes to OutputDir (results/suricata/) if set, else ConfigDir
+	eveDir := m.cfg.OutputDir
+	if eveDir == "" {
+		eveDir = m.cfg.ConfigDir
+	}
+	_ = os.MkdirAll(eveDir, 0755)
+	evePath := filepath.Join(eveDir, "eve.json")
 	// Remove stale eve.json so we don't re-ingest old alerts
 	_ = os.Remove(evePath)
 
@@ -237,7 +244,7 @@ func (m *Manager) runOnce(ctx context.Context, yamlPath string) error {
 		"--af-packet="+m.cfg.Iface,
 		"--set", fmt.Sprintf("af-packet.0.cluster-id=%d", m.cfg.ClusterID),
 		"--set", "af-packet.0.cluster-type=cluster_flow",
-		"-l", m.cfg.ConfigDir,
+		"-l", eveDir,
 	)
 	m.cmd.Stdout = io.Discard
 	m.cmd.Stderr = io.Discard
@@ -363,7 +370,11 @@ func (m *Manager) findUnprocessedPcaps() ([]string, error) {
 // from the resulting eve.json.
 func (m *Manager) processPcapSegment(ctx context.Context, yamlPath, pcapPath string) error {
 	segName := strings.TrimSuffix(filepath.Base(pcapPath), ".pcap")
-	workDir := filepath.Join(m.cfg.ConfigDir, "pcap-work", segName)
+	eveDir := m.cfg.OutputDir
+	if eveDir == "" {
+		eveDir = m.cfg.ConfigDir
+	}
+	workDir := filepath.Join(eveDir, "pcap-work", segName)
 	if err := os.MkdirAll(workDir, 0755); err != nil {
 		return fmt.Errorf("create work dir: %w", err)
 	}

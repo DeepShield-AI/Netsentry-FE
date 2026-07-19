@@ -27,6 +27,7 @@ type PullerConfig struct {
 	AgentID          uint32
 	OrgID            uint16
 	DataDir          string // local data dir, e.g. /var/lib/netsentry/intel
+	RulesDir         string // rules root dir, e.g. /var/lib/netsentry/rules (subdirs: ip, dns, url, certificate, suricata)
 	Interval         time.Duration
 	SuricataRulesDir string // e.g. /opt/suricata/var/lib/suricata/rules
 }
@@ -136,6 +137,20 @@ func NewPuller(cfg PullerConfig, logger *slog.Logger) *Puller {
 	}
 	_ = os.MkdirAll(cfg.DataDir, 0755)
 
+	// Initialize rules directory structure
+	if cfg.RulesDir == "" {
+		cfg.RulesDir = "/var/lib/netsentry/rules"
+	}
+	for _, sub := range []string{"ip", "dns", "url", "certificate", "suricata"} {
+		_ = os.MkdirAll(filepath.Join(cfg.RulesDir, sub), 0755)
+	}
+
+	sslblPath := filepath.Join(cfg.RulesDir, "suricata", "sslbl.rules")
+	if _, err := os.Stat(sslblPath); err != nil {
+		// Fall back to old location
+		sslblPath = filepath.Join(cfg.DataDir, "sslbl.rules")
+	}
+
 	p := &Puller{
 		cfg:              cfg,
 		http:             &http.Client{Timeout: 30 * time.Second},
@@ -143,7 +158,7 @@ func NewPuller(cfg PullerConfig, logger *slog.Logger) *Puller {
 		iocIndex:         make(map[string]*PulledIOC),
 		whitelists:       make(map[string]bool),
 		sourceStats:      make(map[string]int),
-		suricataRulePath: filepath.Join(cfg.DataDir, "sslbl.rules"),
+		suricataRulePath: sslblPath,
 		syncNowCh:        make(chan struct{}, 1),
 		syncSettings:     SyncSettings{SyncTime: "03:00", Enabled: true},
 	}
@@ -644,11 +659,64 @@ func (p *Puller) MatchIndicator(indicator string) *PulledIOC {
 	return p.iocIndex[indicator]
 }
 
+// IOCMatchResult holds the results of a batched MatchAll lookup.
+// Fields are nil when no match is found. All pointers are safe to read
+// outside the lock — PulledIOC is immutable after insertion.
+type IOCMatchResult struct {
+	SrcIP    *PulledIOC
+	DstIP    *PulledIOC
+	Domain   *PulledIOC
+	URL      *PulledIOC
+	CertHash *PulledIOC
+}
+
+// MatchAll performs all IOC lookups (src IP, dst IP, domain, URL, cert hash)
+// in a single RLock critical section. This eliminates 4 redundant lock
+// acquire/release cycles compared to calling MatchIP/MatchDomain/MatchIndicator
+// individually (~250ns → ~50ns lock overhead).
+// Empty strings are skipped (nil result for that field).
+func (p *Puller) MatchAll(srcIP, dstIP, domain, url, certHash string) IOCMatchResult {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+
+	var r IOCMatchResult
+	if srcIP != "" {
+		r.SrcIP = p.iocIndex[srcIP]
+	}
+	if dstIP != "" {
+		r.DstIP = p.iocIndex[dstIP]
+	}
+	if domain != "" {
+		r.Domain = p.iocIndex[domain]
+	}
+	if url != "" {
+		r.URL = p.iocIndex[url]
+	}
+	if certHash != "" {
+		r.CertHash = p.iocIndex[certHash]
+	}
+	return r
+}
+
 // IsWhitelisted checks if an indicator is whitelisted.
 func (p *Puller) IsWhitelisted(indicator string) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.whitelists[indicator]
+}
+
+// InjectTestIOC inserts an IOC into the in-memory index. For test use only.
+func (p *Puller) InjectTestIOC(indicator, iocType string, sources []string, threatType string, confidence float32) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.iocIndex[indicator] = &PulledIOC{
+		Indicator:  indicator,
+		Type:       iocType,
+		Sources:    sources,
+		ThreatType: threatType,
+		Confidence: confidence,
+	}
+	p.totalIOCs = len(p.iocIndex)
 }
 
 // countExistingRules counts rule lines in the existing Suricata rule file.
@@ -862,10 +930,14 @@ func (p *Puller) MergeRulesIntoSuricata() {
 	}
 
 	// Collect all DeepShield rule sources to merge
+	suricataDir := filepath.Join(p.cfg.RulesDir, "suricata")
+	if p.cfg.RulesDir == "" {
+		suricataDir = p.cfg.DataDir
+	}
 	dsSources := []string{
-		p.suricataRulePath,                                    // SSLBL rules
-		filepath.Join(p.cfg.DataDir, "ds-ioc.rules"),          // IOC dataset rules
-		filepath.Join(p.cfg.DataDir, "extra-community.rules"), // Community CVE rules
+		p.suricataRulePath,                                  // SSLBL rules
+		filepath.Join(suricataDir, "ds-ioc.rules"),          // IOC dataset rules
+		filepath.Join(suricataDir, "extra-community.rules"), // Community CVE rules
 	}
 
 	// Merge: local as base, DeepShield adds or upgrades
@@ -963,11 +1035,13 @@ func parseRuleFile(path string) (map[int]parsedRule, error) {
 
 // GenerateIOCDatasets writes IOC dataset files and corresponding Suricata rules
 // so that Suricata can match traffic against all malicious IPs, domains, URLs, and hashes.
+// Files are written into the rules/ directory structure: rules/{ip,dns,url,certificate,suricata}/
 func (p *Puller) GenerateIOCDatasets() {
 	if p.cfg.SuricataRulesDir == "" {
 		return
 	}
 
+	rulesDir := p.cfg.RulesDir
 	dataDir := p.cfg.DataDir
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -995,9 +1069,25 @@ func (p *Puller) GenerateIOCDatasets() {
 		}
 	}
 
+	// resolveDir returns the subdirectory under rules/, falling back to dataDir
+	resolveDir := func(sub string) string {
+		if rulesDir != "" {
+			d := filepath.Join(rulesDir, sub)
+			_ = os.MkdirAll(d, 0755)
+			return d
+		}
+		return dataDir
+	}
+
+	ipDir := resolveDir("ip")
+	dnsDir := resolveDir("dns")
+	urlDir := resolveDir("url")
+	certDir := resolveDir("certificate")
+	suricataDir := resolveDir("suricata")
+
 	// Write dataset files
-	writeRawDataset := func(name string, items []string) string {
-		path := filepath.Join(dataDir, "ds-"+name+".list")
+	writeRawDataset := func(dir, name string, items []string) string {
+		path := filepath.Join(dir, "ds-"+name+".list")
 		f, err := os.Create(path)
 		if err != nil {
 			p.logger.Warn("[intel-puller] dataset: cannot create", "file", path, "err", err)
@@ -1014,8 +1104,8 @@ func (p *Puller) GenerateIOCDatasets() {
 	}
 
 	// Suricata string datasets require base64 encoded values
-	writeB64Dataset := func(name string, items []string) string {
-		path := filepath.Join(dataDir, "ds-"+name+".list")
+	writeB64Dataset := func(dir, name string, items []string) string {
+		path := filepath.Join(dir, "ds-"+name+".list")
 		f, err := os.Create(path)
 		if err != nil {
 			p.logger.Warn("[intel-puller] dataset: cannot create", "file", path, "err", err)
@@ -1032,15 +1122,15 @@ func (p *Puller) GenerateIOCDatasets() {
 		return path
 	}
 
-	ipFile := writeRawDataset("malicious-ips", ips)
-	domainFile := writeB64Dataset("malicious-domains", domains)
-	_ = writeB64Dataset("malicious-urls", urls)
-	hashFile := writeRawDataset("malicious-hashes", hashes)
+	ipFile := writeRawDataset(ipDir, "malicious-ips", ips)
+	domainFile := writeB64Dataset(dnsDir, "malicious-domains", domains)
+	_ = writeB64Dataset(urlDir, "malicious-urls", urls)
+	hashFile := writeRawDataset(certDir, "malicious-hashes", hashes)
 
 	// Generate rules file using Suricata dataset keyword
 	// ip.src / ip.dst are sticky buffers for IP matching (Suricata 7+)
 	// dns.query / tls.sni are sticky buffers for string matching
-	rulesPath := filepath.Join(dataDir, "ds-ioc.rules")
+	rulesPath := filepath.Join(suricataDir, "ds-ioc.rules")
 	f, err := os.Create(rulesPath)
 	if err != nil {
 		p.logger.Warn("[intel-puller] dataset: cannot create rules", "err", err)
