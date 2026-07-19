@@ -530,6 +530,10 @@ func (p *Puller) ImportByType(ctx context.Context, iocType string) ImportResult 
 	// Persist to ClickHouse for durability
 	p.persistToClickHouse()
 
+	// Generate IOC dataset files and merge into Suricata rules
+	p.GenerateIOCDatasets()
+	p.MergeRulesIntoSuricata()
+
 	p.logger.Info("[intel-puller] import complete", "type", iocType, "total", total, "new", result.NewCount, "duration", result.Duration)
 	return result
 }
@@ -575,6 +579,10 @@ func (p *Puller) ImportAll(ctx context.Context) ImportResult {
 
 	// Persist all to ClickHouse
 	p.persistToClickHouse()
+
+	// Generate IOC dataset files and merge into Suricata rules
+	p.GenerateIOCDatasets()
+	p.MergeRulesIntoSuricata()
 
 	p.logger.Info("[intel-puller] import-all complete", "total", result.Total, "new", result.NewCount, "duration", result.Duration)
 	return result
