@@ -55,6 +55,16 @@ NetSentry/
 ├── deploy/
 │   └── compose/               # Docker Compose 开发依赖栈 (ClickHouse/PG/Redis/Kafka/MinIO)
 │
+├── rules/                     # IOC 规则目录（intel-puller 自动拉取，内容不入库）
+│   ├── ip/                    #   恶意 IP 列表
+│   ├── dns/                   #   恶意域名列表
+│   ├── url/                   #   恶意 URL 列表
+│   ├── certificate/           #   恶意证书哈希列表
+│   └── suricata/              #   Suricata 规则文件
+├── results/                   # 检测结果输出目录（运行时生成，内容不入库）
+│   ├── suricata/              #   Suricata eve.json 输出
+│   ├── alerts/                #   告警输出
+│   └── ioc_hits/              #   IOC 命中记录 (JSONL)
 ├── log/                       # 运行日志（按天分文件夹：YYYY-MM-DD/component-HHMMSS.log）
 ├── mkdocs.yml                 # MkDocs 配置
 ├── install.sh                 # 一键安装：依赖下载 + 编译 + systemd 部署
@@ -490,6 +500,68 @@ capture 侧配置（start.sh 自动生成）：
 [tap_mirror]
 enabled = true
 device = "nstap0"
+```
+
+## IOC 威胁情报匹配
+
+探针内置 **intel-puller**，定期从 DeepShield 服务端拉取 IOC 指标库（恶意 IP / 域名 / URL / 证书哈希），在 agent 端进行 **O(1) 本地匹配**。
+
+### 匹配流程
+
+```
+DeepShield Server → intel-puller (5min 拉取) → 本地 map 索引
+                                                    ↓
+capture (nDPI) → FlowSnapshot (IP/Host/URL/CertHash) → Dispatcher.checkIOCMatches
+                                                    ↓
+                                           MatchAll (单次 RLock, 5 项查找)
+                                                    ↓
+                                     命中 → emitAlert + writeIOCHit (JSONL)
+```
+
+### 匹配类型
+
+| 类型 | 数据来源 | 查找方法 |
+|------|----------|----------|
+| **源/目的 IP** | 五元组 SrcIP / DstIP | `MatchAll` → map lookup |
+| **域名** | nDPI host_server_name (DNS query / TLS SNI / HTTP Host) | `MatchAll` → map lookup |
+| **URL** | nDPI HTTP URL | `MatchAll` → map lookup |
+| **证书哈希** | TLS cert SHA1 | `MatchAll` → map lookup |
+
+### 性能
+
+- **单次匹配开销**：37ns（100k IOC 索引，含 5 项 map 查找 + 1 次 RLock）
+- **调用频率**：每个 flow snapshot 一次（非每包），典型 3.3k snapshots/s → 0.12ms/s
+- **IOC 命中后**：emitAlert（经 RateLimiter 去重）+ JSONL 写入 `results/ioc_hits/`
+- **与 IOC 数量无关**：map 查找为 O(1)，100k 与 1M IOC 索引开销相同
+
+### 输出目录
+
+```
+results/
+├── suricata/              # Suricata eve.json（实时 IDS 告警）
+├── alerts/                # 告警输出
+└── ioc_hits/              # IOC 命中记录 (ioc_hits.jsonl, 每行一条 JSON)
+```
+
+`rules/` 目录由 intel-puller 自动拉取填充，包含拉取的 IOC 列表和生成的 Suricata 规则：
+
+```
+rules/
+├── ip/                    # 恶意 IP 列表 (ds-malicious-ips.list)
+├── dns/                   # 恶意域名列表 (ds-malicious-domains.list)
+├── url/                   # 恶意 URL 列表 (ds-malicious-urls.list)
+├── certificate/           # 恶意证书哈希列表 (ds-malicious-hashes.list)
+└── suricata/              # 生成的 Suricata 规则 (ds-ioc.rules, sslbl.rules)
+```
+
+配置：
+
+```yaml
+# config/config.yaml
+deepshield:
+  enabled: true
+  server_url: http://<deepshield-server>:30417
+  api_key: sk-sg-probe-001
 ```
 
 ## 性能

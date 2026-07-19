@@ -59,3 +59,17 @@ probe/agent/agent
 
 # Suricata source build artifacts (keep build.sh + README.md only)
 tool/suricata/src/
+
+# IOC rules (auto-pulled by intel-puller, content not tracked)
+rules/ip/*
+rules/dns/*
+rules/url/*
+rules/certificate/*
+rules/suricata/*
+!rules/**/.gitkeep
+
+# Results output (runtime-generated, content not tracked)
+results/suricata/*
+results/alerts/*
+results/ioc_hits/*
+!results/**/.gitkeep
