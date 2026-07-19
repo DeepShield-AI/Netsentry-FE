@@ -421,10 +421,15 @@ func main() {
 	}
 
 	// ─── Intel IOC puller (bulk pull from server for local matching) ────────
+	// Derive project root from config path: config/config.yaml → <root>/
+	projectRoot := filepath.Dir(filepath.Dir(*configPath))
+	pullerRulesDir := filepath.Join(projectRoot, "rules")
+	suricataRulesDir := filepath.Join(projectRoot, "rules", "suricata")
+	resultsDir := filepath.Join(projectRoot, "results")
+
 	var iocPuller *intel.Puller
 	if cfg.DeepShield.Enabled && cfg.DeepShieldServerURL() != "" {
 		pullerDataDir := "/var/lib/netsentry/intel"
-		pullerRulesDir := "/var/lib/netsentry/rules"
 		pullerCfg := intel.PullerConfig{
 			ServerURL:        cfg.DeepShieldServerURL(),
 			APIKey:           cfg.DeepShield.APIKey,
@@ -433,7 +438,7 @@ func main() {
 			DataDir:          pullerDataDir,
 			RulesDir:         pullerRulesDir,
 			Interval:         5 * time.Minute,
-			SuricataRulesDir: "/opt/suricata/var/lib/suricata/rules",
+			SuricataRulesDir: suricataRulesDir,
 		}
 		iocPuller = intel.NewPuller(pullerCfg, logger.With("component", "intel-puller"))
 		if chQuery != nil {
@@ -444,9 +449,10 @@ func main() {
 	}
 	// Wire IOC puller into dispatcher for local O(1) matching
 	if iocPuller != nil {
+		iocHitDir := filepath.Join(resultsDir, "ioc_hits")
 		dispatcher.SetIOCPuller(iocPuller)
-		dispatcher.SetIOCHitDir("/var/lib/netsentry/results/ioc_hits")
-		slog.Info("IOC matching enabled on dispatcher", "ioc_hits_dir", "/var/lib/netsentry/results/ioc_hits")
+		dispatcher.SetIOCHitDir(iocHitDir)
+		slog.Info("IOC matching enabled on dispatcher", "ioc_hits_dir", iocHitDir)
 	}
 
 	// ─── IPC Reader：从 capture 消费 ──────────────────────────────────────
@@ -1065,7 +1071,8 @@ func main() {
 			Enabled:         true,
 			BinPath:         cfg.Suricata.BinPath,
 			ConfigDir:       cfg.Suricata.ConfigDir,
-			OutputDir:       "/var/lib/netsentry/results/suricata",
+			OutputDir:       filepath.Join(resultsDir, "suricata"),
+			RulePath:        suricataRulesDir,
 			Mode:            suricataMode,
 			Iface:           cfg.Suricata.Iface,
 			ClusterID:       cfg.Suricata.ClusterID,

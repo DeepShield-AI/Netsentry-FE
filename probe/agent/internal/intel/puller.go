@@ -920,13 +920,13 @@ func (p *Puller) MergeRulesIntoSuricata() {
 		return
 	}
 
+	_ = os.MkdirAll(p.cfg.SuricataRulesDir, 0755)
 	localPath := filepath.Join(p.cfg.SuricataRulesDir, "suricata.rules")
 
-	// Parse local ET Open rules
+	// Parse local ET Open rules (may not exist on first run before suricata-update)
 	localRules, err := parseRuleFile(localPath)
 	if err != nil {
-		p.logger.Warn("[intel-puller] merge: cannot read local rules", "err", err)
-		return
+		localRules = make(map[int]parsedRule)
 	}
 
 	// Collect all DeepShield rule sources to merge

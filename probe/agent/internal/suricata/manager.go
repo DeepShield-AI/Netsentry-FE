@@ -590,9 +590,16 @@ func (m *Manager) updateRules() {
 		updateBin = "suricata-update"
 	}
 
-	m.log.Info("suricata: updating rules", "updater", updateBin)
+	// Build suricata-update args. When RulePath is set, direct output there
+	// instead of the default <prefix>/var/lib/suricata/rules.
+	args := []string{"--suricata", m.cfg.BinPath}
+	if m.cfg.RulePath != "" {
+		_ = os.MkdirAll(m.cfg.RulePath, 0755)
+		args = append(args, "--output", m.cfg.RulePath)
+	}
+	m.log.Info("suricata: updating rules", "updater", updateBin, "output", m.cfg.RulePath)
 
-	cmd := exec.Command(updateBin, "--suricata", m.cfg.BinPath)
+	cmd := exec.Command(updateBin, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		m.log.Warn("suricata: rule update failed", "err", err, "output", string(out))
