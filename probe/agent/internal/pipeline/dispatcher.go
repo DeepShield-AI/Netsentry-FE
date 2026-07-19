@@ -358,8 +358,9 @@ type Dispatcher struct {
 	// iocChecked is a double-buffered seen-set keyed by FlowHash.
 	// Each flow is IOC-checked only once (first snapshot). The active
 	// generation is swapped every iocSwapInterval to reclaim memory
-	// from expired flows. Access is single-goroutine (per-shard dispatch)
-	// so no mutex needed.
+	// from expired flows. Protected by iocMu because async flow-snapshot
+	// workers can call checkIOCMatches on the same shard concurrently.
+	iocMu         sync.Mutex
 	iocChecked    [2]map[uint64]struct{}
 	iocCheckedGen uint8     // 0 or 1 — active generation
 	iocLastSwap   time.Time // last generation swap timestamp
@@ -509,6 +510,9 @@ func (d *Dispatcher) checkIOCMatches(ft model.FiveTuple, flowHash uint64, host, 
 		return
 	}
 
+	// Lock: async flow-snapshot workers can call this on the same shard concurrently.
+	d.iocMu.Lock()
+
 	// ── Periodically swap generations to reclaim expired flow entries ──
 	if now.Sub(d.iocLastSwap) >= iocSwapInterval {
 		old := 1 - d.iocCheckedGen
@@ -523,9 +527,11 @@ func (d *Dispatcher) checkIOCMatches(ft model.FiveTuple, flowHash uint64, host, 
 	// ── Skip if this flow was already checked in either generation ──
 	gen := d.iocCheckedGen
 	if _, seen := d.iocChecked[gen][flowHash]; seen {
+		d.iocMu.Unlock()
 		return
 	}
 	if _, seen := d.iocChecked[1-gen][flowHash]; seen {
+		d.iocMu.Unlock()
 		return
 	}
 	// Mark as checked in the active generation
@@ -533,6 +539,7 @@ func (d *Dispatcher) checkIOCMatches(ft model.FiveTuple, flowHash uint64, host, 
 		d.iocChecked[gen] = make(map[uint64]struct{}, 4096)
 	}
 	d.iocChecked[gen][flowHash] = struct{}{}
+	d.iocMu.Unlock()
 
 	// Single RLock for all 5 lookups (src IP, dst IP, domain, URL, cert hash)
 	r := d.iocPuller.MatchAll(ft.SrcIP, ft.DstIP, host, httpURL, certSHA1)
