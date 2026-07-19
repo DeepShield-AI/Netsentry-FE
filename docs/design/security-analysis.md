@@ -1,8 +1,10 @@
 # NetSentry 安全分析引擎设计
 
-> 状态：设计草案 — 2026-07-19  
+> 状态：**已实现** — 2026-07-19  
 > 作者：AI Copilot  
-> 范围：基于 ClickHouse 多表数据 + 本地结果文件的安全分析体系
+> 范围：基于 ClickHouse 多表数据 + 本地结果文件的安全分析体系  
+> 实现：`probe/agent/internal/analysis/` (11 文件, ~2500 行)  
+> API 文档：[docs/API.md](../API.md#安全分析-api)
 
 ---
 

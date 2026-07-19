@@ -16,6 +16,8 @@ NetSentry/
 │   │       ├── pipeline/      #   Shared-Nothing 数据管线（per-pump IsolatedHandler，批量 flush）
 │   │       ├── store/         #   WAL 分层存储（mmap 追加 → 异步批量 ClickHouse）
 │   │       ├── suricata/      #   Suricata IDS 托管（TAP/AF_PACKET 模式、eve.json 入库、规则更新）
+│   │       ├── analysis/      #   安全分析引擎（DNS异常/Beaconing/域名风险/攻击链/每日报告）
+│   │       ├── flowfeat/      #   在线流特征提取（per-flow 113维特征实时计算）
 │   │       ├── anomaly/       #   异常检测（端口扫描、流量基线突增）
 │   │       ├── correlate/     #   事务关联（DNS/HTTP 配对、TCP 连接追踪、TLS 握手）
 │   │       ├── alert/         #   告警引擎（规则告警 + IP/MAC 异常）
@@ -183,6 +185,8 @@ clickhouse:   # 端点、库名、批量写入、行数保留
 agent:        # 内存环大小、告警 TTL、流过滤
 suricata:     # IDS 检测模式 (tap/af_packet/pcap)、TAP 设备、规则更新
 flowfeat:     # 流特征抽取（数值向量 → ML）
+flowfeat_online: # 在线流特征（per-flow 113维实时提取）
+analysis:     # 安全分析引擎（DNS异常/Beaconing/域名风险/攻击链/每日报告）
 zeek:         # 深度协议分析（conn/dns/http/ssl/files → 审计）
 watchdog:     # 进程监控、重启策略、系统告警阈值
 dashboard:    # 前端构建产物目录
@@ -284,6 +288,20 @@ log/
 | `GET /ops/storage` | 全流量存储状态 |
 | `GET /store/stats` | 存储引擎统计 |
 
+#### 安全分析引擎
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/analysis/status` | GET | 引擎状态（各检测器启用状态+最新结果数量） |
+| `/analysis/dns-anomalies` | GET | DNS 异常检测结果（DGA集群/NXDOMAIN风暴/DNS隧道） |
+| `/analysis/beaconing` | GET | Beaconing 周期性 C2 回连检测结果 |
+| `/analysis/domain-risk` | GET | 域名风险评分（多信号加权：DGA/IOC/客户端/NXDOMAIN/频率/长度） |
+| `/analysis/incidents` | GET | 攻击链关联结果（Kill Chain 多阶段事件） |
+| `/analysis/daily-stats` | GET | 每日安全态势摘要 |
+| `/analysis/run?analyzer=X` | POST | 手动触发指定分析器 |
+
+> 详细参数和返回值见 [API 参考文档](docs/API.md#安全分析-api)
+
 #### 威胁分析
 
 | 端点 | 说明 |
@@ -383,6 +401,8 @@ SPI 图支持字段选择（应用协议/端口/IP/分类/主机/协议/进程�
 | **flowfeat** | C++ + PcapPlusPlus + FFTW3 | 离线 PCAP 流特征提取 (Zeek-style JSON) |
 | **协议识别** | nDPI 4.12 | 300+ 应用层协议，Rust FFI 调用 |
 | **深度分析** | Zeek 7.0.3 | 离线 PCAP 段协议分析（conn/dns/http/ssl/files） |
+| **安全分析引擎** | Go + ClickHouse | 5 分析器周期执行：DNS 异常/Beaconing/域名风险/攻击链/每日报告，结果入库 |
+| **在线流特征** | Go | per-flow 113 维特征实时提取（Welford/TDigest/FFT），无 PCAP 依赖 |
 | **因果链分析** | Go | 攻击链路自动关联（横向移动检测，R1-R8 规则引擎） |
 | **异常检测** | Go | 端口扫描检测、流量基线突增检测（可解释规则，非黑盒 ML） |
 | **事务关联** | Go | DNS/HTTP 请求-响应配对、TCP 连接追踪、TLS 握手时延关联 |
@@ -439,6 +459,52 @@ llm:
 ```
 
 详见 [NetSentry 网络智能哨兵文档](docs/architecture/ai-agent.md) 和 [AI 能力与计费](docs/AI.md)。
+
+## 安全分析引擎
+
+内置多层安全分析引擎，周期性从 ClickHouse 读取流量/告警/IOC 数据，进行自动化威胁检测：
+
+| 分析器 | 周期 | 功能 |
+|--------|------|------|
+| **DNS 异常检测** | 5 分钟 | DGA 域名集群识别、NXDOMAIN 风暴检测、DNS 隧道检测 |
+| **Beaconing 检测** | 1 小时 | 周期性 C2 回连识别（连接间隔统计 + 抖动率评分） |
+| **域名风险评分** | 1 小时 | 6 信号加权评分（DGA/IOC/客户端分布/NXDOMAIN/频率/长度） |
+| **攻击链关联** | 30 分钟 | Kill Chain 多源 BFS 关联（告警+IOC+检测事件→多阶段事件链） |
+| **每日安全报告** | 每天 02:00 UTC | 流量/告警/IOC/Suricata 聚合 + 风险评分 + Top 实体 |
+
+所有超参数通过 `config.yaml` 的 `analysis:` 节配置，包括检测阈值、权重、查询上限等。
+
+结果持久化到 4 张 ClickHouse 表：
+- `security_events` — 所有检测事件
+- `domain_risk_scores` — 域名风险评分
+- `incident_chains` — 关联攻击链
+- `security_daily_stats` — 每日态势摘要
+
+配置示例：
+```yaml
+analysis:
+  enabled: true
+  dns_anomaly:
+    enabled: true
+    interval_seconds: 300
+    dga_threshold: 0.7
+    critical_threshold: 0.8
+  beaconing:
+    enabled: true
+    min_connections: 20
+    max_jitter: 0.1
+    emit_threshold: 0.5
+  domain_risk:
+    enabled: true
+    weight_dga: 0.25
+    weight_ioc: 0.20
+  correlator:
+    enabled: true
+    min_stages: 3
+  daily_report:
+    enabled: true
+    hour: 2
+```
 
 ## DeepShield 大模型对接 (Uplink)
 
@@ -673,7 +739,8 @@ mkdocs build                          # 输出到 site/
 | [设计专题](docs/design/) | PCAP 全流量存储、事务链索引、研究课题 |
 | [运维指南](docs/operation/) | 部署、监控、故障排查 |
 | [开发指南](docs/development/) | 编译、测试、代码规范 |
-| [API 参考](docs/reference/) | REST API、配置项说明 |
+| [API 参考](docs/API.md) | REST API 完整文档（参数、返回值、示例） |
+| [API 参考 (旧)](docs/reference/) | 协议与 Schema 参考 |
 | [路线图](docs/roadmap.md) | M0-M5 里程碑规划 |
 
 ## License

@@ -87,11 +87,13 @@ nav:
     - 智能层设计: design/intelligence-layer.md
     - Server 集成: design/server-integration.md
     - M2 全流量实现方案: design/m2-design.md
+    - 安全分析引擎: design/security-analysis.md
     - 研究课题与 TODO: design/research-topics.md
   - 开发者指南:
     - 开发环境: development/guide.md
     - ML 模块: development/ml.md
     - 流量测试工具: development/traffic-tester.md
+  - API 参考: API.md
   - 参考:
     - ClickHouse Schema: reference/schema.md
     - gRPC Proto: reference/proto.md
