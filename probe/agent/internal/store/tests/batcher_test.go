@@ -39,29 +39,16 @@ import (
 
 // recordingStore captures every Push for verification.
 type recordingStore struct {
-	stats     store.Stats
-	mu        sync.Mutex
-	dns       []*model.Session
-	httpRows  []*model.Session
-	tlsRows   []*model.Session
-	icmpRows  []*model.Session
-	closeCnt  atomic.Int32
+	stats    store.Stats
+	mu       sync.Mutex
+	tlsRows  []*model.Session
+	flows    []*model.Flow
+	alerts   []*model.Alert
+	dnsTxs   []*model.DNSTransaction
+	httpTxs  []*model.HTTPTransaction
+	closeCnt atomic.Int32
 }
 
-func (r *recordingStore) PushDNS(s *model.Session) {
-	r.mu.Lock()
-	r.dns = append(r.dns, s)
-	r.mu.Unlock()
-	r.stats.Pushed.Add(1)
-	r.stats.Inserted.Add(1)
-}
-func (r *recordingStore) PushHTTP(s *model.Session) {
-	r.mu.Lock()
-	r.httpRows = append(r.httpRows, s)
-	r.mu.Unlock()
-	r.stats.Pushed.Add(1)
-	r.stats.Inserted.Add(1)
-}
 func (r *recordingStore) PushTLS(s *model.Session) {
 	r.mu.Lock()
 	r.tlsRows = append(r.tlsRows, s)
@@ -69,10 +56,41 @@ func (r *recordingStore) PushTLS(s *model.Session) {
 	r.stats.Pushed.Add(1)
 	r.stats.Inserted.Add(1)
 }
-func (r *recordingStore) PushICMP(s *model.Session) {
+func (r *recordingStore) PushFlow(f *model.Flow) {
 	r.mu.Lock()
-	r.icmpRows = append(r.icmpRows, s)
+	r.flows = append(r.flows, f)
 	r.mu.Unlock()
+	r.stats.Pushed.Add(1)
+	r.stats.Inserted.Add(1)
+}
+func (r *recordingStore) PushL2Frame(_ *model.Flow) { r.stats.Pushed.Add(1); r.stats.Inserted.Add(1) }
+func (r *recordingStore) PushAlert(a *model.Alert) {
+	r.mu.Lock()
+	r.alerts = append(r.alerts, a)
+	r.mu.Unlock()
+	r.stats.Pushed.Add(1)
+	r.stats.Inserted.Add(1)
+}
+func (r *recordingStore) PushDNSTx(t *model.DNSTransaction) {
+	r.mu.Lock()
+	r.dnsTxs = append(r.dnsTxs, t)
+	r.mu.Unlock()
+	r.stats.Pushed.Add(1)
+	r.stats.Inserted.Add(1)
+}
+func (r *recordingStore) PushHTTPTx(t *model.HTTPTransaction) {
+	r.mu.Lock()
+	r.httpTxs = append(r.httpTxs, t)
+	r.mu.Unlock()
+	r.stats.Pushed.Add(1)
+	r.stats.Inserted.Add(1)
+}
+func (r *recordingStore) PushSegment(_ *model.PcapSegment) {
+	r.stats.Pushed.Add(1)
+	r.stats.Inserted.Add(1)
+}
+func (r *recordingStore) PushSSH(_ *model.Session) { r.stats.Pushed.Add(1); r.stats.Inserted.Add(1) }
+func (r *recordingStore) PushFlowFeature(_ *model.FlowFeature) {
 	r.stats.Pushed.Add(1)
 	r.stats.Inserted.Add(1)
 }
@@ -87,10 +105,10 @@ func (r *recordingStore) Close(_ context.Context) error {
 func TestNoopStore_BasicCounters(t *testing.T) {
 	s := store.NewNoop()
 	for i := 0; i < 100; i++ {
-		s.PushDNS(&model.Session{})
-		s.PushHTTP(&model.Session{})
 		s.PushTLS(&model.Session{})
-		s.PushICMP(&model.Session{})
+		s.PushFlow(&model.Flow{})
+		s.PushDNSTx(&model.DNSTransaction{})
+		s.PushHTTPTx(&model.HTTPTransaction{})
 	}
 	if got := s.Stats().Pushed.Load(); got != 400 {
 		t.Errorf("Noop.Pushed=%d want 400", got)
@@ -126,18 +144,18 @@ func TestNoopStore_ConcurrentSafe(t *testing.T) {
 
 func TestRecordingStore_RoutesByMethod(t *testing.T) {
 	r := &recordingStore{}
-	r.PushDNS(&model.Session{Domain: "a"})
-	r.PushDNS(&model.Session{Domain: "b"})
-	r.PushHTTP(&model.Session{Host: "h"})
+	r.PushDNSTx(&model.DNSTransaction{Domain: "a"})
+	r.PushDNSTx(&model.DNSTransaction{Domain: "b"})
+	r.PushHTTPTx(&model.HTTPTransaction{Host: "h"})
 	r.PushTLS(&model.Session{SNI: "x"})
-	r.PushICMP(&model.Session{})
+	r.PushFlow(&model.Flow{})
 
-	if len(r.dns) != 2 || len(r.httpRows) != 1 || len(r.tlsRows) != 1 || len(r.icmpRows) != 1 {
-		t.Errorf("routing wrong: dns=%d http=%d tls=%d icmp=%d",
-			len(r.dns), len(r.httpRows), len(r.tlsRows), len(r.icmpRows))
+	if len(r.dnsTxs) != 2 || len(r.httpTxs) != 1 || len(r.tlsRows) != 1 || len(r.flows) != 1 {
+		t.Errorf("routing wrong: dnsTx=%d httpTx=%d tls=%d flows=%d",
+			len(r.dnsTxs), len(r.httpTxs), len(r.tlsRows), len(r.flows))
 	}
-	if r.dns[0].Domain != "a" || r.dns[1].Domain != "b" {
-		t.Errorf("dns rows misordered: %+v", r.dns)
+	if r.dnsTxs[0].Domain != "a" || r.dnsTxs[1].Domain != "b" {
+		t.Errorf("dns tx rows misordered: %+v", r.dnsTxs)
 	}
 }
 

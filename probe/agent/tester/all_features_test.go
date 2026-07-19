@@ -97,7 +97,7 @@ func TestT01_CacheRingClear(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// T02-05. Parsers: DNS, HTTP, ICMP, TLS (error path validation)
+// T02-04. Parsers: DNS, HTTP, TLS (error path validation)
 // ═══════════════════════════════════════════════════════════════════════════
 
 func TestT02_ParseDNS_RejectsNonDNS(t *testing.T) {
@@ -127,13 +127,6 @@ func TestT04_ParseTLS_EmptyPayload(t *testing.T) {
 	// TLS parser works on reassembled streams; raw packet with no data should not crash
 	_ = pkt // structural — TLS is tested via the reassembly integration path
 	t.Log("TLS parser structural check OK")
-}
-
-func TestT05_ParseICMP_RejectsNonICMP(t *testing.T) {
-	pkt := &model.Packet{Protocol: "UDP", SrcPort: 0, DstPort: 0}
-	if _, err := parser.ParseICMP(pkt); err == nil {
-		t.Error("expected error for UDP")
-	}
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

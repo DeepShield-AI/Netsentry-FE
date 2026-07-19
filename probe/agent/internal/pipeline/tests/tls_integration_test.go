@@ -134,7 +134,7 @@ func frameOf(raw []byte, srcIP, dstIP net.IP, srcPort, dstPort uint16) ipc.Packe
 }
 
 func TestDispatcher_TLSClientHello_OutOfOrderReassembled(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 
@@ -184,7 +184,7 @@ func TestDispatcher_TLSClientHello_OutOfOrderReassembled(t *testing.T) {
 }
 
 func TestDispatcher_TLSClientHello_SinglePacket(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 
@@ -203,7 +203,7 @@ func TestDispatcher_TLSClientHello_SinglePacket(t *testing.T) {
 }
 
 func TestDispatcher_TLSMarkParsedSkipsFurtherTraffic(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	reasm := reassembly.New()
 	d := pipeline.New(caches, stats, reasm, store.NewNoop(), nil)

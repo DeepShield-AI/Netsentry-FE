@@ -106,7 +106,7 @@ func ip4(a, b, c, d byte) [16]byte {
 // ───── Tests ──────────────────────────────────────────────────────────
 
 func TestDispatcher_DNSRoundTrip(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 
@@ -138,7 +138,7 @@ func TestDispatcher_DNSRoundTrip(t *testing.T) {
 }
 
 func TestDispatcher_HTTPRoundTrip(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 
@@ -165,7 +165,7 @@ func TestDispatcher_HTTPRoundTrip(t *testing.T) {
 }
 
 func TestDispatcher_NonMatchingPortsSkipped(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 
@@ -189,7 +189,7 @@ func TestDispatcher_NonMatchingPortsSkipped(t *testing.T) {
 }
 
 func TestDispatcher_TCPNonHTTPSkipped(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 
@@ -206,7 +206,7 @@ func TestDispatcher_TCPNonHTTPSkipped(t *testing.T) {
 }
 
 func TestDispatcher_HeartbeatAndFlow(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 
@@ -222,7 +222,7 @@ func TestDispatcher_HeartbeatAndFlow(t *testing.T) {
 }
 
 func TestDispatcher_MultiPacketRouting(t *testing.T) {
-	caches := pipeline.NewCaches(64, 64, 64, 64, 64, 64)
+	caches := pipeline.NewCaches(64, 64, 64, 64, 64)
 	stats := &pipeline.Stats{}
 	d := pipeline.New(caches, stats, reassembly.New(), store.NewNoop(), nil)
 

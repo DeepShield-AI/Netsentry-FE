@@ -8,7 +8,7 @@
 // Pre-req: schema/clickhouse.sql applied on the target DB.
 //
 // What we verify:
-//   - Push for all 4 session types persists rows
+//   - Push for all 4 store methods persists rows
 //   - Stats counters match what we pushed
 //   - Close flushes pending rows synchronously
 //   - SELECT count(*) on each table returns the expected row count
@@ -57,18 +57,16 @@ func TestIntegration_RoundTrip(t *testing.T) {
 
 	// Push one of each type.
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	st.PushDNS(&model.Session{
-		Timestamp: now,
-		FiveTuple: model.FiveTuple{SrcIP: "10.0.0.1", DstIP: "8.8.8.8", SrcPort: 12345, DstPort: 53, Protocol: "UDP"},
-		Domain:    "test.example.com", QueryType: "A", ResponseIP: "93.184.216.34",
-		ProcessPID: 1234, ProcessName: "curl",
+	st.PushDNSTx(&model.DNSTransaction{
+		QueryTimestamp: now, ResponseTimestamp: now,
+		ClientIP: "10.0.0.1", ServerIP: "8.8.8.8", ServerPort: 53,
+		Domain: "test.example.com", QueryType: "A", Rcode: 0, RcodeText: "NOERROR",
 	})
-	st.PushHTTP(&model.Session{
-		Timestamp: now,
-		FiveTuple: model.FiveTuple{SrcIP: "10.0.0.1", DstIP: "1.1.1.1", SrcPort: 50000, DstPort: 80, Protocol: "TCP"},
-		Method:    "GET", Host: "test.example.com", Path: "/foo", StatusCode: 200,
-		UserAgent: "curl/8", ContentType: "text/html",
-		ProcessPID: 1234, ProcessName: "curl",
+	st.PushHTTPTx(&model.HTTPTransaction{
+		RequestTimestamp: now, ResponseTimestamp: now,
+		ClientIP: "10.0.0.1", ServerIP: "1.1.1.1", ServerPort: 80,
+		Method: "GET", Host: "test.example.com", Path: "/foo", StatusCode: 200,
+		UserAgent: "curl/8", ResponseContentType: "text/html",
 	})
 	st.PushTLS(&model.Session{
 		Timestamp: now,
@@ -77,10 +75,15 @@ func TestIntegration_RoundTrip(t *testing.T) {
 		JA3:       "abcdef0123456789abcdef0123456789",
 		CertSHA1:  "0123456789abcdef0123456789abcdef01234567",
 	})
-	st.PushICMP(&model.Session{
-		Timestamp: now,
-		FiveTuple: model.FiveTuple{SrcIP: "10.0.0.1", DstIP: "8.8.8.8", Protocol: "ICMP"},
-		ICMPType:  8, ICMPCode: 0, ICMPSeq: 42, PayloadSize: 64,
+	st.PushFlow(&model.Flow{
+		Timestamp:   now,
+		FiveTuple:   model.FiveTuple{SrcIP: "10.0.0.1", DstIP: "8.8.8.8", SrcPort: 12345, DstPort: 53, Protocol: "UDP"},
+		FlowHash:    0x12345678,
+		PacketCount: 10,
+		BytesCount:  1500,
+		DurationMs:  100,
+		MasterProto: "DNS",
+		NdpiFinal:   true,
 	})
 
 	// Close to force flush.
@@ -119,10 +122,10 @@ func TestIntegration_RoundTrip(t *testing.T) {
 		expect string
 	}
 	tables := []tableExpect{
-		{"dns_sessions", 1, "domain", "test.example.com"},
-		{"http_sessions", 1, "host", "test.example.com"},
+		{"dns_transactions", 1, "domain", "test.example.com"},
+		{"http_transactions", 1, "host", "test.example.com"},
 		{"tls_sessions", 1, "sni", "secure.example.com"},
-		{"icmp_sessions", 1, "toString(icmp_seq)", "42"},
+		{"session_flows", 1, "master_proto", "DNS"},
 	}
 	for _, tc := range tables {
 		var n uint64
@@ -270,9 +273,9 @@ func TestIntegration_HighVolumeBatching(t *testing.T) {
 	const total = 5000
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	for i := 0; i < total; i++ {
-		st.PushDNS(&model.Session{
-			Timestamp: now,
-			FiveTuple: model.FiveTuple{SrcIP: "10.0.0.1", DstIP: "8.8.8.8", SrcPort: uint16(i & 0xffff), DstPort: 53, Protocol: "UDP"},
+		st.PushDNSTx(&model.DNSTransaction{
+			QueryTimestamp: now,
+			ClientIP:       "10.0.0.1", ServerIP: "8.8.8.8", ServerPort: 53,
 			Domain:    fmt.Sprintf("host-%d.example.com", i),
 			QueryType: "A",
 		})
@@ -298,11 +301,11 @@ func TestIntegration_HighVolumeBatching(t *testing.T) {
 	defer conn.Close()
 	var n uint64
 	if err := conn.QueryRow(ctx,
-		"SELECT count(*) FROM netsentry.dns_sessions WHERE tenant_id = ?", tenant).Scan(&n); err != nil {
+		"SELECT count(*) FROM netsentry.dns_transactions WHERE tenant_id = ?", tenant).Scan(&n); err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if int(n) != total {
 		t.Errorf("DB count=%d want %d", n, total)
 	}
-	_ = conn.Exec(ctx, "ALTER TABLE netsentry.dns_sessions DELETE WHERE tenant_id = ?", tenant)
+	_ = conn.Exec(ctx, "ALTER TABLE netsentry.dns_transactions DELETE WHERE tenant_id = ?", tenant)
 }
