@@ -262,6 +262,8 @@ func (m *Manager) runOnce(ctx context.Context, yamlPath string) error {
 	eveCtx, eveCancel := context.WithCancel(ctx)
 	defer eveCancel()
 	go m.tailEve(eveCtx, evePath)
+	// Rotate eve.json hourly into YYYY-MM-DD/HH/ subdirectories
+	go m.rotateEveLoop(eveCtx, evePath, eveDir)
 
 	// Wait for process to exit
 	err := m.cmd.Wait()
@@ -422,6 +424,19 @@ func (m *Manager) ingestEveFile(path string) {
 // ─── Eve.json tail + parse ──────────────────────────────────────────────────
 
 func (m *Manager) tailEve(ctx context.Context, path string) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		m.tailOneEveFile(ctx, path)
+	}
+}
+
+// tailOneEveFile opens eve.json at `path`, seeks to end, and tails until
+// the file is rotated (renamed away) or the context is cancelled.
+func (m *Manager) tailOneEveFile(ctx context.Context, path string) {
 	// Wait for eve.json to appear (Suricata takes a moment to create it)
 	var f *os.File
 	for {
@@ -441,6 +456,10 @@ func (m *Manager) tailEve(ctx context.Context, path string) {
 	// Seek to end — only process new alerts
 	_, _ = f.Seek(0, io.SeekEnd)
 
+	// Get initial inode to detect rotation
+	origInfo, _ := f.Stat()
+	idleCount := 0
+
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 256*1024), 256*1024)
 
@@ -457,17 +476,69 @@ func (m *Manager) tailEve(ctx context.Context, path string) {
 				continue
 			}
 			m.processEveLine(line)
+			idleCount = 0
 		} else {
 			// No more data — poll
 			if err := scanner.Err(); err != nil {
 				m.log.Warn("suricata: eve scanner error", "err", err)
 				return
 			}
+			idleCount++
+			// After 10 idle polls (~1s), check if the file was rotated
+			if idleCount >= 10 && origInfo != nil {
+				newInfo, err := os.Stat(path)
+				if err != nil || !os.SameFile(origInfo, newInfo) {
+					// File was renamed/rotated — drain remaining and reopen
+					for scanner.Scan() {
+						if line := scanner.Bytes(); len(line) > 0 {
+							m.processEveLine(line)
+						}
+					}
+					return // outer loop will reopen
+				}
+				idleCount = 0
+			}
 			time.Sleep(100 * time.Millisecond)
 			// Reset scanner to pick up new data appended to file
 			scanner = bufio.NewScanner(f)
 			scanner.Buffer(make([]byte, 256*1024), 256*1024)
 		}
+	}
+}
+
+// rotateEveLoop runs alongside tailEve and archives the current eve.json
+// into YYYY-MM-DD/HH/ subdirectories every hour. Uses rename+recreate: since
+// tailEve holds the old fd it continues reading remaining data, then reopens
+// the new file on next poll cycle.
+func (m *Manager) rotateEveLoop(ctx context.Context, evePath, baseDir string) {
+	// Wait for first hour boundary
+	currentHour := time.Now().Format("2006-01-02/15")
+	ticker := time.NewTicker(30 * time.Second) // check every 30s
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		nowHour := time.Now().Format("2006-01-02/15")
+		if nowHour == currentHour {
+			continue
+		}
+		// Hour changed — archive the current eve.json under the OLD hour
+		archiveDir := filepath.Join(baseDir, currentHour)
+		_ = os.MkdirAll(archiveDir, 0755)
+		archivePath := filepath.Join(archiveDir, "eve.json")
+
+		// Rename current → archive (Suricata keeps writing to old fd → gone file)
+		if err := os.Rename(evePath, archivePath); err != nil {
+			m.log.Warn("suricata: eve rotate rename failed", "err", err)
+			currentHour = nowHour
+			continue
+		}
+		m.log.Info("suricata: rotated eve.json", "archive", archivePath)
+		currentHour = nowHour
 	}
 }
 

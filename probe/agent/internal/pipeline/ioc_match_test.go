@@ -97,14 +97,16 @@ func TestIOCMatching_IPHit(t *testing.T) {
 	}
 	t.Logf("IOC hits: %d", hits)
 
-	hitPath := filepath.Join(iocHitsDir, "ioc_hits.jsonl")
+	// IOC hits are now written to YYYY-MM-DD/HH/ subdirectory
+	nowHour := time.Now().Format("2006-01-02/15")
+	hitPath := filepath.Join(iocHitsDir, nowHour, "ioc_hits.jsonl")
 	content, err := os.ReadFile(hitPath)
 	if err != nil {
 		t.Errorf("IOC hits file not created: %v", err)
 	} else if len(content) == 0 {
 		t.Error("IOC hits file is empty")
 	} else {
-		t.Logf("IOC hits file size: %d bytes", len(content))
+		t.Logf("IOC hits file size: %d bytes (path: %s)", len(content), hitPath)
 	}
 }
 

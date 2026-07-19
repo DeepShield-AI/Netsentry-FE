@@ -352,8 +352,10 @@ type Dispatcher struct {
 	iocHitDir string
 
 	// iocHitFile is the open JSONL file for IOC hit logging.
+	// Rotated hourly into YYYY-MM-DD/HH/ subdirectories.
 	iocHitFile *os.File
 	iocHitMu   sync.Mutex
+	iocHitHour string // current "2006-01-02/15" to detect rotation
 
 	// iocChecked is a double-buffered seen-set keyed by FlowHash.
 	// Each flow is IOC-checked only once (first snapshot). The active
@@ -476,19 +478,30 @@ func (d *Dispatcher) SetIOCHitDir(dir string) {
 // writeIOCHit appends a JSONL record to the IOC hits file. Called only on
 // IOC matches (rare relative to packet rate), so the mutex + json.Marshal
 // overhead is negligible.
+// Files are rotated hourly into YYYY-MM-DD/HH/ subdirectories.
 func (d *Dispatcher) writeIOCHit(rec map[string]any) {
 	if d.iocHitDir == "" {
 		return
 	}
 	d.iocHitMu.Lock()
 	defer d.iocHitMu.Unlock()
-	if d.iocHitFile == nil {
-		path := filepath.Join(d.iocHitDir, "ioc_hits.jsonl")
+
+	nowHour := time.Now().Format("2006-01-02/15")
+	if d.iocHitFile == nil || nowHour != d.iocHitHour {
+		// Rotate: close old file, open new one in the hourly directory
+		if d.iocHitFile != nil {
+			d.iocHitFile.Close()
+			d.iocHitFile = nil
+		}
+		dir := filepath.Join(d.iocHitDir, nowHour)
+		_ = os.MkdirAll(dir, 0755)
+		path := filepath.Join(dir, "ioc_hits.jsonl")
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 		if err != nil {
 			return
 		}
 		d.iocHitFile = f
+		d.iocHitHour = nowHour
 	}
 	b, _ := json.Marshal(rec)
 	d.iocHitFile.Write(b)
