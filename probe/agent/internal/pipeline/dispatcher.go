@@ -355,6 +355,15 @@ type Dispatcher struct {
 	iocHitFile *os.File
 	iocHitMu   sync.Mutex
 
+	// iocChecked is a double-buffered seen-set keyed by FlowHash.
+	// Each flow is IOC-checked only once (first snapshot). The active
+	// generation is swapped every iocSwapInterval to reclaim memory
+	// from expired flows. Access is single-goroutine (per-shard dispatch)
+	// so no mutex needed.
+	iocChecked    [2]map[uint64]struct{}
+	iocCheckedGen uint8     // 0 or 1 — active generation
+	iocLastSwap   time.Time // last generation swap timestamp
+
 	// parseLevel controls L7 parsing depth on the hot path:
 	//   0 = none (pure flow-snapshot mode, zero L7 CPU)
 	//   1 = DNS + TLS/JA3 only (security essentials)
@@ -485,13 +494,45 @@ func (d *Dispatcher) writeIOCHit(rec map[string]any) {
 	d.iocHitFile.Write([]byte{'\n'})
 }
 
+// iocSwapInterval controls how often the IOC seen-set generations are
+// swapped. This should be >= flow_expire_seconds to ensure expired flows
+// are eventually rechecked if they reappear.
+const iocSwapInterval = 5 * time.Minute
+
 // checkIOCMatches runs all IOC checks for a flow and emits alerts + hit records.
-// Called once per flow snapshot (not per packet) — the hot path stays clean.
-// Uses MatchAll for a single RLock critical section covering all 5 lookups.
+// Each flow (identified by FlowHash) is checked only on its **first** snapshot;
+// subsequent snapshots for the same flow skip the lookup entirely (~2ns map hit
+// vs 37ns MatchAll). The seen-set is double-buffered and swapped every 5 min
+// to reclaim memory from expired flows.
 func (d *Dispatcher) checkIOCMatches(ft model.FiveTuple, flowHash uint64, host, httpURL, certSHA1 string, now time.Time) {
 	if d.iocPuller == nil {
 		return
 	}
+
+	// ── Periodically swap generations to reclaim expired flow entries ──
+	if now.Sub(d.iocLastSwap) >= iocSwapInterval {
+		old := 1 - d.iocCheckedGen
+		// Clear the old generation (will become the new active on next swap)
+		for k := range d.iocChecked[old] {
+			delete(d.iocChecked[old], k)
+		}
+		d.iocCheckedGen = old
+		d.iocLastSwap = now
+	}
+
+	// ── Skip if this flow was already checked in either generation ──
+	gen := d.iocCheckedGen
+	if _, seen := d.iocChecked[gen][flowHash]; seen {
+		return
+	}
+	if _, seen := d.iocChecked[1-gen][flowHash]; seen {
+		return
+	}
+	// Mark as checked in the active generation
+	if d.iocChecked[gen] == nil {
+		d.iocChecked[gen] = make(map[uint64]struct{}, 4096)
+	}
+	d.iocChecked[gen][flowHash] = struct{}{}
 
 	// Single RLock for all 5 lookups (src IP, dst IP, domain, URL, cert hash)
 	r := d.iocPuller.MatchAll(ft.SrcIP, ft.DstIP, host, httpURL, certSHA1)

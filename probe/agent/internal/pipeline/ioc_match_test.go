@@ -299,6 +299,93 @@ func TestIOCMatching_Performance(t *testing.T) {
 // Ensure binary import is used (for potential future wire encoding tests)
 var _ = binary.LittleEndian
 
+// TestIOCMatching_DedupSameFlow verifies that the same flow (same FlowHash)
+// is only IOC-checked once. Subsequent snapshots for the same flow should
+// skip the lookup entirely.
+func TestIOCMatching_DedupSameFlow(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "ioc-dedup-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	rulesDir := filepath.Join(tmpDir, "rules")
+	dataDir := filepath.Join(tmpDir, "intel")
+	suricataRulesDir := filepath.Join(tmpDir, "suricata-rules")
+
+	pullerCfg := intel.PullerConfig{
+		ServerURL:        "http://127.0.0.1:30033",
+		APIKey:           "sk-test",
+		AgentID:          1,
+		OrgID:            1,
+		DataDir:          dataDir,
+		RulesDir:         rulesDir,
+		Interval:         5 * time.Minute,
+		SuricataRulesDir: suricataRulesDir,
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	puller := intel.NewPuller(pullerCfg, logger)
+	puller.InjectTestIOC("1.2.3.4", "ip", []string{"test"}, "malware", 0.9)
+
+	d := makeTestDispatcher(t, puller, "")
+
+	// Send the SAME flow (same FlowHash) 100 times
+	f := makeFlowSnapshot("1.2.3.4", "10.0.0.1", "", "", [20]byte{})
+	f.FlowHash = 42
+	for i := 0; i < 100; i++ {
+		d.OnFlowSnapshot(f)
+	}
+
+	hits := d.stats.IocHits.Load()
+	if hits != 1 {
+		t.Errorf("expected exactly 1 IOC hit (dedup), got %d", hits)
+	}
+	t.Logf("IOC hits after 100 snapshots of same flow: %d (expected 1)", hits)
+}
+
+// TestIOCMatching_DistinctFlows verifies that distinct flows (different
+// FlowHash values) are each checked independently.
+func TestIOCMatching_DistinctFlows(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "ioc-distinct-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	rulesDir := filepath.Join(tmpDir, "rules")
+	dataDir := filepath.Join(tmpDir, "intel")
+	suricataRulesDir := filepath.Join(tmpDir, "suricata-rules")
+
+	pullerCfg := intel.PullerConfig{
+		ServerURL:        "http://127.0.0.1:30033",
+		APIKey:           "sk-test",
+		AgentID:          1,
+		OrgID:            1,
+		DataDir:          dataDir,
+		RulesDir:         rulesDir,
+		Interval:         5 * time.Minute,
+		SuricataRulesDir: suricataRulesDir,
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	puller := intel.NewPuller(pullerCfg, logger)
+	puller.InjectTestIOC("1.2.3.4", "ip", []string{"test"}, "malware", 0.9)
+
+	d := makeTestDispatcher(t, puller, "")
+
+	// Send 500 distinct flows (different FlowHash), all matching IOC
+	f := makeFlowSnapshot("1.2.3.4", "10.0.0.1", "", "", [20]byte{})
+	for i := 0; i < 500; i++ {
+		f.FlowHash = uint64(i + 1000)
+		d.OnFlowSnapshot(f)
+	}
+
+	hits := d.stats.IocHits.Load()
+	if hits != 500 {
+		t.Errorf("expected 500 IOC hits (one per distinct flow), got %d", hits)
+	}
+	t.Logf("IOC hits for 500 distinct flows: %d", hits)
+}
+
 // BenchmarkMatchAll_SingleLock benchmarks the batched MatchAll path
 // (1 RLock for all 5 lookups) — the production path.
 func BenchmarkMatchAll_SingleLock(b *testing.B) {
@@ -332,6 +419,47 @@ func BenchmarkMatchAll_SingleLock(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		puller.MatchAll("203.0.113.42", "192.168.1.1", "clean.com", "", "")
+	}
+}
+
+// BenchmarkIOCDedup_SkipPath benchmarks the fast skip path when the same
+// FlowHash is seen repeatedly — just a map lookup, no MatchAll at all.
+func BenchmarkIOCDedup_SkipPath(b *testing.B) {
+	tmpDir, _ := os.MkdirTemp("", "ioc-dedup-bench-*")
+	defer os.RemoveAll(tmpDir)
+
+	rulesDir := filepath.Join(tmpDir, "rules")
+	dataDir := filepath.Join(tmpDir, "intel")
+	suricataRulesDir := filepath.Join(tmpDir, "suricata-rules")
+
+	pullerCfg := intel.PullerConfig{
+		ServerURL: "http://127.0.0.1:30033", APIKey: "sk-test",
+		AgentID: 1, OrgID: 1, DataDir: dataDir,
+		RulesDir: rulesDir, Interval: 5 * time.Minute,
+		SuricataRulesDir: suricataRulesDir,
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	puller := intel.NewPuller(pullerCfg, logger)
+	for i := 0; i < 100_000; i++ {
+		ip := net.IPv4(byte(i>>24), byte(i>>16), byte(i>>8), byte(i)).String()
+		puller.InjectTestIOC(ip, "ip", []string{"bulk"}, "test", 0.5)
+	}
+
+	caches := NewCaches(100, 100, 100, 100, 100)
+	stats := &Stats{}
+	reasm := reassembly.New()
+	d := New(caches, stats, reasm, store.NewNoop(), nil)
+	d.SetIOCPuller(puller)
+
+	// Warm up: first snapshot for this FlowHash triggers real MatchAll
+	f := makeFlowSnapshot("10.0.0.1", "10.0.0.2", "", "", [20]byte{})
+	f.FlowHash = 12345
+	d.OnFlowSnapshot(f)
+
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		d.OnFlowSnapshot(f) // same FlowHash → skip path
 	}
 }
 
