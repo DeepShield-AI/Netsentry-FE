@@ -375,6 +375,7 @@ func (m *Manager) sweep(nowNs int64) {
 		idle := s.lastSeenNs < cutoff
 		drop := s.done || idle
 		if drop {
+			s.done = true
 			s.buf = nil
 			s.pending = nil
 		}
