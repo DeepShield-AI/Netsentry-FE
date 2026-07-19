@@ -222,6 +222,14 @@ type AgentConfig struct {
 		} `yaml:"retention"`
 	} `yaml:"store"`
 
+	// ResultsSync periodically ingests results files (IOC hits, Suricata events)
+	// into ClickHouse and cleans up old files beyond retention.
+	ResultsSync struct {
+		Enabled         bool `yaml:"enabled"`
+		IntervalSeconds int  `yaml:"interval_seconds"` // sync interval (default 60)
+		RetentionDays   int  `yaml:"retention_days"`   // keep files for N days (default 5)
+	} `yaml:"results_sync"`
+
 	// NetVisor integrates the NetVisor controller dashboard.
 	NetVisor struct {
 		ControllerURL string `yaml:"controller_url"` // e.g. "http://127.0.0.1:9091"
@@ -351,6 +359,11 @@ func DefaultAgentConfig() AgentConfig {
 		"http_transactions": 2_000_000,
 		"alert_logs":        1_000_000,
 	}
+
+	c.ResultsSync.Enabled = true
+	c.ResultsSync.IntervalSeconds = 60
+	c.ResultsSync.RetentionDays = 5
+
 	return c
 }
 
@@ -745,6 +758,11 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 			APIKey     string `yaml:"api_key"`
 			UplinkMode bool   `yaml:"uplink_mode"`
 		} `yaml:"llm"`
+		ResultsSync struct {
+			Enabled         bool `yaml:"enabled"`
+			IntervalSeconds int  `yaml:"interval_seconds"`
+			RetentionDays   int  `yaml:"retention_days"`
+		} `yaml:"results_sync"`
 	}
 	if err := yaml.Unmarshal(data, &u); err != nil {
 		return cfg, fmt.Errorf("parse unified config: %w", err)
@@ -1020,6 +1038,14 @@ func loadUnifiedConfig(data []byte, cfg AgentConfig) (AgentConfig, error) {
 	}
 	if cfg.DeepShield.Chat.StreamChunkSize == 0 {
 		cfg.DeepShield.Chat.StreamChunkSize = 80
+	}
+	// ResultsSync
+	cfg.ResultsSync.Enabled = u.ResultsSync.Enabled
+	if u.ResultsSync.IntervalSeconds > 0 {
+		cfg.ResultsSync.IntervalSeconds = u.ResultsSync.IntervalSeconds
+	}
+	if u.ResultsSync.RetentionDays > 0 {
+		cfg.ResultsSync.RetentionDays = u.ResultsSync.RetentionDays
 	}
 	return cfg, nil
 }

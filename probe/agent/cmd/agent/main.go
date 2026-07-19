@@ -34,6 +34,7 @@ import (
 	"netsentry/probe/agent/internal/ml"
 	"netsentry/probe/agent/internal/pcapfederation"
 	"netsentry/probe/agent/internal/pipeline"
+	"netsentry/probe/agent/internal/results"
 	"netsentry/probe/agent/internal/store"
 	"netsentry/probe/agent/internal/suricata"
 	"netsentry/probe/agent/internal/trafficstats"
@@ -1022,6 +1023,24 @@ func main() {
 		slog.Info("retention: enabled",
 			"interval", cfg.retentionInterval(), "tables", len(cfg.Store.Retention.MaxRows))
 		go chQuery.RunRetention(ctx, cfg.retentionInterval(), cfg.Store.Retention.MaxRows)
+	}
+
+	// ─── Results Syncer: 定期将 results 文件入库 + 文件保留清理 ─────────────
+	if effDSN != "" && cfg.ResultsSync.Enabled {
+		rsCfg := results.Config{
+			Enabled:         true,
+			IntervalSeconds: cfg.ResultsSync.IntervalSeconds,
+			RetentionDays:   cfg.ResultsSync.RetentionDays,
+			ResultsDir:      resultsDir,
+			DSN:             effDSN,
+			TenantID:        cfg.Agent.TenantID,
+			ProbeID:         cfg.Agent.ProbeID,
+		}
+		rsSyncer := results.New(rsCfg, logger.With("component", "results_syncer"))
+		go rsSyncer.Run(ctx)
+		slog.Info("results_syncer: enabled",
+			"interval_s", cfg.ResultsSync.IntervalSeconds,
+			"retention_days", cfg.ResultsSync.RetentionDays)
 	}
 
 	// ─── flowfeat：lzprobe 流特征离线抽取 worker ───────────────────────────

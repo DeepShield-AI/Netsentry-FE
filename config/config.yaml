@@ -211,6 +211,17 @@ clickhouse:
             zeek_files: 2000000          # Zeek 文件日志
 
 
+# ─── 结果文件同步策略 ────────────────────────────────────────────
+# 定期将 results/ 下的文件（ioc_hits.jsonl、eve.json）追加入 ClickHouse
+# 并按保留天数清理过期文件
+results_sync:
+    enabled: true
+    # 同步检查间隔（秒）
+    interval_seconds: 60
+    # 文件保留天数，超过则自动删除
+    retention_days: 5
+
+
 # ─── Dashboard 前端 ──────────────────────────────────────────────
 dashboard:
     # 前端静态文件目录（相对于项目根目录）
