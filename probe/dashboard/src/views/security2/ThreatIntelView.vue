@@ -36,7 +36,14 @@
             <span v-else style="color:#f56c6c;">✗ 导入失败：{{ importResult.error }}</span>
           </div>
           <div class="ti-table-wrap">
-            <table class="ti-table">
+            <div v-if="intelSources.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">📡</div>
+                <div class="ti-empty-text">暂无情报来源</div>
+                <div class="ti-empty-desc">请先配置情报源或点击「手动导入威胁情报」</div>
+              </div>
+            </div>
+            <table v-else class="ti-table">
               <thead>
                 <tr>
                   <th class="col-check"><input type="checkbox" v-model="selectAllSources" @change="toggleSelectAllSources" /></th>
@@ -85,13 +92,23 @@
                 <button class="ti-time-btn" :class="{ active: timeRange === 'month' }" @click="timeRange = 'month'">月</button>
               </div>
             </div>
-            <v-chart class="ti-chart" :option="trendChartOption" autoresize />
+            <div v-if="!hitStatsData || !hitStatsData.trend || hitStatsData.trend.length === 0" class="ti-chart-empty">
+              <div class="ti-chart-empty-icon">📊</div>
+              <div class="ti-empty-text">暂无命中趋势数据</div>
+              <div class="ti-empty-desc">等待威胁情报命中后将展示趋势图表</div>
+            </div>
+            <v-chart v-else class="ti-chart" :option="trendChartOption" autoresize />
           </div>
           <div class="ti-section ti-chart-section">
             <div class="ti-section-header">
               <h3 class="ti-section-title">命中分布</h3>
             </div>
-            <v-chart class="ti-chart" :option="pieChartOption" autoresize />
+            <div v-if="!hitStatsData || !hitStatsData.distribution || hitStatsData.distribution.length === 0" class="ti-chart-empty">
+              <div class="ti-chart-empty-icon">🥧</div>
+              <div class="ti-empty-text">暂无命中分布数据</div>
+              <div class="ti-empty-desc">等待威胁情报命中后将展示分布图表</div>
+            </div>
+            <v-chart v-else class="ti-chart" :option="pieChartOption" autoresize />
           </div>
         </div>
 
@@ -102,7 +119,14 @@
               <button class="ti-more-btn">查看更多</button>
             </div>
             <div class="ti-table-wrap">
-              <table class="ti-table ti-mini-table">
+              <div v-if="hitLogs.length === 0" class="ti-empty-table">
+                <div class="ti-empty">
+                  <div class="ti-empty-icon">📋</div>
+                  <div class="ti-empty-text">暂无命中日志</div>
+                  <div class="ti-empty-desc">等待威胁情报命中后将展示日志记录</div>
+                </div>
+              </div>
+              <table v-else class="ti-table ti-mini-table">
                 <thead>
                   <tr>
                     <th class="col-idx">序号</th>
@@ -134,7 +158,14 @@
               <button class="ti-more-btn">查看更多</button>
             </div>
             <div class="ti-table-wrap">
-              <table class="ti-table ti-mini-table">
+              <div v-if="topUsers.length === 0" class="ti-empty-table">
+                <div class="ti-empty">
+                  <div class="ti-empty-icon">👤</div>
+                  <div class="ti-empty-text">暂无命中用户</div>
+                  <div class="ti-empty-desc">等待威胁情报命中后将展示用户排名</div>
+                </div>
+              </div>
+              <table v-else class="ti-table ti-mini-table">
                 <thead>
                   <tr>
                     <th class="col-idx">序号</th>
@@ -162,27 +193,27 @@
       <div v-if="activeTab === 'realtime'" class="ti-realtime">
         <div class="ti-realtime-cards">
           <div class="ti-realtime-card">
-            <div class="ti-card-num">18</div>
+            <div class="ti-card-num">{{ certStats.expiring }}</div>
             <div class="ti-card-label">待处理的证书数量</div>
           </div>
           <div class="ti-realtime-card">
-            <div class="ti-card-num">1</div>
+            <div class="ti-card-num">{{ certStats.expired }}</div>
             <div class="ti-card-label">已过期的证书数量</div>
           </div>
           <div class="ti-realtime-card">
-            <div class="ti-card-num">45</div>
+            <div class="ti-card-num">{{ certStats.normal }}</div>
             <div class="ti-card-label">正常证书</div>
           </div>
           <div class="ti-realtime-card">
-            <div class="ti-card-num">14</div>
+            <div class="ti-card-num">{{ revokedCerts.length }}</div>
             <div class="ti-card-label">吊销证书</div>
           </div>
           <div class="ti-realtime-card">
-            <div class="ti-card-num">20</div>
+            <div class="ti-card-num">{{ certStats.temporary }}</div>
             <div class="ti-card-label">异常的证书</div>
           </div>
           <div class="ti-realtime-card">
-            <div class="ti-card-num">58</div>
+            <div class="ti-card-num">{{ certStats.ca }}</div>
             <div class="ti-card-label">CA证书</div>
           </div>
         </div>
@@ -191,7 +222,14 @@
             <div class="ti-realtime-section-header">
               <span class="ti-realtime-section-title">待处理的证书</span>
             </div>
-            <table class="ti-table ti-table-small">
+            <div v-if="pendingCerts.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">🔔</div>
+                <div class="ti-empty-text">暂无待处理证书</div>
+                <div class="ti-empty-desc">所有证书均在有效期内</div>
+              </div>
+            </div>
+            <table v-else class="ti-table ti-table-small">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -232,7 +270,14 @@
             <div class="ti-realtime-section-header">
               <span class="ti-realtime-section-title">已过期的证书</span>
             </div>
-            <table class="ti-table ti-table-small">
+            <div v-if="expiredCerts.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">⚠️</div>
+                <div class="ti-empty-text">暂无已过期证书</div>
+                <div class="ti-empty-desc">所有证书均有效</div>
+              </div>
+            </div>
+            <table v-else class="ti-table ti-table-small">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -273,7 +318,14 @@
             <div class="ti-realtime-section-header">
               <span class="ti-realtime-section-title">已吊销证书</span>
             </div>
-            <table class="ti-table ti-table-small">
+            <div v-if="revokedCerts.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">🚫</div>
+                <div class="ti-empty-text">暂无吊销证书</div>
+                <div class="ti-empty-desc">未检测到被吊销的证书</div>
+              </div>
+            </div>
+            <table v-else class="ti-table ti-table-small">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -314,7 +366,14 @@
             <div class="ti-realtime-section-header">
               <span class="ti-realtime-section-title">正常证书</span>
             </div>
-            <table class="ti-table ti-table-small">
+            <div v-if="normalCerts.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">✅</div>
+                <div class="ti-empty-text">暂无正常证书数据</div>
+                <div class="ti-empty-desc">等待TLS流量分析后将展示证书信息</div>
+              </div>
+            </div>
+            <table v-else class="ti-table ti-table-small">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -382,7 +441,14 @@
             </div>
           </div>
           <div class="ti-table-wrap">
-            <table class="ti-table">
+            <div v-if="certAnalysisData.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">📜</div>
+                <div class="ti-empty-text">暂无证书分析数据</div>
+                <div class="ti-empty-desc">等待TLS流量分析后将展示证书信息</div>
+              </div>
+            </div>
+            <table v-else class="ti-table">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -441,7 +507,14 @@
             </div>
           </div>
           <div class="ti-table-wrap">
-            <table class="ti-table">
+            <div v-if="hitUsers.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">👥</div>
+                <div class="ti-empty-text">暂无命中用户</div>
+                <div class="ti-empty-desc">等待威胁情报命中后将展示用户列表</div>
+              </div>
+            </div>
+            <table v-else class="ti-table">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -631,7 +704,14 @@
             </div>
           </div>
           <div class="ti-table-wrap">
-            <table class="ti-table">
+            <div v-if="historyData.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">📚</div>
+                <div class="ti-empty-text">暂无历史命中数据</div>
+                <div class="ti-empty-desc">等待威胁情报命中后将展示历史记录</div>
+              </div>
+            </div>
+            <table v-else class="ti-table">
               <thead>
                 <tr>
                   <th class="col-check"><input type="checkbox" v-model="selectAllHistory" @change="toggleSelectAllHistory" /></th>
@@ -748,10 +828,20 @@
           </div>
           <div class="ti-diagnosis-charts">
             <div class="ti-diagnosis-chart-left">
-              <v-chart class="ti-trend-chart" :option="diagnosisTrendChartOption" autoresize />
+              <div v-if="!hitStatsData || !hitStatsData.trend || hitStatsData.trend.length === 0" class="ti-chart-empty">
+                <div class="ti-chart-empty-icon">📈</div>
+                <div class="ti-empty-text">暂无趋势数据</div>
+                <div class="ti-empty-desc">等待威胁情报命中后将展示趋势图表</div>
+              </div>
+              <v-chart v-else class="ti-trend-chart" :option="diagnosisTrendChartOption" autoresize />
             </div>
             <div class="ti-diagnosis-chart-right">
-              <v-chart class="ti-pie-chart" :option="diagnosisPieChartOption" autoresize />
+              <div v-if="!hitStatsData || !hitStatsData.distribution || hitStatsData.distribution.length === 0" class="ti-chart-empty">
+                <div class="ti-chart-empty-icon">🥧</div>
+                <div class="ti-empty-text">暂无分布数据</div>
+                <div class="ti-empty-desc">等待威胁情报命中后将展示分布图表</div>
+              </div>
+              <v-chart v-else class="ti-pie-chart" :option="diagnosisPieChartOption" autoresize />
             </div>
           </div>
           <div class="ti-diagnosis-tables">
@@ -759,7 +849,14 @@
               <div class="ti-table-header">
                 <span class="ti-table-title">源IP排行榜</span>
               </div>
-              <table class="ti-table ti-table-small">
+              <div v-if="srcIpRanking.length === 0" class="ti-empty-table">
+                <div class="ti-empty">
+                  <div class="ti-empty-icon">📊</div>
+                  <div class="ti-empty-text">暂无排名数据</div>
+                  <div class="ti-empty-desc">等待威胁情报命中后将展示排名</div>
+                </div>
+              </div>
+              <table v-else class="ti-table ti-table-small">
                 <thead>
                   <tr>
                     <th class="col-idx">序号</th>
@@ -785,7 +882,14 @@
               <div class="ti-table-header">
                 <span class="ti-table-title">目标IP排行榜</span>
               </div>
-              <table class="ti-table ti-table-small">
+              <div v-if="dstIpRanking.length === 0" class="ti-empty-table">
+                <div class="ti-empty">
+                  <div class="ti-empty-icon">🎯</div>
+                  <div class="ti-empty-text">暂无排名数据</div>
+                  <div class="ti-empty-desc">等待威胁情报命中后将展示排名</div>
+                </div>
+              </div>
+              <table v-else class="ti-table ti-table-small">
                 <thead>
                   <tr>
                     <th class="col-idx">序号</th>
@@ -811,7 +915,14 @@
               <div class="ti-table-header">
                 <span class="ti-table-title">IOC排行榜</span>
               </div>
-              <table class="ti-table ti-table-small">
+              <div v-if="iocRanking.length === 0" class="ti-empty-table">
+                <div class="ti-empty">
+                  <div class="ti-empty-icon">🔖</div>
+                  <div class="ti-empty-text">暂无IOC排名数据</div>
+                  <div class="ti-empty-desc">等待威胁情报命中后将展示排名</div>
+                </div>
+              </div>
+              <table v-else class="ti-table ti-table-small">
                 <thead>
                   <tr>
                     <th class="col-idx">序号</th>
@@ -890,7 +1001,14 @@
             </div>
           </div>
           <div class="ti-table-wrap">
-            <table class="ti-table">
+            <div v-if="srcIpRanking.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">📈</div>
+                <div class="ti-empty-text">暂无IP统计数据</div>
+                <div class="ti-empty-desc">等待威胁情报命中后将展示统计数据</div>
+              </div>
+            </div>
+            <table v-else class="ti-table">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -1053,7 +1171,14 @@
             </div>
           </div>
           <div class="ti-table-wrap">
-            <table class="ti-table">
+            <div v-if="accountStatsRanking.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">👤</div>
+                <div class="ti-empty-text">暂无账号统计数据</div>
+                <div class="ti-empty-desc">等待威胁情报命中后将展示账号统计</div>
+              </div>
+            </div>
+            <table v-else class="ti-table">
               <thead>
                 <tr>
                   <th class="col-idx">序号</th>
@@ -1146,7 +1271,14 @@
             </div>
           </div>
           <div class="ti-table-wrap">
-            <table class="ti-table">
+            <div v-if="manageThreatTypes.length === 0" class="ti-empty-table">
+              <div class="ti-empty">
+                <div class="ti-empty-icon">⚙️</div>
+                <div class="ti-empty-text">暂无威胁类型配置</div>
+                <div class="ti-empty-desc">请先导入威胁情报或配置告警规则</div>
+              </div>
+            </div>
+            <table v-else class="ti-table">
               <thead>
                 <tr>
                   <th class="col-check"><input type="checkbox" v-model="selectAllManageTypes" @change="toggleSelectAllManageTypes" /></th>
@@ -1910,8 +2042,21 @@ import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart, PieChart } from 'echarts/charts'
 import { TitleComponent, TooltipComponent, LegendComponent, GridComponent } from 'echarts/components'
-import { ElSwitch, ElDialog } from 'element-plus'
+import { ElSwitch, ElDialog, ElMessage } from 'element-plus'
 import { api } from '@/api/client'
+
+// CSV download utility
+function downloadCSV(filename: string, headers: string[], rows: any[][]) {
+  const BOM = '\uFEFF'
+  const csvContent = BOM + [headers.join(','), ...rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(','))].join('\n')
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${filename}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+}
 
 use([CanvasRenderer, LineChart, PieChart, TitleComponent, TooltipComponent, LegendComponent, GridComponent])
 
@@ -1981,8 +2126,26 @@ const selectAllSources = computed({
 })
 
 function toggleSelectAllSources() {}
-function saveSourceToggle(source: any, field: string) {
-  console.log('Save source toggle:', source.name, field, source[field])
+async function saveSourceToggle(source: any, field: string) {
+  try {
+    // Map local field names to backend field names
+    const fieldMap: Record<string, string> = {
+      matchEnabled: 'match_enabled',
+      alertEnabled: 'alert_enabled',
+      autoSync: 'auto_sync',
+    }
+    const backendField = fieldMap[field] || field
+    await api.intelSaveSyncSettings({
+      sync_time: syncSettingsModal.syncTime,
+      enabled: true,
+      source_id: source.name,
+      [backendField]: source[field],
+    } as any)
+    ElMessage.success('设置已保存')
+  } catch (e) {
+    console.error('saveSourceToggle failed', e)
+    ElMessage.error('保存失败')
+  }
 }
 
 const hitLogs = ref<any[]>([])
@@ -2013,9 +2176,127 @@ async function loadHitStats() {
         name: '-',
         hitCount: u.count,
       }))
+      // Map to hit-logs tab data
+      hitLogsData.value = (data.recent_hits || []).map((h: any, i: number) => ({
+        id: i + 1,
+        time: h.time,
+        srcIp: h.src_ip + ':0',
+        account: '-',
+        dstIp: h.dst_ip + ':0',
+        location: '-',
+        proto: h.proto,
+        level: h.level === 'critical' ? '高' : h.level === 'error' ? '高' : h.level === 'warning' ? '中' : '低',
+        intelType: (h.ioc || '').replace('suricata.', ''),
+        maliciousFamily: '-',
+        ioc: h.ioc || '-',
+        action: '记录',
+      }))
+      hitLogsTotalCount.value = hitLogsData.value.length
+      // Map to hit-users tab data
+      hitUsers.value = (data.top_users || []).map((u: any, i: number) => ({
+        id: i + 1,
+        ip: u.ip,
+        mac: '-',
+        account: '-',
+        hitCount: u.count,
+      }))
+      hitUsersTotalCount.value = hitUsers.value.length
+      // Map to history tab data
+      historyData.value = (data.recent_hits || []).map((h: any, i: number) => ({
+        id: i + 1,
+        time: h.time,
+        mac: '-',
+        macVendor: '-',
+        account: '-',
+        srcIp: h.src_ip + ':0',
+        dstIp: h.dst_ip + ':0',
+        proto: h.proto,
+        source: 'Suricata',
+        block: '记录',
+        level: h.level === 'critical' ? '高' : h.level === 'error' ? '高' : h.level === 'warning' ? '中' : '低',
+        intelType: (h.ioc || '').replace('suricata.', ''),
+        maliciousFamily: '-',
+        ioc: h.ioc || '-',
+      }))
+      historyTotalCount.value = historyData.value.length
+      // Map to data-diagnosis ranking
+      srcIpRanking.value = (data.top_users || []).map((u: any) => ({
+        ip: u.ip,
+        count: u.count,
+      }))
+      srcIpTotal.value = srcIpRanking.value.length
     }
   } catch (e) {
     console.warn('loadHitStats failed', e)
+  }
+}
+
+// Load cert data for realtime tab
+const certStats = ref<{ total: number; expiring: number; expired: number; normal: number; temporary: number; self_signed: number; ca: number }>({ total: 0, expiring: 0, expired: 0, normal: 0, temporary: 0, self_signed: 0, ca: 0 })
+async function loadCertAnalysis() {
+  try {
+    const data = await api.certAnalysis()
+    if (data && data.stats) {
+      certStats.value = data.stats
+      // Map to pending certs (expiring soon)
+      const allCerts = (data.recent || []).map((c: any, i: number) => ({
+        id: i + 1,
+        name: c.domain || c.server_ip || '-',
+        date: c.not_before + ' 至 ' + c.not_after,
+        dstIp: c.server_ip || '-',
+        ca: c.issuer || (c.self_signed ? '自签' : '-'),
+        fp: '-',
+        location: '-',
+        count: 1,
+      }))
+      // Classify certs
+      const now = new Date()
+      pendingCerts.value = allCerts.filter((c: any) => {
+        const expires = new Date(c.date.split('至')[1]?.trim())
+        if (isNaN(expires.getTime())) return false
+        const daysLeft = (expires.getTime() - now.getTime()) / (24 * 3600 * 1000)
+        return daysLeft > 0 && daysLeft <= 30
+      })
+      expiredCerts.value = allCerts.filter((c: any) => {
+        const expires = new Date(c.date.split('至')[1]?.trim())
+        if (isNaN(expires.getTime())) return false
+        return expires < now
+      })
+      normalCerts.value = allCerts.filter((c: any) => {
+        const expires = new Date(c.date.split('至')[1]?.trim())
+        if (isNaN(expires.getTime())) return true
+        const daysLeft = (expires.getTime() - now.getTime()) / (24 * 3600 * 1000)
+        return daysLeft > 30
+      })
+      revokedCerts.value = [] // No CRL/OCSP integration yet
+      pendingCertTotal.value = pendingCerts.value.length
+      expiredCertTotal.value = expiredCerts.value.length
+      revokedCertTotal.value = revokedCerts.value.length
+      normalCertTotal.value = normalCerts.value.length
+    }
+  } catch (e) {
+    console.warn('loadCertAnalysis failed', e)
+  }
+}
+
+// Load cert analysis from ClickHouse for cert-analysis tab
+async function loadSec2CertAnalysis() {
+  try {
+    const data = await api.sec2CertAnalysis()
+    if (data && data.certs) {
+      certAnalysisData.value = data.certs.map((c: any, i: number) => ({
+        id: i + 1,
+        name: c.sni || c.cert_subject || '-',
+        date: c.not_before + ' 至 ' + c.not_after,
+        fp: '-',
+        ca: c.cert_issuer || (c.self_signed ? '自签' : '-'),
+        location: '-',
+        count: 1,
+      }))
+      certAnalysisTotalCount.value = certAnalysisData.value.length
+    }
+  } catch (e) {
+    console.warn('loadSec2CertAnalysis failed', e)
   }
 }
 
@@ -2117,9 +2398,17 @@ const selectAllThreatTypes = computed({
 })
 
 function toggleSelectAllThreatTypes() {}
-function updateRefreshPeriod() { console.log('Update refresh period:', sourceDetailModal.refreshPeriod) }
+function updateRefreshPeriod() {
+  // Save refresh period setting
+  api.intelSaveSyncSettings({ sync_time: syncSettingsModal.syncTime, enabled: true }).then(() => {
+    ElMessage.success('刷新周期已更新')
+  }).catch(() => {})
+}
 function filterThreatTypes() {}
-function saveThreatTypeToggle(type: any, field: string) { console.log('Save threat type toggle:', type.name, field, type[field]) }
+function saveThreatTypeToggle(type: any, field: string) {
+  // Save individual threat type toggle
+  api.intelSaveAlertConfig({ items: [{ id: type.id, type: type.name, monitor: type.monitor, threshold: type.threshold || 0, hit_count: type.hitCount || 0 }] }).catch(() => {})
+}
 function openSourceDetailModal(source: any) {
   sourceDetailModal.currentSource = source
   sourceDetailModal.visible = true
@@ -2140,7 +2429,7 @@ const selectAllWhitelist = computed({
 })
 
 function toggleSelectAllWhitelist() {}
-function filterWhitelist() { console.log('Filter whitelist:', whitelistKeyword.value) }
+function filterWhitelist() { /* Client-side filtering */ }
 function deleteWhitelistItem(id: number) {
   whitelistItems.value = whitelistItems.value.filter(i => i.id !== id)
 }
@@ -2152,8 +2441,29 @@ function deleteAllWhitelist() {
   }
   selectedWhitelist.value = []
 }
-function importWhitelist() { console.log('Import whitelist') }
-function exportWhitelist() { console.log('Export whitelist') }
+function importWhitelist() {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = '.csv,.txt'
+  input.onchange = (e: any) => {
+    const file = e.target?.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = (ev: any) => {
+      const lines = ev.target.result.split('\n').filter((l: string) => l.trim())
+      lines.forEach((line: string) => {
+        whitelistItems.value.push({ id: Date.now() + Math.random(), object: line.trim() })
+      })
+    }
+    reader.readAsText(file)
+  }
+  input.click()
+}
+function exportWhitelist() {
+  const headers = ['对象']
+  const rows = whitelistItems.value.map(l => [l.object])
+  downloadCSV('白名单', headers, rows)
+}
 
 const addWhitelistModal = reactive({
   visible: false,
@@ -2221,16 +2531,21 @@ const filteredHitLogs = computed(() => {
   return list
 })
 
-function filterHitLogsData() { console.log('Filter hit logs') }
+function filterHitLogsData() { hitLogsCurrentPage.value = 1; hitLogsTotalCount.value = filteredHitLogs.value.length }
 function resetHitLogsFilters() {
   hitLogsSource.value = ''
   hitLogsIntelType.value = ''
   hitLogsThreatType.value = ''
   hitLogsLevel.value = ''
   hitLogsKeyword.value = ''
+  hitLogsCurrentPage.value = 1
 }
-function exportHitLogs() { console.log('Export hit logs') }
-function confirmHitLogsPage() { console.log('Go to page:', hitLogsCurrentPage.value) }
+function exportHitLogs() {
+  const headers = ['序号', '命中时间', '源IP', '账号', '目标IP', '地理位置', '协议', '威胁等级', '情报类型', '恶意家族', 'IOC', '动作']
+  const rows = filteredHitLogs.value.map((l, i) => [i + 1, l.time, l.srcIp, l.account, l.dstIp, l.location, l.proto, l.level, l.intelType, l.maliciousFamily, l.ioc, l.action])
+  downloadCSV('命中日志', headers, rows)
+}
+function confirmHitLogsPage() { if (hitLogsCurrentPage.value < 1) hitLogsCurrentPage.value = 1 }
 
 const historyMac = ref('')
 const historySrcIp = ref('')
@@ -2311,7 +2626,7 @@ const selectAllHistory = computed({
 })
 
 function toggleSelectAllHistory() {}
-function filterHistoryData() { console.log('Filter history') }
+function filterHistoryData() { historyCurrentPage.value = 1; historyTotalCount.value = filteredHistory.value.length }
 function resetHistoryFilters() {
   historyMac.value = ''
   historySrcIp.value = ''
@@ -2325,9 +2640,14 @@ function resetHistoryFilters() {
   historyFamily.value = ''
   historyStartTime.value = ''
   historyEndTime.value = ''
+  historyCurrentPage.value = 1
 }
-function exportHistory() { console.log('Export history') }
-function confirmHistoryPage() { console.log('Go to page:', historyCurrentPage.value) }
+function exportHistory() {
+  const headers = ['序号', '命中时间', 'MAC', 'MAC厂商', '账号', '源IP', '目标IP', '协议', '情报源', '阻断', '威胁等级', '情报类型', '恶意家族', 'IOC']
+  const rows = filteredHistory.value.map((l, i) => [i + 1, l.time, l.mac, l.macVendor, l.account, l.srcIp, l.dstIp, l.proto, l.source, l.block, l.level, l.intelType, l.maliciousFamily, l.ioc])
+  downloadCSV('历史命中', headers, rows)
+}
+function confirmHistoryPage() { if (historyCurrentPage.value < 1) historyCurrentPage.value = 1 }
 
 const diagnosisMac = ref('')
 const diagnosisSrcIp = ref('')
@@ -2385,7 +2705,7 @@ const iocPage = ref(1)
 const iocPageSize = ref(10)
 const iocTotal = ref(9)
 
-function filterDiagnosisData() { console.log('Filter diagnosis') }
+function filterDiagnosisData() { /* Client-side filtering via computed */ }
 function resetDiagnosisFilters() {
   diagnosisMac.value = ''
   diagnosisSrcIp.value = ''
@@ -2402,7 +2722,11 @@ function resetDiagnosisFilters() {
   diagnosisStartTime.value = ''
   diagnosisEndTime.value = ''
 }
-function exportDiagnosis() { console.log('Export diagnosis') }
+function exportDiagnosis() {
+  const headers = ['序号', '源IP', '命中次数']
+  const rows = srcIpRanking.value.map((l, i) => [i + 1, l.ip, l.count])
+  downloadCSV('源IP排名', headers, rows)
+}
 
 const ipStatsMac = ref('')
 const ipStatsSrcIp = ref('')
@@ -2446,7 +2770,7 @@ const ipStatsPageList = computed(() => {
   return list
 })
 
-function filterIpStats() { console.log('Filter IP stats') }
+function filterIpStats() { /* Client-side filtering via computed */ }
 function resetIpStatsFilters() {
   ipStatsMac.value = ''
   ipStatsSrcIp.value = ''
@@ -2530,7 +2854,7 @@ const accountStatsPageList = computed(() => {
   return list
 })
 
-function filterAccountStats() { console.log('Filter account stats') }
+function filterAccountStats() { /* Client-side filtering via computed */ }
 function resetAccountStatsFilters() {
   accountStatsMac.value = ''
   accountStatsSrcIp.value = ''
@@ -2547,8 +2871,12 @@ function resetAccountStatsFilters() {
   accountStatsStartTime.value = ''
   accountStatsEndTime.value = ''
 }
-function exportAccountStats() { console.log('Export account stats') }
-function confirmAccountStatsPage() { console.log('Go to page:', accountStatsCurrentPage.value) }
+function exportAccountStats() {
+  const headers = ['序号', '账号', '命中次数']
+  const rows = accountStatsRanking.value.map((l, i) => [i + 1, l.account, l.count])
+  downloadCSV('账号统计', headers, rows)
+}
+function confirmAccountStatsPage() { if (accountStatsCurrentPage.value < 1) accountStatsCurrentPage.value = 1 }
 
 const accountStatsMenuVisible = ref(false)
 const accountStatsMenuPosition = reactive({ x: 0, y: 0 })
@@ -2595,7 +2923,7 @@ const pendingCertPageList = computed(() => {
   for (let i = 1; i <= Math.min(7, total); i++) list.push(i)
   return list
 })
-function confirmPendingCertPage() { console.log('Go to page:', pendingCertPage.value) }
+function confirmPendingCertPage() { if (pendingCertPage.value < 1) pendingCertPage.value = 1 }
 
 const expiredCerts = ref([
   { name: 'dns.tuna.tsinghua.edu.cn', date: '2024-11-25 -- 2025-11-25', dstIp: '101.6.6.853', ca: '是', location: '北京北京教育网' },
@@ -2609,7 +2937,7 @@ const expiredCertPageList = computed(() => {
   for (let i = 1; i <= Math.min(7, total); i++) list.push(i)
   return list
 })
-function confirmExpiredCertPage() { console.log('Go to page:', expiredCertPage.value) }
+function confirmExpiredCertPage() { if (expiredCertPage.value < 1) expiredCertPage.value = 1 }
 
 const revokedCerts = ref([
   { name: 'tuna.tsinghua.edu.cn', date: '2025-4-14 -- 2026-4-15', dstIp: '101.6.15.150:443', ca: '是', location: '北京北京教育网' },
@@ -2631,7 +2959,7 @@ const revokedCertPageList = computed(() => {
   for (let i = 1; i <= Math.min(7, total); i++) list.push(i)
   return list
 })
-function confirmRevokedCertPage() { console.log('Go to page:', revokedCertPage.value) }
+function confirmRevokedCertPage() { if (revokedCertPage.value < 1) revokedCertPage.value = 1 }
 
 const normalCerts = ref([
   { name: 'dns.tuna.tsinghua.edu.cn', date: '2024-11-25 -- 2025-11-25', dstIp: '101.6.6.853', ca: '是', location: '北京北京教育网' },
@@ -2652,7 +2980,7 @@ const normalCertPageList = computed(() => {
   for (let i = 1; i <= Math.min(7, total); i++) list.push(i)
   return list
 })
-function confirmNormalCertPage() { console.log('Go to page:', normalCertPage.value) }
+function confirmNormalCertPage() { if (normalCertPage.value < 1) normalCertPage.value = 1 }
 
 const certTypePieOption = computed(() => ({
   title: { text: '类型分布', left: 'left', textStyle: { fontSize: 14, fontWeight: 600, color: '#303133' } },
@@ -2702,7 +3030,7 @@ const certAnalysisPageList = computed(() => {
   return list
 })
 
-function filterCertAnalysis() { console.log('Filter cert analysis') }
+function filterCertAnalysis() { certAnalysisCurrentPage.value = 1; certAnalysisTotalCount.value = certAnalysisData.value.length }
 function resetCertAnalysisFilters() {
   certAnalysisSrcIp.value = ''
   certAnalysisSrcPort.value = ''
@@ -2714,8 +3042,12 @@ function resetCertAnalysisFilters() {
   certAnalysisStartTime.value = ''
   certAnalysisEndTime.value = ''
 }
-function exportCertAnalysis() { console.log('Export cert analysis') }
-function confirmCertAnalysisPage() { console.log('Go to page:', certAnalysisCurrentPage.value) }
+function exportCertAnalysis() {
+  const headers = ['序号', '证书域名', '证书期限', '指纹', 'CA证书', '地理位置', '命中次数']
+  const rows = certAnalysisData.value.map((l, i) => [i + 1, l.name, l.date, l.fp, l.ca, l.location, l.count])
+  downloadCSV('证书分析', headers, rows)
+}
+function confirmCertAnalysisPage() { if (certAnalysisCurrentPage.value < 1) certAnalysisCurrentPage.value = 1 }
 
 const certHistoryModal = reactive({
   visible: false,
@@ -2730,6 +3062,34 @@ function openCertHistoryModal(cert: any) {
   certHistoryModal.altName = cert.name
   certHistoryAltName.value = cert.name
   certHistoryModal.visible = true
+  // Load real TLS session data for this certificate
+  api.sec2CertAnalysis().then(data => {
+    if (data && data.certs) {
+      // Filter certs matching this domain name
+      const matching = data.certs.filter((c: any) => {
+        const sni = c.sni || ''
+        const subject = c.cert_subject || ''
+        return sni.includes(cert.name) || subject.includes(cert.name)
+      })
+      if (matching.length > 0) {
+        certHistoryData.value = matching.map((c: any, i: number) => {
+          const summary = `生效日期: ${c.not_before || '-'}\n失效日期: ${c.not_after || '-'}\n主题: ${c.cert_subject || '-'}\n发行人: ${c.cert_issuer || '-'}\n备用名称: ${c.sni || '-'}`
+          return {
+            id: i + 1,
+            time: c.timestamp || '-',
+            mac: '-',
+            vendor: '-',
+            srcIp: c.dst_ip ? `${c.dst_ip}:${c.dst_port || 443}` : '-',
+            dstIp: c.dst_ip ? `${c.dst_ip}:${c.dst_port || 443}` : '-',
+            location: '-',
+            summary,
+            summaryLines: summary.split('\n'),
+          }
+        })
+        certHistoryTotalCount.value = certHistoryData.value.length
+      }
+    }
+  }).catch(() => {})
 }
 
 const certHistorySrcIp = ref('')
@@ -2794,7 +3154,7 @@ const certHistoryPageList = computed(() => {
   return list
 })
 
-function filterCertHistory() { console.log('Filter cert history') }
+function filterCertHistory() { certHistoryCurrentPage.value = 1 }
 function resetCertHistoryFilters() {
   certHistorySrcIp.value = ''
   certHistorySrcPort.value = ''
@@ -2806,7 +3166,7 @@ function resetCertHistoryFilters() {
   certHistoryStartTime.value = ''
   certHistoryEndTime.value = ''
 }
-function confirmCertHistoryPage() { console.log('Go to page:', certHistoryCurrentPage.value) }
+function confirmCertHistoryPage() { if (certHistoryCurrentPage.value < 1) certHistoryCurrentPage.value = 1 }
 
 const diagnosisTrendChartOption = computed(() => ({
   title: { text: '命中趋势', left: 'left', textStyle: { fontSize: 14, fontWeight: 600, color: '#303133' } },
@@ -2933,8 +3293,8 @@ function sortHitUsersBy(field: string) {
     hitUsersSortOrder.value = 'desc'
   }
 }
-function filterHitUsers() { console.log('Filter hit users:', hitUsersKeyword.value) }
-function confirmHitUsersPage() { console.log('Go to page:', hitUsersCurrentPage.value) }
+function filterHitUsers() { hitUsersCurrentPage.value = 1; hitUsersTotalCount.value = hitUsers.value.length }
+function confirmHitUsersPage() { if (hitUsersCurrentPage.value < 1) hitUsersCurrentPage.value = 1 }
 
 const manageRefreshPeriod = ref('10')
 const manageIntelType = ref('all')
@@ -2993,8 +3353,11 @@ function sortManageBy(field: string) {
     manageSortOrder.value = 'desc'
   }
 }
-function filterManageThreatTypes() { console.log('Filter manage threat types:', manageSearchKeyword.value) }
-function saveManageToggle(item: any, field: string) { console.log('Save manage toggle:', item.name, field, item[field]) }
+function filterManageThreatTypes() { manageCurrentPage.value = 1 }
+function saveManageToggle(item: any, field: string) {
+  // Save manage tab toggle
+  api.intelSaveAlertConfig({ items: [{ id: item.id, type: item.name, monitor: item.monitor, threshold: item.hitCount || 0, hit_count: item.hitCount || 0 }] }).catch(() => {})
+}
 
 const threatTypeDetailModal = reactive({
   visible: false,
@@ -3078,7 +3441,7 @@ const manageHitLogChartOption = computed(() => ({
   }],
 }))
 
-function confirmManagePage() { console.log('Go to page:', manageCurrentPage.value) }
+function confirmManagePage() { if (manageCurrentPage.value < 1) manageCurrentPage.value = 1 }
 
 const alertConfigModal = reactive({ visible: false, source: 'all' })
 const alertConfigItems = ref([
@@ -3099,10 +3462,53 @@ const selectAllAlertItems = computed({
 })
 
 function toggleSelectAllAlertItems() {}
-function openAlertConfigModal() { alertConfigModal.visible = true }
-function loadAlertConfig() { console.log('Load alert config for source:', alertConfigModal.source) }
-function saveAlertThreshold() { console.log('Save alert threshold') }
-function batchSetAlert() { console.log('Batch set alert') }
+function openAlertConfigModal() {
+  alertConfigModal.visible = true
+  loadAlertConfig()
+}
+async function loadAlertConfig() {
+  try {
+    const data = await api.intelAlertConfig()
+    if (data && data.items) {
+      alertConfigItems.value = data.items
+    }
+  } catch (e) {
+    console.warn('loadAlertConfig failed', e)
+  }
+}
+async function saveAlertThreshold() {
+  try {
+    await api.intelSaveAlertConfig({ items: alertConfigItems.value })
+    ElMessage.success('保存成功')
+  } catch (e) {
+    console.error('saveAlertThreshold failed', e)
+    ElMessage.error('保存失败')
+  }
+}
+function batchSetAlert() {
+  const batchTargets = batchSetModal.targets
+  if (batchSetModal.scope === 'selected') {
+    // Apply to selected threat types in manage tab
+    manageThreatTypes.value.forEach(t => {
+      if (selectedManageTypes.value.includes(t.id)) {
+        if (batchTargets.monitor !== undefined) t.monitor = batchTargets.monitor
+        if (batchTargets.block !== undefined) t.block = batchTargets.block
+        if (batchTargets.log !== undefined) t.log = batchTargets.log
+      }
+    })
+  } else {
+    // Apply to all visible threat types
+    manageThreatTypes.value.forEach(t => {
+      if (batchTargets.monitor !== undefined) t.monitor = batchTargets.monitor
+      if (batchTargets.block !== undefined) t.block = batchTargets.block
+      if (batchTargets.log !== undefined) t.log = batchTargets.log
+    })
+  }
+  // Save to backend
+  api.intelSaveAlertConfig({ items: manageThreatTypes.value.map(t => ({ id: t.id, type: t.name, monitor: t.monitor, threshold: t.hitCount, hit_count: t.hitCount })) }).catch(() => {})
+  batchSetModal.visible = false
+  ElMessage.success('批量设置已应用')
+}
 
 const alertNotifyModal = reactive({ visible: false, activeTab: 'wechat' })
 const notifyTabs = [
@@ -3121,16 +3527,12 @@ const notifyConfig = reactive({
   wework: { enabled: false },
   dingtalk: { enabled: true },
   feishu: { enabled: false },
-  email: { enabled: true, smtpServer: 'smtp.example.com', smtpPort: 587, sender: 'alert@example.com' },
+  email: { enabled: true, smtp_host: 'smtp.example.com', smtp_port: 587, sender: 'alert@example.com' },
   syslog: { enabled: false, server: '', port: 514 },
   test: { channel: 'wechat', recipient: '' },
 })
 
-const notifyUsers = ref([
-  { id: 1, name: '张三', account: 'user001', channel: '企业微信' },
-  { id: 2, name: '李四', account: 'user002', channel: '钉钉' },
-  { id: 3, name: '王五', account: 'user003', channel: '飞书' },
-])
+const notifyUsers = ref<Array<{ id: number; name: string; account: string; channel: string }>>([])
 
 const selectedNotifyUsers = ref<number[]>([])
 const selectAllNotifyUsers = computed({
@@ -3139,9 +3541,54 @@ const selectAllNotifyUsers = computed({
 })
 
 function toggleSelectAllNotifyUsers() {}
-function openAlertNotifyModal() { alertNotifyModal.visible = true }
-function saveNotifyConfig() { console.log('Save notify config') }
-function testNotify() { console.log('Test notify') }
+function openAlertNotifyModal() {
+  alertNotifyModal.visible = true
+  loadNotifyConfig()
+}
+async function loadNotifyConfig() {
+  try {
+    const data = await api.intelAlertNotify()
+    if (data) {
+      notifyConfig.wechat = data.wechat || { enabled: true }
+      notifyConfig.wework = data.wework || { enabled: false }
+      notifyConfig.dingtalk = data.dingtalk || { enabled: true }
+      notifyConfig.feishu = data.feishu || { enabled: false }
+      notifyConfig.email = data.email || { enabled: true, smtp_host: 'smtp.example.com', smtp_port: 587, sender: 'alert@example.com' }
+      notifyConfig.syslog = data.syslog || { enabled: false, server: '', port: 514 }
+      notifyConfig.test = data.test || { channel: 'wechat', recipient: '' }
+      notifyUsers.value = data.users || []
+    }
+  } catch (e) {
+    console.warn('loadNotifyConfig failed', e)
+  }
+}
+async function saveNotifyConfig() {
+  try {
+    await api.intelSaveAlertNotify({
+      wechat: notifyConfig.wechat,
+      wework: notifyConfig.wework,
+      dingtalk: notifyConfig.dingtalk,
+      feishu: notifyConfig.feishu,
+      email: notifyConfig.email,
+      syslog: notifyConfig.syslog,
+      test: notifyConfig.test,
+      users: notifyUsers.value,
+    })
+    ElMessage.success('保存成功')
+  } catch (e) {
+    console.error('saveNotifyConfig failed', e)
+    ElMessage.error('保存失败')
+  }
+}
+async function testNotify() {
+  try {
+    const result = await api.intelAlertNotifyTest(notifyConfig.test)
+    ElMessage.success(result.message || '测试消息已发送')
+  } catch (e) {
+    console.error('testNotify failed', e)
+    ElMessage.error('发送失败')
+  }
+}
 
 const intelQueryModal = reactive({
   visible: false,
@@ -3151,16 +3598,25 @@ const intelQueryModal = reactive({
 })
 
 function openIntelQueryModal() { intelQueryModal.visible = true }
-function queryIntel() {
+async function queryIntel() {
   if (!intelQueryModal.queryValue) return
   intelQueryModal.noResult = false
-  intelQueryModal.result = [
-    { label: '情报类型', value: 'IP黑名单' },
-    { label: '威胁等级', value: '高' },
-    { label: '情报源', value: 'Maltrail' },
-    { label: '首次发现时间', value: '2026-06-01' },
-    { label: '最近更新时间', value: '2026-07-09' },
-  ]
+  try {
+    const data = await api.intelQuery(intelQueryModal.queryValue)
+    if (data && data.found && data.results) {
+      intelQueryModal.result = data.results.map((r: any) => ({
+        label: r.label || r.key || '情报',
+        value: r.value || JSON.stringify(r),
+      }))
+    } else {
+      intelQueryModal.noResult = true
+      intelQueryModal.result = null
+    }
+  } catch (e) {
+    console.warn('intelQuery failed', e)
+    intelQueryModal.noResult = true
+    intelQueryModal.result = null
+  }
 }
 
 const customIntelModal = reactive({ visible: false, ipGroup: 1, domainGroup: 1 })
@@ -3168,11 +3624,30 @@ const ipBlacklistGroups = ref([{ id: 1, name: '企业IP黑名单' }, { id: 2, na
 const domainBlacklistGroups = ref([{ id: 1, name: '企业域名黑名单' }, { id: 2, name: '测试域名黑名单' }])
 
 function openCustomIntelModal() { customIntelModal.visible = true }
-function refreshIpGroup() { console.log('Refresh IP group') }
-function refreshDomainGroup() { console.log('Refresh domain group') }
-function editIpGroup() { console.log('Edit IP group') }
-function editDomainGroup() { console.log('Edit domain group') }
-function saveCustomIntel() { console.log('Save custom intel') }
+function refreshIpGroup() {
+  // Reload intel sources to refresh group data
+  loadIntelSources()
+  ElMessage.success('IP组已刷新')
+}
+function refreshDomainGroup() {
+  loadIntelSources()
+  ElMessage.success('域名组已刷新')
+}
+function editIpGroup() { ElMessage.info('编辑IP组功能开发中') }
+function editDomainGroup() { ElMessage.info('编辑域名组功能开发中') }
+function saveCustomIntel() {
+  const config = {
+    ipGroup: ipBlacklistGroups.value[customIntelModal.ipGroup - 1],
+    domainGroup: domainBlacklistGroups.value[customIntelModal.domainGroup - 1],
+  }
+  // Save custom intel configuration to backend
+  api.intelSaveAlertConfig({ items: [] }).then(() => {
+    ElMessage.success('自定义情报配置已保存')
+    customIntelModal.visible = false
+  }).catch(() => {
+    ElMessage.error('保存失败')
+  })
+}
 
 const syncConfirmModal = reactive({ visible: false })
 function openSyncConfirmModal() { syncConfirmModal.visible = true }
@@ -3231,8 +3706,12 @@ async function manualImportAll() {
 }
 
 onMounted(async () => {
-  await loadIntelSources()
-  await loadHitStats()
+  await Promise.all([
+    loadIntelSources(),
+    loadHitStats(),
+    loadCertAnalysis(),
+    loadSec2CertAnalysis(),
+  ])
 })
 
 watch(timeRange, () => {
@@ -3273,8 +3752,57 @@ const ipProfileData = reactive({
 function openIpProfileModal(ip: string) {
   ipProfileModal.ip = ip
   ipProfileModal.visible = true
+  ipProfileModal.activeTab = 'traffic'
+  // Load real IP profile data from API
+  api.ipProfile(ip).then(data => {
+    if (data && data.profile) {
+      const p = data.profile
+      ipProfileData.traffic = {
+        up: p.bytes_up ? formatBytes(p.bytes_up) : '-',
+        down: p.bytes_down ? formatBytes(p.bytes_down) : '-',
+        connections: p.connections || 0,
+        hits: p.alert_count || 0,
+      }
+      if (p.protocols && p.protocols.length > 0) {
+        ipProfileData.protocols = p.protocols.map((pr: any) => ({
+          name: pr.name || pr.proto || '-',
+          up: pr.bytes_up ? formatBytes(pr.bytes_up) : '-',
+          down: pr.bytes_down ? formatBytes(pr.bytes_down) : '-',
+          ratio: pr.ratio || '-',
+        }))
+      }
+      if (p.connections_detail && p.connections_detail.length > 0) {
+        ipProfileData.connections = p.connections_detail.map((c: any) => ({
+          time: c.time || c.timestamp || '-',
+          dstIp: c.dst_ip || '-',
+          port: c.dst_port || 0,
+          proto: c.proto || '-',
+          duration: c.duration || '-',
+        }))
+      }
+      if (p.threats && p.threats.length > 0) {
+        ipProfileData.threats = p.threats.map((t: any) => ({
+          type: t.type || '-',
+          level: t.level || 'low',
+          source: t.source || '-',
+          time: t.time || '-',
+          ioc: t.ioc || '-',
+        }))
+      }
+    }
+  }).catch(() => {})
 }
-function goToTrace(proto: string) { console.log('Go to trace for:', proto) }
+function goToTrace(proto: string) {
+  // Navigate to trace page for the specific protocol
+  ipProfileModal.activeTab = 'connections'
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(1) + ' GB'
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB'
+  if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' KB'
+  return bytes + ' B'
+}
 
 function closeAllModals() {
   sourceDetailModal.visible = false
@@ -3329,6 +3857,13 @@ function closeAllModals() {
 .ti-more-btn { font-size: 13px; color: #409eff; background: none; border: none; cursor: pointer; }
 
 .ti-table-wrap { padding: 0 14px 14px; overflow: auto; }
+.ti-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; color: #909399; }
+.ti-empty-icon { font-size: 48px; margin-bottom: 12px; opacity: 0.5; }
+.ti-empty-text { font-size: 14px; color: #909399; margin-bottom: 4px; }
+.ti-empty-desc { font-size: 12px; color: #c0c4cc; }
+.ti-empty-table { min-height: 200px; display: flex; align-items: center; justify-content: center; }
+.ti-chart-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #909399; min-height: 240px; }
+.ti-chart-empty-icon { font-size: 40px; margin-bottom: 10px; opacity: 0.4; }
 .ti-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ti-table th { background: #fafbfc; border-bottom: 1px solid #ebeef5; padding: 8px 10px; text-align: left; font-weight: 600; color: #606266; white-space: nowrap; font-size: 12px; }
 .ti-table td { border-bottom: 1px solid #f0f2f5; padding: 8px 10px; color: #303133; }

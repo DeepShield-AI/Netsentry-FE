@@ -21,16 +21,17 @@ export default defineConfig(({ mode }) => ({
   base: mode === 'production' ? '/ui/' : '/',
   server: {
     port: 5173,
+    host: '0.0.0.0',
     proxy: {
       // Agent REST API. Adjust target if your probe runs on a different host.
       '/api': {
-        target: 'http://127.0.0.1:7080',
+        target: 'http://localhost:7080',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
       // Capture-side Prometheus metrics.
       '/metrics': {
-        target: 'http://127.0.0.1:9201',
+        target: 'http://localhost:9201',
         changeOrigin: true,
       },
     },

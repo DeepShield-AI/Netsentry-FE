@@ -430,6 +430,9 @@ func main() {
 	suricataRulesDir := filepath.Join(projectRoot, "rules", "suricata")
 	resultsDir := filepath.Join(projectRoot, "results")
 
+	// Initialize Intel config store (alert config & notify settings)
+	initIntelConfigStore(resultsDir)
+
 	var iocPuller *intel.Puller
 	if cfg.DeepShield.Enabled && cfg.DeepShieldServerURL() != "" {
 		pullerDataDir := "/var/lib/netsentry/intel"
@@ -627,6 +630,11 @@ func main() {
 	mux.HandleFunc("/traffic/pq-sessions", pqSessionsHandler(tsAgg))
 	mux.HandleFunc("/traffic/pq-app-latency", pqAppLatencyHandler(tsAgg))
 	mux.HandleFunc("/traffic/pq-retransmission", pqRetransmissionHandler(tsAgg))
+	// Per-app bandwidth/users/connections endpoints
+	mux.HandleFunc("/traffic/app-bandwidth", trafficAppBandwidthHandler(tsAgg))
+	mux.HandleFunc("/traffic/app-online-users", trafficAppOnlineUsersHandler(tsAgg))
+	mux.HandleFunc("/traffic/app-top-connections", trafficAppTopConnectionsHandler(tsAgg))
+	mux.HandleFunc("/traffic/protocol-stats", trafficProtocolStatsHandler(tsAgg))
 	// ─── Security analytics endpoints ────────────────────────────────────────
 	mux.HandleFunc("/traffic/cert-analysis", certAnalysisHandler(tsAgg))
 	mux.HandleFunc("/traffic/passive-domains", passiveDomainsHandler(tsAgg))
@@ -718,6 +726,11 @@ func main() {
 		}
 		json.NewEncoder(w).Encode(result)
 	})
+	// ─── Intel alert config & notify ──────────────────────────────────────────
+	mux.HandleFunc("/intel/alert-config", intelAlertConfigHandler())
+	mux.HandleFunc("/intel/alert-notify", intelAlertNotifyHandler())
+	mux.HandleFunc("/intel/alert-notify/test", intelAlertNotifyTestHandler())
+
 	// ─── Intel server proxy (forward /intel/server/* → DeepShield Server /api/intel/*) ──
 	mux.HandleFunc("/intel/server/", func(w http.ResponseWriter, r *http.Request) {
 		serverURL := cfg.DeepShieldServerURL()

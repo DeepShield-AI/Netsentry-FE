@@ -1,0 +1,31 @@
+[capture]
+iface = "eth0"
+fanout_id = 49374
+block_size = 1048576
+block_count = 64
+frame_size = 2048
+block_timeout_ms = 10
+snaplen = 1500
+workers = "auto"
+
+[flow_table]
+size_per_core = 65536
+expire_seconds = 60
+snapshot_interval_ms = 1000
+
+[ipc]
+shm_dir = "/dev/shm/netsentry"
+ring_capacity = 4096
+ring_slot_size = 2048
+
+[sample]
+strategy = "first_n_per_flow"
+first_n = 16
+periodic_every = 1000
+
+[control]
+listen = "/var/run/netsentry/cap.sock"
+prometheus_port = 9201
+
+[storage]
+enabled = false

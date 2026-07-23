@@ -48,6 +48,14 @@ import type {
   DomainRiskScore,
   IncidentChain,
   SecurityDailyStats,
+  PqOverviewResult,
+  PqDiagnosisResult,
+  AppLatencyEntry,
+  PqRetransmissionResult,
+  ProtocolStatsResult,
+  SessionRecord,
+  IPProfile,
+  DomainProfile,
 } from './types'
 
 // historyQS serialises a HistoryQuery into a `?k=v&...` string. Empty /
@@ -169,8 +177,23 @@ export const api = {
   // Rolling per-second bandwidth samples (up to 300s). Bare array response.
   // Currently-active users (IPs with a 5-minute activity TTL).
   trafficOnlineUsers: () =>
-    getJSON<Array<{ ip: string; mac?: string; bytes: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
+    getJSON<Array<{ ip: string; mac?: string; hostname?: string; bytes: number; bytes_in?: number; bytes_out?: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
       '/traffic/online-users',
+    ),
+  // Top applications by traffic volume.
+  trafficTopApps: (n = 20) =>
+    getJSON<Array<{ key: string; bytes: number; bytes_in: number; bytes_out: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
+      `/traffic/top-apps?n=${n}`,
+    ),
+  // Top connections by traffic volume.
+  trafficTopConnections: (n = 20) =>
+    getJSON<Array<{ key: string; bytes: number; bytes_in: number; bytes_out: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
+      `/traffic/top-connections?n=${n}`,
+    ),
+  // Top domains by traffic volume.
+  trafficTopDomains: (n = 20) =>
+    getJSON<Array<{ key: string; bytes: number; bytes_in: number; bytes_out: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
+      `/traffic/top-domains?n=${n}`,
     ),
   // ClickHouse-backed day/week/month traffic rollup (avg/max bps+pps,
   // new_conns, online_users per bucket). 503 {disabled:true} when CH is off.
@@ -198,6 +221,31 @@ export const api = {
       categories: Array<{ key: string; label: string; color: string }>
       series: Record<string, Array<{ ts: string; value: number }>>
     }>(`/traffic/bandwidth-by-category?seconds=${seconds}`),
+  // Protocol Quality (PQ) endpoints.
+  pqOverview: (seconds = 300) => getJSON<PqOverviewResult>(`/traffic/pq-overview?seconds=${seconds}`),
+  pqDiagnosis: (seconds = 300) => getJSON<PqDiagnosisResult>(`/traffic/pq-diagnosis?seconds=${seconds}`),
+  pqAppLatency: () => getJSON<AppLatencyEntry[]>('/traffic/pq-app-latency'),
+  pqRetransmission: (seconds = 300) =>
+    getJSON<PqRetransmissionResult>(`/traffic/pq-retransmission?seconds=${seconds}`),
+  pqKeyProtocol: (proto: string, seconds = 300) =>
+    getJSON<ProtocolStatsResult>(`/traffic/key-protocols?proto=${encodeURIComponent(proto)}&seconds=${seconds}`),
+  pqSessions: (limit = 100) => getJSON<SessionRecord[]>(`/traffic/pq-sessions?limit=${limit}`),
+  ipProfile: (ip: string) => getJSON<{ found: boolean; profile?: IPProfile }>(`/traffic/ip-profile?ip=${encodeURIComponent(ip)}`),
+  domainProfile: (domain: string) =>
+    getJSON<{ found: boolean; profile?: DomainProfile }>(`/traffic/domain-profile?domain=${encodeURIComponent(domain)}`),
+  // Per-app bandwidth/users/connections endpoints
+  trafficAppBandwidth: (app: string, seconds = 300) =>
+    getJSON<Array<{ ts: string; bytes_in: number; bytes_out: number; pkts_in: number; pkts_out: number }>>(
+      `/traffic/app-bandwidth?app=${encodeURIComponent(app)}&seconds=${seconds}`,
+    ),
+  trafficAppOnlineUsers: (app: string) =>
+    getJSON<Array<{ ip: string; mac?: string; hostname?: string; bytes: number; bytes_in?: number; bytes_out?: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
+      `/traffic/app-online-users?app=${encodeURIComponent(app)}`,
+    ),
+  trafficAppTopConnections: (app: string, n = 50) =>
+    getJSON<Array<{ key: string; bytes: number; bytes_in: number; bytes_out: number; packets: number; sessions: number; first_seen: string; last_seen: string }>>(
+      `/traffic/app-top-connections?app=${encodeURIComponent(app)}&n=${n}`,
+    ),
   // /recent/* endpoints all return {count,total,items}; we unwrap to a
   // bare array since views never use count/total.
   recentDNS: (n = 100) =>
@@ -435,6 +483,37 @@ export const api = {
       recent_hits?: Array<{ time: string; src_ip: string; dst_ip: string; proto: string; level: string; ioc: string; rule_id: number }>
       top_users?: Array<{ ip: string; count: number; last_seen: string }>
     }>(`/intel/hit-stats?range=${range}`),
+
+  // ── Intel Alert Config & Notify ─────────────────────────────────
+  intelAlertConfig: () => getJSON<{ items: Array<{ id: number; type: string; monitor: boolean; threshold: number; hit_count: number }> }>('/intel/alert-config'),
+  intelSaveAlertConfig: (cfg: { items: Array<{ id: number; type: string; monitor: boolean; threshold: number; hit_count: number }> }) =>
+    getJSON<{ ok: boolean }>('/intel/alert-config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(cfg),
+    }),
+  intelAlertNotify: () => getJSON<any>('/intel/alert-notify'),
+  intelSaveAlertNotify: (cfg: any) =>
+    getJSON<{ ok: boolean }>('/intel/alert-notify', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(cfg),
+    }),
+  intelAlertNotifyTest: (params: { channel: string; recipient: string }) =>
+    getJSON<{ ok: boolean; message: string }>('/intel/alert-notify/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(params),
+    }),
+  // Intel query (proxied to DeepShield server)
+  intelQuery: (query: string) =>
+    getJSON<{ found: boolean; results?: any[] }>(`/intel/server/query?q=${encodeURIComponent(query)}`),
+
+  // Cert analysis (from in-memory aggregator)
+  certAnalysis: () => getJSON<{ stats: { total: number; expiring: number; expired: number; normal: number; temporary: number; self_signed: number; ca: number }; recent: Array<{ timestamp: string; server_ip: string; server_port: number; domain: string; tls_version: string; subject: string; issuer: string; not_before: string; not_after: string; self_signed: boolean; ja3: string }> }>('/traffic/cert-analysis'),
+
+  // Cert analysis from ClickHouse (sec2)
+  sec2CertAnalysis: () => getJSON<{ stats: { total: number; with_cert: number; expired: number; expiring_soon: number; normal: number; self_signed: number; ca_issued: number }; certs: Array<{ sni: string; dst_ip: string; dst_port: number; tls_version: string; cert_subject: string; cert_issuer: string; not_before: string; not_after: string; self_signed: boolean; timestamp: string }>; top_snis: Array<{ sni: string; count: number }>; tls_versions: Array<{ version: string; count: number }> }>('/sec2/cert-analysis'),
 
   // ── Security Analysis Engine API ────────────────────────────────
   analysisStatus: () => getJSON<AnalysisStatus>('/analysis/status'),

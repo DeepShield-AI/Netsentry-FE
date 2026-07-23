@@ -1,4 +1,4 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+﻿import { createRouter, createWebHashHistory } from 'vue-router'
 
 // Routes are lazy-loaded so the initial bundle stays small.
 const router = createRouter({
@@ -186,6 +186,7 @@ const router = createRouter({
     { path: '/nv/packet-drop-debug', name: 'nv-packet-drop-debug', component: () => import('@/views/netvisor/PacketDropDebugView.vue'), meta: { title: 'NetVisor — 丢包诊断' } },
     { path: '/nv/online-users', name: 'nv-online-users', component: () => import('@/views/netvisor/OnlineUsersView.vue'), meta: { title: 'NetVisor — 在线用户' } },
     { path: '/nv/top-apps', name: 'nv-top-apps', component: () => import('@/views/netvisor/TopAppsView.vue'), meta: { title: 'NetVisor — Top应用' } },
+    { path: '/nv/protocol-trend', name: 'nv-protocol-trend', component: () => import('@/views/netvisor/ProtocolTrendView.vue'), meta: { title: 'NetVisor — 协议趋势' } },
     { path: '/nv/top-connections', name: 'nv-top-connections', component: () => import('@/views/netvisor/TopConnectionsView.vue'), meta: { title: 'NetVisor — Top连接' } },
     { path: '/nv/domain-overview', name: 'nv-domain-overview', component: () => import('@/views/netvisor/DomainOverviewView.vue'), meta: { title: 'NetVisor — 域名概况' } },
     // 应用分析

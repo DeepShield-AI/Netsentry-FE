@@ -3,13 +3,39 @@
     <div class="nv-tabs-header">
       <div class="nv-tabs-nav" role="tablist">
         <button type="button" class="nv-tab" :class="{ active: activeTab === 'traffic' }" role="tab" @click="activeTab = 'traffic'">流量概况</button>
-        <button type="button" class="nv-tab" :class="{ active: activeTab === 'performance' }" role="tab" @click="activeTab = 'performance'">性能概况</button>
+          <button type="button" class="nv-tab" :class="{ active: activeTab === 'performance' }" role="tab" @click="activeTab = 'performance'">性能概况</button>
+        </div>
+        <div v-if="activeTab === 'traffic'" class="to-chart-filter">
+          <el-dropdown trigger="click" :hide-on-click="false" @visible-change="onFilterVisibleChange">
+            <el-button size="small" :type="filterChanged ? 'primary' : 'default'" :icon="Filter">图表筛选</el-button>
+            <template #dropdown>
+              <el-dropdown-menu class="to-chart-filter-menu">
+                <div class="to-chart-filter-title">显示图表</div>
+                <el-checkbox-group v-model="visibleCharts" class="to-chart-filter-group">
+                  <el-checkbox v-for="item in chartOptions" :key="item.key" :label="item.key">{{ item.label }}</el-checkbox>
+                </el-checkbox-group>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+        <div v-if="activeTab === 'performance'" class="to-chart-filter">
+          <el-dropdown trigger="click" :hide-on-click="false" @visible-change="onPerfFilterVisibleChange">
+            <el-button size="small" :type="perfFilterChanged ? 'primary' : 'default'" :icon="Filter">图表筛选</el-button>
+            <template #dropdown>
+              <el-dropdown-menu class="to-chart-filter-menu">
+                <div class="to-chart-filter-title">显示图表</div>
+                <el-checkbox-group v-model="perfVisibleCharts" class="to-chart-filter-group">
+                  <el-checkbox v-for="item in perfChartOptions" :key="item.key" :label="item.key">{{ item.label }}</el-checkbox>
+                </el-checkbox-group>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </div>
-    </div>
     <div class="nv-tabs-body">
       <!-- 性能概况 tab -->
       <div v-if="activeTab === 'performance'" class="to-dashboard-scroll">
-        <PerformanceView />
+        <PerformanceView :visible-charts="perfVisibleCharts" />
       </div>
       <!-- 流量概况 tab -->
       <div v-show="activeTab === 'traffic'" class="to-dashboard-scroll">
@@ -90,8 +116,8 @@
           </div>
 
           <!-- 图1行：上行趋势 + 流量概况 -->
-          <div class="to-chart-row">
-            <div class="to-chart-panel to-chart-panel-wide" data-chart="upstream">
+          <div v-show="chartVisible('upstream') || chartVisible('overview')" class="to-chart-row">
+            <div v-show="chartVisible('upstream')" class="to-chart-panel to-chart-panel-wide" data-chart="upstream">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
                   <h3 class="to-panel-title">带宽趋势</h3>
@@ -109,7 +135,7 @@
                 </div>
               </div>
             </div>
-            <div class="to-chart-panel to-chart-panel-narrow" data-chart="overview">
+            <div v-show="chartVisible('overview')" class="to-chart-panel to-chart-panel-narrow" data-chart="overview">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
                   <h3 class="to-panel-title">流量概况</h3>
@@ -133,8 +159,8 @@
           </div>
 
           <!-- 图2行：下行趋势 + 流量分布 -->
-          <div class="to-chart-row">
-            <div class="to-chart-panel to-chart-panel-wide" data-chart="downstream">
+          <div v-show="chartVisible('downstream') || chartVisible('trafficPie')" class="to-chart-row">
+            <div v-show="chartVisible('downstream')" class="to-chart-panel to-chart-panel-wide" data-chart="downstream">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
                   <h3 class="to-panel-title">包速率趋势</h3>
@@ -152,10 +178,11 @@
                 </div>
               </div>
             </div>
-            <div class="to-chart-panel to-chart-panel-narrow to-chart-panel-pie">
+            <div v-show="chartVisible('trafficPie')" class="to-chart-panel to-chart-panel-narrow to-chart-panel-pie" data-chart="trafficPie">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
                   <h3 class="to-panel-title">流量分布</h3>
+                  <span class="to-panel-hint">点击扇区查看详情</span>
                 </div>
                 <button type="button" class="to-panel-menu" title="更多" aria-label="更多">&#9776;</button>
               </div>
@@ -166,8 +193,8 @@
           </div>
 
           <!-- 图3行：连接趋势 + 连接分布 -->
-          <div class="to-chart-row">
-            <div class="to-chart-panel to-chart-panel-wide" data-chart="connections">
+          <div v-show="chartVisible('connections') || chartVisible('connPie')" class="to-chart-row">
+            <div v-show="chartVisible('connections')" class="to-chart-panel to-chart-panel-wide" data-chart="connections">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
                   <h3 class="to-panel-title">连接趋势</h3>
@@ -185,7 +212,7 @@
                 </div>
               </div>
             </div>
-            <div class="to-chart-panel to-chart-panel-narrow to-chart-panel-pie">
+            <div v-show="chartVisible('connPie')" class="to-chart-panel to-chart-panel-narrow to-chart-panel-pie" data-chart="connPie">
               <div class="to-panel-head">
                 <div class="to-panel-head-left">
                   <h3 class="to-panel-title">连接分布</h3>
@@ -201,15 +228,75 @@
       </div>
     </div>
   </div>
+  <ProtocolDetailModal
+    v-model="modalVisible"
+    :title="modalTitle"
+    :category-key="modalCategoryKey"
+    :category-label="modalCategoryLabel"
+    :color="modalColor"
+    :recent-seconds="600"
+    :search-prefill="modalSearchPrefill"
+  />
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
 import * as echarts from 'echarts'
+import { Filter } from '@element-plus/icons-vue'
 import { api } from '@/api/client'
 import PerformanceView from './PerformanceView.vue'
+import ProtocolDetailModal from './ProtocolDetailModal.vue'
 
 const activeTab = ref<'traffic' | 'performance'>('traffic')
+
+const perfChartOptions = [
+  { key: 'latency', label: '时延趋势' },
+  { key: 'failRate', label: '失败率趋势' },
+  { key: 'pps', label: 'PPS 趋势' },
+  { key: 'retrans', label: '重传趋势' },
+  { key: 'bandwidth', label: '带宽趋势' },
+]
+const defaultPerfVisibleCharts = perfChartOptions.map(c => c.key)
+const perfVisibleCharts = ref<string[]>([...defaultPerfVisibleCharts])
+const perfFilterChanged = computed(() => perfVisibleCharts.value.length !== defaultPerfVisibleCharts.length)
+function onPerfFilterVisibleChange() {
+  setTimeout(() => handleResize(), 50)
+}
+
+const chartOptions = [
+  { key: 'upstream', label: '带宽趋势' },
+  { key: 'overview', label: '流量概况' },
+  { key: 'downstream', label: '包速率趋势' },
+  { key: 'trafficPie', label: '流量分布' },
+  { key: 'connections', label: '连接趋势' },
+  { key: 'connPie', label: '连接分布' },
+]
+const defaultVisibleCharts = chartOptions.map(c => c.key)
+const visibleCharts = ref<string[]>([...defaultVisibleCharts])
+const filterChanged = computed(() => visibleCharts.value.length !== defaultVisibleCharts.length)
+function chartVisible(key: string) {
+  return visibleCharts.value.includes(key)
+}
+function onFilterVisibleChange() {
+  // Allow dropdown to stay open for multi-select; resize charts after next tick.
+  setTimeout(() => handleResize(), 50)
+}
+
+const modalVisible = ref(false)
+const modalTitle = ref('协议详情')
+const modalCategoryKey = ref<string | undefined>(undefined)
+const modalCategoryLabel = ref<string | undefined>(undefined)
+const modalColor = ref<string | undefined>(undefined)
+const modalSearchPrefill = ref<string | undefined>(undefined)
+
+function openProtocolModal(categoryKey?: string, categoryLabel?: string, color?: string, searchPrefill?: string) {
+  modalCategoryKey.value = categoryKey
+  modalCategoryLabel.value = categoryLabel
+  modalColor.value = color
+  modalSearchPrefill.value = searchPrefill
+  modalTitle.value = categoryLabel ? `${categoryLabel} - 协议详情` : '协议详情'
+  modalVisible.value = true
+}
 
 // Keep chart instances alive across refreshes so ECharts can diff & animate
 // incrementally (smooth line sliding, bars fading in) instead of the whole
@@ -429,14 +516,45 @@ function upsertComboChart(id: string, container: HTMLElement, xData: string[], b
   })
 }
 
-function upsertPieChart(id: string, container: HTMLElement, data: { name: string; value: number }[]) {
+function upsertPieChart(
+  id: string,
+  container: HTMLElement,
+  data: { name: string; value: number; key?: string; itemStyle?: any }[],
+  onSliceClick?: (item: { key?: string; name: string; color?: string }) => void,
+) {
   const c = getChart(id, container, {
     animation: true,
     animationDurationUpdate: 500,
-    tooltip: { trigger: 'item', formatter: '{b}: {d}%' },
-    series: [{ type: 'pie', radius: ['28%', '58%'], label: { fontSize: 10 }, data: [] }],
+    tooltip: {
+      trigger: 'item',
+      formatter: (params: any) => `${params.name}: ${params.value ? fmtBps(params.value) : params.value}<br/>占比: ${params.percent}%<br/><span style="font-size:11px;color:#999">点击查看协议详情</span>`,
+    },
+    series: [{
+      type: 'pie',
+      radius: ['28%', '58%'],
+      label: { fontSize: 10 },
+      data: [],
+      emphasis: {
+        itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.2)' },
+      },
+      cursor: onSliceClick ? 'pointer' : 'default',
+    }],
   })
   c.setOption({ series: [{ data }] })
+
+  if (onSliceClick) {
+    c.off('click')
+    c.on('click', (params: any) => {
+      const item = data[params.dataIndex]
+      if (item) {
+        onSliceClick({
+          key: item.key,
+          name: item.name,
+          color: item.itemStyle?.color,
+        })
+      }
+    })
+  }
 }
 
 async function refresh() {
@@ -637,13 +755,16 @@ async function refresh() {
             return { name: meta?.label || key, value, itemStyle: { color: meta?.color } }
           })
           .sort((a, b) => b.value - a.value)
-        upsertPieChart('traffic-pie', trafficPieEl as HTMLElement, pieCatData)
+        upsertPieChart('traffic-pie', trafficPieEl as HTMLElement, pieCatData, (item) => {
+          const meta = catCategories.find((c: any) => c.label === item.name || c.key === item.key)
+          openProtocolModal(meta?.key || item.key, item.name, item.color)
+        })
       } else {
         upsertPieChart('traffic-pie', trafficPieEl as HTMLElement, [
-          { name: 'TCP', value: tcpConns || 1 },
-          { name: 'UDP', value: udpConns || 1 },
-          { name: 'ICMP', value: icmpConns || 1 },
-        ].filter(d => d.value > 0))
+          { name: 'TCP', value: tcpScaled || 1 },
+          { name: 'UDP', value: udpScaled || 1 },
+          { name: 'ICMP', value: icmpScaled || 1 },
+        ].filter(d => d.value > 0), () => openProtocolModal())
       }
     }
 
@@ -659,7 +780,11 @@ async function refresh() {
         .sort((a, b) => b[1] - a[1])
         .slice(0, 6)
         .map(([name, value]) => ({ name, value }))
-      if (pieData.length) upsertPieChart('conn-pie', connPieEl as HTMLElement, pieData)
+      if (pieData.length) {
+        upsertPieChart('conn-pie', connPieEl as HTMLElement, pieData, (item) => {
+          openProtocolModal(undefined, item.name, item.color, item.name)
+        })
+      }
     }
   } catch (err) {
     console.error('traffic-overview refresh failed', err)
@@ -709,6 +834,9 @@ onBeforeUnmount(() => {
   padding: 0 16px;
   border-bottom: 1px solid #e4e7ed;
   background: #fafafa;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .nv-tabs-nav {
@@ -941,6 +1069,52 @@ onBeforeUnmount(() => {
   color: #909399;
   font-weight: 500;
   white-space: nowrap;
+}
+
+.to-panel-hint {
+  font-size: 11px;
+  color: #c0c4cc;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.to-chart-filter {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+}
+
+.to-chart-filter-menu {
+  padding: 18px 22px;
+  min-width: 220px;
+}
+
+.to-chart-filter-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 12px;
+}
+
+.to-chart-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.to-chart-filter-group :deep(.el-checkbox) {
+  margin-right: 0;
+  height: auto;
+}
+
+.to-chart-filter-group :deep(.el-checkbox__label) {
+  font-size: 13px;
+  padding-left: 10px;
+}
+
+.to-chart-filter-group :deep(.el-checkbox__inner) {
+  width: 15px;
+  height: 15px;
 }
 
 .to-panel-menu {

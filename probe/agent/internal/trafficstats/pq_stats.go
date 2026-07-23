@@ -22,6 +22,7 @@ type SessionRecord struct {
 	TotalMs   float64   `json:"total_ms"`  // overall latency
 	Failed    bool      `json:"failed"`
 	Domain    string    `json:"domain,omitempty"`
+	Bytes     uint64    `json:"bytes,omitempty"` // session traffic volume
 }
 
 // ─── Per-app latency stats ───────────────────────────────────────────────────

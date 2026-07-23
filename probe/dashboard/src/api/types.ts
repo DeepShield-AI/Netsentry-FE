@@ -723,3 +723,133 @@ export interface IPInfo {
   timezone: string
   cached: boolean
 }
+
+// ── Protocol Quality (PQ) — /traffic/pq-* ──────────────────────────
+
+export interface ProtocolSample {
+  ts: string
+  client_latency_ms: number
+  server_latency_ms: number
+  avg_latency_ms: number
+  pps: number
+}
+
+export interface ProtocolPeer {
+  ip: string
+  requests: number
+  failures: number
+  avg_latency_ms: number
+}
+
+export interface PqOverviewResult {
+  samples: ProtocolSample[]
+  latency_dist: Record<string, number>
+  poor_sources: ProtocolPeer[]
+  poor_destinations: ProtocolPeer[]
+  failure_rate: number
+  total_requests: number
+  total_failures: number
+}
+
+export interface PqDiagnosisRow {
+  name: string
+  requests: number
+  failures: number
+  avg_ms: number
+}
+
+export interface PqDiagnosisResult {
+  session_trend: ProtocolSample[]
+  by_protocol: PqDiagnosisRow[]
+  by_src_ip: PqDiagnosisRow[]
+  by_dst_ip: PqDiagnosisRow[]
+  by_domain: PqDiagnosisRow[]
+}
+
+export interface AppLatencyEntry {
+  name: string
+  max_latency: number
+  min_latency: number
+  client_ms: number
+  server_ms: number
+  avg_latency: number
+  online: number
+  new_conn: number
+  fail_rate: number
+  bytes_in: number
+  bytes_out: number
+  requests: number
+  failures: number
+}
+
+export interface RetransmitEntry {
+  name: string
+  connections: number
+  total_pkts: number
+  retrans_pkts: number
+  rate: number
+}
+
+export interface RetransmitSample {
+  ts: string
+  total_pkts: number
+  retrans_pkts: number
+  rate: number
+}
+
+export interface PqRetransmissionResult {
+  entries: RetransmitEntry[]
+  samples: RetransmitSample[]
+}
+
+export interface ProtocolStatsResult {
+  protocol: string
+  samples: ProtocolSample[]
+  client_latency_dist: Record<string, number>
+  server_latency_dist: Record<string, number>
+  poor_sources: ProtocolPeer[]
+  poor_destinations: ProtocolPeer[]
+}
+
+export interface SessionRecord {
+  timestamp: string
+  src_ip: string
+  src_port: number
+  dst_ip: string
+  dst_port: number
+  protocol: string
+  app: string
+  client_ms: number
+  server_ms: number
+  total_ms: number
+  failed: boolean
+  domain?: string
+  bytes?: number
+}
+
+// ── IP / Domain Profile — /traffic/ip-profile & /traffic/domain-profile ──
+
+export interface IPProfile {
+  ip: string
+  first_seen: string
+  last_seen: string
+  total_flows: number
+  total_bytes: number
+  total_packets: number
+  protocols: string[]
+  top_domains: string[]
+  top_ports: number[]
+  alert_count: number
+}
+
+export interface DomainProfile {
+  domain: string
+  first_seen: string
+  last_seen: string
+  query_count: number
+  unique_ips: number
+  response_ips: string[]
+  client_ips: string[]
+  avg_latency_ms: number
+  failure_rate: number
+}

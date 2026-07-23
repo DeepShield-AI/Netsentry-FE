@@ -30,15 +30,13 @@
           <span>AI Bit</span>
         </el-menu-item>
 
-        <!-- 2. 流量概况 -->
+        <!-- 2. 网络概况 -->
         <el-sub-menu index="nv-overview">
           <template #title>
             <el-icon><DataLine /></el-icon>
-            <span>流量概况</span>
+            <span>网络概况</span>
           </template>
-          <el-menu-item index="/nv/traffic-overview">流量总览</el-menu-item>
-          <el-menu-item index="/nv/system-info">系统信息</el-menu-item>
-          <el-menu-item index="/nv/packet-drop-debug">丢包诊断</el-menu-item>
+          <el-menu-item index="/nv/traffic-overview">网络概况</el-menu-item>
           <el-menu-item index="/nv/online-users">在线用户</el-menu-item>
           <el-menu-item index="/nv/top-apps">Top应用</el-menu-item>
           <el-menu-item index="/nv/top-connections">Top连接</el-menu-item>
@@ -241,7 +239,7 @@
       <!-- ── Content area ──────────────────────────────────────────── -->
       <el-main class="main-content">
         <router-view v-slot="{ Component, route: r }">
-          <transition name="fade" mode="out-in">
+          <transition name="fade">
             <component :is="Component" :key="r.path" />
           </transition>
         </router-view>
@@ -271,7 +269,7 @@ const openedMenus = computed(() => {
   if (p.startsWith('/tx')) opened.push('app')
   if (p.startsWith('/ops') || p === '/status' || p === '/config') opened.push('ops')
   // NetVisor groups
-  if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/system-info') || p.startsWith('/nv/packet-drop') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
+  if (p.startsWith('/nv/traffic-overview') || p.startsWith('/nv/online-users') || p.startsWith('/nv/top-') || p.startsWith('/nv/domain-overview')) opened.push('nv-overview')
   if (p.startsWith('/nv/threat') || p.startsWith('/nv/cert') || p.startsWith('/nv/sensitive') || p.startsWith('/nv/cross') || p.startsWith('/nv/passive') || p.startsWith('/nv/dns-tunnel') || p.startsWith('/alerts') || p.startsWith('/nv/system-alert') || p.startsWith('/nv/anomaly') || p.startsWith('/sec2/')) opened.push('nv-security')
   if (p.startsWith('/sec/analysis')) opened.push('sec-analysis')
   if (p.startsWith('/nv/http-') || p.startsWith('/nv/https-') || p.startsWith('/nv/dns-audit') || p.startsWith('/nv/mail-') || p.startsWith('/nv/ftp-') || p.startsWith('/nv/telnet-') || p.startsWith('/nv/user-auth') || p.startsWith('/nv/database-') || p.startsWith('/nv/other-')) opened.push('nv-audit')
@@ -466,7 +464,10 @@ const openDocs = () => {
   overflow: auto;
 }
 
-/* ═══ Transitions ═══ */
+</style>
+
+<!-- Transition classes must be unscoped to apply to child route components -->
+<style>
 .fade-enter-active,
 .fade-leave-active {
   transition: opacity 0.15s ease, transform 0.15s ease;

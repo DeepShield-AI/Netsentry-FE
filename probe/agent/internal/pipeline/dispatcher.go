@@ -1006,6 +1006,7 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 					Timestamp: tx.RequestTimestamp, SrcIP: tx.ClientIP, DstIP: tx.ServerIP,
 					SrcPort: tx.ClientPort, DstPort: tx.ServerPort, Protocol: proto, App: proto,
 					ServerMs: tx.LatencyMs, TotalMs: tx.LatencyMs, Failed: tx.Timeout, Domain: tx.Host,
+					Bytes: uint64(tx.RequestSize + tx.ResponseSize),
 				})
 				d.trafficStats.RecordAppLatency(proto, 0, tx.LatencyMs, tx.Timeout, 0, 0)
 				d.trafficStats.RecordDomainLatency(tx.Host, tx.LatencyMs, tx.Timeout)
@@ -1554,9 +1555,15 @@ func (d *Dispatcher) OnFlowSnapshot(f ipc.FlowSnapshotFrame) {
 			}
 			if app != "" {
 				d.trafficStats.RecordApp(app, deltaB, deltaP, flowDir)
+				// Record per-app user and connection tracking
+				d.trafficStats.RecordUserApp(app, ft.SrcIP, flow.SrcMAC, "", deltaB, deltaP, "out")
+				d.trafficStats.RecordUserApp(app, ft.DstIP, "", "", deltaB, deltaP, "in")
+				d.trafficStats.RecordConnectionApp(app, connKey, deltaB, deltaP, flowDir)
 			}
 			d.trafficStats.RecordConnection(connKey, deltaB, deltaP, flowDir)
-			d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", deltaB, deltaP)
+			d.trafficStats.RecordUser(ft.SrcIP, flow.SrcMAC, "", deltaB, deltaP, "out")
+			// Also record BytesIn for the destination IP
+			d.trafficStats.RecordUser(ft.DstIP, "", "", deltaB, deltaP, "in")
 			uiCat := trafficstats.NdpiCategoryToUICategory(cat)
 			d.trafficStats.RecordCategoryBandwidth(uiCat, deltaB, deltaP)
 			// Feed per-protocol PPS for key protocols

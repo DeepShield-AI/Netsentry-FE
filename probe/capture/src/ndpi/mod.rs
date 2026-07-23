@@ -61,6 +61,23 @@ mod stub {
         ) -> Classification {
             Classification::default()
         }
+        pub fn flow_ja3_client(&self, _flow: &FlowCtx) -> [u8; 16] { [0; 16] }
+        pub fn flow_ja3_server(&self, _flow: &FlowCtx) -> [u8; 16] { [0; 16] }
+        pub fn flow_tls_version(&self, _flow: &FlowCtx) -> u16 { 0 }
+        pub fn flow_tls_cert_sha1(&self, _flow: &FlowCtx) -> [u8; 20] { [0; 20] }
+        pub fn flow_ja4_client(&self, _flow: &FlowCtx) -> [u8; 37] { [0; 37] }
+        pub fn flow_ssh_hassh_client(&self, _flow: &FlowCtx) -> [u8; 32] { [0; 32] }
+        pub fn flow_ssh_hassh_server(&self, _flow: &FlowCtx) -> [u8; 32] { [0; 32] }
+        pub fn flow_tls_alpn(&self, _flow: &FlowCtx) -> [u8; 16] { [0; 16] }
+        pub fn flow_tls_issuer_dn(&self, _flow: &FlowCtx) -> [u8; 64] { [0; 64] }
+        pub fn flow_tls_subject_dn(&self, _flow: &FlowCtx) -> [u8; 64] { [0; 64] }
+        pub fn flow_http_url(&self, _flow: &FlowCtx) -> [u8; 64] { [0; 64] }
+        pub fn flow_http_method(&self, _flow: &FlowCtx) -> u8 { 0 }
+        pub fn flow_http_status(&self, _flow: &FlowCtx) -> u16 { 0 }
+        pub fn flow_http_user_agent(&self, _flow: &FlowCtx) -> [u8; 64] { [0; 64] }
+        pub fn flow_http_content_type(&self, _flow: &FlowCtx) -> [u8; 32] { [0; 32] }
+        pub fn flow_http_server(&self, _flow: &FlowCtx) -> [u8; 32] { [0; 32] }
+        pub fn flow_dns_answers(&self, _flow: &FlowCtx) -> ([u8; 64], u8) { ([0; 64], 0) }
     }
     pub const FLOW_CTX_BOX: usize = 0;
 }

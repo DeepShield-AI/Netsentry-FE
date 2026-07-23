@@ -27,6 +27,8 @@ type OnlineUser struct {
 	MAC       string    `json:"mac,omitempty"`
 	Hostname  string    `json:"hostname,omitempty"`
 	Bytes     uint64    `json:"bytes"`
+	BytesIn   uint64    `json:"bytes_in"`
+	BytesOut  uint64    `json:"bytes_out"`
 	Packets   uint64    `json:"packets"`
 	Sessions  uint32    `json:"sessions"`
 	FirstSeen time.Time `json:"first_seen"`
@@ -40,6 +42,7 @@ type BandwidthSample struct {
 	BytesOut  uint64    `json:"bytes_out"`
 	PktsIn    uint64    `json:"pkts_in"`
 	PktsOut   uint64    `json:"pkts_out"`
+	Sessions  uint64    `json:"sessions"` // new connections in this second
 }
 
 // TrafficCategoryKey is the set of UI-level traffic categories displayed on
@@ -248,6 +251,20 @@ type Aggregator struct {
 	// Per-protocol key metrics (TCP, DNS, HTTP, HTTPS)
 	protoMetrics map[string]*protoStats
 
+	// Per-app bandwidth history (ring buffer per app name)
+	appBwMu      sync.RWMutex
+	appBwSamples map[string][]BandwidthSample // app name → ring buffer
+	appBwHead    map[string]int               // app name → current head
+	appBwMax     int                          // max samples per app (default 300)
+
+	// Per-app user tracking (app name → user IP → stats)
+	appUsersMu  sync.RWMutex
+	appUsers    map[string]map[string]*OnlineUser // app name → user IP → user stats
+
+	// Per-app connection tracking (app name → conn key → stats)
+	appConnsMu  sync.RWMutex
+	appConns    map[string]map[string]*TopEntry // app name → conn key → conn stats
+
 	// Protocol quality extended state (sessions, retransmission, per-app)
 	pqState *pqState
 
@@ -297,10 +314,15 @@ func NewAggregator() *Aggregator {
 			"HTTP":  newProtoStats(maxSamples),
 			"HTTPS": newProtoStats(maxSamples),
 		},
-		pqState:   newPqState(),
-		secState:  newSecurityState(),
-		userTTL:   5 * time.Minute,
-		minuteIPs: make(map[string]struct{}),
+		appBwSamples: make(map[string][]BandwidthSample),
+		appBwHead:    make(map[string]int),
+		appBwMax:     maxSamples,
+		appUsers:     make(map[string]map[string]*OnlineUser),
+		appConns:     make(map[string]map[string]*TopEntry),
+		pqState:      newPqState(),
+		secState:     newSecurityState(),
+		userTTL:      5 * time.Minute,
+		minuteIPs:    make(map[string]struct{}),
 	}
 }
 
@@ -352,6 +374,103 @@ func (a *Aggregator) RecordApp(appName string, deltaBytes uint64, deltaPkts uint
 	}
 	e.Sessions++
 	e.LastSeen = now
+
+	// Also record per-app bandwidth history
+	a.recordAppBandwidth(appName, deltaBytes, deltaPkts, dir)
+}
+
+// recordAppBandwidth records bandwidth for a specific application.
+// Called from RecordApp with topMu already held.
+func (a *Aggregator) recordAppBandwidth(appName string, bytesIn, bytesOut uint64, dir string) {
+	a.appBwMu.Lock()
+	defer a.appBwMu.Unlock()
+
+	// Initialize ring buffer for this app if not exists
+	if _, ok := a.appBwSamples[appName]; !ok {
+		a.appBwSamples[appName] = make([]BandwidthSample, a.appBwMax)
+		a.appBwHead[appName] = 0
+	}
+
+	samples := a.appBwSamples[appName]
+	head := a.appBwHead[appName]
+	now := time.Now()
+
+	// Get current second bucket
+	sec := now.Unix()
+	idx := head % a.appBwMax
+
+	// If this is a new second, create new sample
+	if idx == 0 || samples[idx].Timestamp.IsZero() || samples[idx].Timestamp.Unix() != sec {
+		// Move to next position
+		if idx > 0 || !samples[0].Timestamp.IsZero() {
+			head++
+			idx = head % a.appBwMax
+		}
+		samples[idx] = BandwidthSample{
+			Timestamp: now,
+			BytesIn:   0,
+			BytesOut:  0,
+			PktsIn:    0,
+			PktsOut:   0,
+		}
+	}
+
+	// Accumulate bytes
+	switch dir {
+	case "outbound":
+		samples[idx].BytesOut += bytesOut
+		samples[idx].PktsOut++
+	case "inbound":
+		samples[idx].BytesIn += bytesIn
+		samples[idx].PktsIn++
+	default:
+		samples[idx].BytesIn += bytesIn / 2
+		samples[idx].BytesOut += bytesOut - bytesOut/2
+		samples[idx].PktsIn++
+		samples[idx].PktsOut++
+	}
+
+	a.appBwHead[appName] = head
+}
+
+// RecordAppSession increments the session count for a specific application.
+func (a *Aggregator) RecordAppSession(appName string) {
+	if appName == "" {
+		return
+	}
+	a.appBwMu.Lock()
+	defer a.appBwMu.Unlock()
+
+	// Initialize ring buffer for this app if not exists
+	if _, ok := a.appBwSamples[appName]; !ok {
+		a.appBwSamples[appName] = make([]BandwidthSample, a.appBwMax)
+		a.appBwHead[appName] = 0
+	}
+
+	samples := a.appBwSamples[appName]
+	head := a.appBwHead[appName]
+	now := time.Now()
+	sec := now.Unix()
+	idx := head % a.appBwMax
+
+	// If this is a new second, create new sample
+	if idx == 0 || samples[idx].Timestamp.IsZero() || samples[idx].Timestamp.Unix() != sec {
+		if idx > 0 || !samples[0].Timestamp.IsZero() {
+			head++
+			idx = head % a.appBwMax
+		}
+		samples[idx] = BandwidthSample{
+			Timestamp: now,
+			BytesIn:   0,
+			BytesOut:  0,
+			PktsIn:    0,
+			PktsOut:   0,
+			Sessions:  0,
+		}
+	}
+
+	samples[idx].Sessions++
+	a.appBwHead[appName] = head
 }
 
 // RecordConnection updates the top connections counter with per-snapshot deltas.
@@ -380,7 +499,8 @@ func (a *Aggregator) RecordConnection(connKey string, deltaBytes uint64, deltaPk
 }
 
 // RecordUser updates the online users table.
-func (a *Aggregator) RecordUser(ip, mac, hostname string, bytes uint64, packets uint64) {
+// direction: "out" means this IP is sending (BytesOut), "in" means receiving (BytesIn)
+func (a *Aggregator) RecordUser(ip, mac, hostname string, bytes uint64, packets uint64, direction string) {
 	a.usersMu.Lock()
 	defer a.usersMu.Unlock()
 	now := time.Now()
@@ -393,6 +513,12 @@ func (a *Aggregator) RecordUser(ip, mac, hostname string, bytes uint64, packets 
 	u.Packets += packets
 	u.Sessions++
 	u.LastSeen = now
+	// Update BytesIn/BytesOut based on direction
+	if direction == "in" {
+		u.BytesIn += bytes
+	} else {
+		u.BytesOut += bytes
+	}
 	if mac != "" {
 		u.MAC = mac
 	}
@@ -597,6 +723,155 @@ func (a *Aggregator) BandwidthHistory(seconds int) []BandwidthSample {
 		}
 	}
 	return out
+}
+
+// AppBandwidthHistory returns bandwidth samples for a specific application.
+func (a *Aggregator) AppBandwidthHistory(appName string, seconds int) []BandwidthSample {
+	a.appBwMu.RLock()
+	defer a.appBwMu.RUnlock()
+
+	samples, ok := a.appBwSamples[appName]
+	if !ok {
+		return nil
+	}
+
+	head := a.appBwHead[appName]
+	if seconds <= 0 || seconds > a.appBwMax {
+		seconds = a.appBwMax
+	}
+
+	count := head
+	if count > a.appBwMax {
+		count = a.appBwMax
+	}
+	if seconds < count {
+		count = seconds
+	}
+
+	out := make([]BandwidthSample, 0, count)
+	for i := 0; i < count; i++ {
+		idx := (head - count + i) % a.appBwMax
+		if idx < 0 {
+			idx += a.appBwMax
+		}
+		s := samples[idx]
+		if !s.Timestamp.IsZero() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// OnlineUsersByApp returns online users filtered by application.
+func (a *Aggregator) OnlineUsersByApp(appName string) []OnlineUser {
+	a.appUsersMu.RLock()
+	defer a.appUsersMu.RUnlock()
+
+	userMap, ok := a.appUsers[appName]
+	if !ok {
+		return nil
+	}
+
+	out := make([]OnlineUser, 0, len(userMap))
+	for _, u := range userMap {
+		out = append(out, *u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Bytes > out[j].Bytes })
+	return out
+}
+
+// TopConnectionsByApp returns top connections filtered by application protocol.
+func (a *Aggregator) TopConnectionsByApp(appName string, n int) []TopEntry {
+	a.appConnsMu.RLock()
+	defer a.appConnsMu.RUnlock()
+
+	connMap, ok := a.appConns[appName]
+	if !ok {
+		return nil
+	}
+
+	all := make([]TopEntry, 0, len(connMap))
+	for _, e := range connMap {
+		all = append(all, *e)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Bytes > all[j].Bytes })
+
+	if n > 0 && n < len(all) {
+		return all[:n]
+	}
+	return all
+}
+
+// RecordUserApp records a user's activity for a specific application.
+func (a *Aggregator) RecordUserApp(appName, ip, mac, hostname string, bytes uint64, packets uint64, direction string) {
+	if appName == "" {
+		return
+	}
+	a.appUsersMu.Lock()
+	defer a.appUsersMu.Unlock()
+
+	userMap, ok := a.appUsers[appName]
+	if !ok {
+		userMap = make(map[string]*OnlineUser)
+		a.appUsers[appName] = userMap
+	}
+
+	now := time.Now()
+	u, ok := userMap[ip]
+	if !ok {
+		u = &OnlineUser{IP: ip, MAC: mac, Hostname: hostname, FirstSeen: now}
+		userMap[ip] = u
+	}
+	u.Bytes += bytes
+	u.Packets += packets
+	u.Sessions++
+	u.LastSeen = now
+	if direction == "in" {
+		u.BytesIn += bytes
+	} else {
+		u.BytesOut += bytes
+	}
+	if mac != "" {
+		u.MAC = mac
+	}
+	if hostname != "" {
+		u.Hostname = hostname
+	}
+}
+
+// RecordConnectionApp records a connection's activity for a specific application.
+func (a *Aggregator) RecordConnectionApp(appName, connKey string, deltaBytes, deltaPkts uint64, dir string) {
+	if appName == "" {
+		return
+	}
+	a.appConnsMu.Lock()
+	defer a.appConnsMu.Unlock()
+
+	connMap, ok := a.appConns[appName]
+	if !ok {
+		connMap = make(map[string]*TopEntry)
+		a.appConns[appName] = connMap
+	}
+
+	now := time.Now()
+	e, ok := connMap[connKey]
+	if !ok {
+		e = &TopEntry{Key: connKey, FirstSeen: now}
+		connMap[connKey] = e
+	}
+	e.Bytes += deltaBytes
+	e.Packets += deltaPkts
+	switch dir {
+	case "outbound":
+		e.BytesOut += deltaBytes
+	case "inbound":
+		e.BytesIn += deltaBytes
+	default:
+		e.BytesIn += deltaBytes / 2
+		e.BytesOut += deltaBytes - deltaBytes/2
+	}
+	e.Sessions++
+	e.LastSeen = now
 }
 
 // GC removes stale entries (called periodically).

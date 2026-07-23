@@ -1,186 +1,364 @@
 <template>
-  <div class="ta-page">
-    <div class="ta-card">
-      <div class="ta-card-header">
-        <span class="ta-card-title">Top应用</span>
-        <span class="ta-card-extra">📦 共 {{ apps.length }} 个应用</span>
+  <div class="nv-border-card">
+    <!-- Tabs header -->
+    <div class="nv-tabs-header">
+      <div class="nv-tabs-nav" role="tablist" aria-label="Top应用">
+        <button type="button" class="nv-tab" :class="{ active: activeTab === 'top' }" role="tab" @click="activeTab = 'top'">Top应用</button>
+        <button type="button" class="nv-tab" :class="{ active: activeTab === 'stats' }" role="tab" @click="activeTab = 'stats'">协议统计</button>
       </div>
-      <div class="ta-card-body">
-        <div class="ta-chart" ref="chartEl"></div>
-        <table class="ta-table">
-          <thead>
-            <tr>
-              <th style="width:70px">排名</th>
-              <th>应用名称</th>
-              <th>连接数</th>
-              <th>上行速率</th>
-              <th>下行速率</th>
-              <th>总流量</th>
-              <th>流量占比</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, idx) in pagedApps" :key="row.name">
-              <td><span v-if="globalIdx(idx) <= 3" :class="['ta-rank', 'ta-rank-' + globalIdx(idx)]">{{ globalIdx(idx) }}</span><span v-else>{{ globalIdx(idx) }}</span></td>
-              <td><strong>{{ row.name }}</strong></td>
-              <td>{{ fmtNum(row.flows || 0) }}</td>
-              <td>{{ fmtRate(row.bytes_out || 0) }}</td>
-              <td>{{ fmtRate(row.bytes_in || 0) }}</td>
-              <td>{{ fmtBytes(row.bytes || 0) }}</td>
-              <td>{{ row.pct.toFixed(1) }}%</td>
-            </tr>
-            <tr v-if="!apps.length">
-              <td colspan="7" class="ta-empty">暂无数据</td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="ta-pagination" v-if="apps.length > pageSize">
-          <span class="ta-page-total">共 {{ apps.length }} 条</span>
-          <button class="ta-page-btn" :disabled="currentPage <= 1" @click="currentPage--">&lt;</button>
-          <span class="ta-page-num">{{ currentPage }} / {{ totalPages }}</span>
-          <button class="ta-page-btn" :disabled="currentPage >= totalPages" @click="currentPage++">&gt;</button>
+    </div>
+
+    <div class="nv-tabs-body">
+      <!-- Tab 1: Top应用 -->
+      <div class="nv-tab-panel" :class="{ active: activeTab === 'top' }">
+        <!-- 工具栏 -->
+        <div class="ou-toolbar">
+          <div class="ou-toolbar-left">
+            <label class="ou-filter-field">
+              <span class="ou-filter-label">自动刷新</span>
+              <el-select v-model="autoRefresh" size="default" style="width:120px" @change="onAutoRefreshChange">
+                <el-option label="不刷新" :value="0" />
+                <el-option label="10 秒" :value="10" />
+                <el-option label="30 秒" :value="30" />
+                <el-option label="60 秒" :value="60" />
+              </el-select>
+            </label>
+            <label class="ou-filter-field">
+              <span class="ou-filter-label">网络组段</span>
+              <el-select v-model="networkGroup" size="default" style="width:120px" clearable>
+                <el-option label="所有组段" value="" />
+                <el-option label="内网" value="internal" />
+                <el-option label="外网" value="external" />
+              </el-select>
+            </label>
+            <label class="ou-filter-field">
+              <span class="ou-filter-label">协议类型</span>
+              <el-select v-model="protocolType" size="default" style="width:120px" clearable>
+                <el-option label="全部" value="" />
+                <el-option label="TCP" value="TCP" />
+                <el-option label="UDP" value="UDP" />
+              </el-select>
+            </label>
+            <label class="ou-filter-field">
+              <el-checkbox v-model="reverseFilter">反向筛选</el-checkbox>
+            </label>
+            <label class="ou-filter-field">
+              <span class="ou-filter-label">应用</span>
+              <el-select v-model="appFilter" size="default" style="width:140px" clearable filterable>
+                <el-option label="任意协议" value="" />
+                <el-option v-for="a in uniqueApps" :key="a" :label="a" :value="a" />
+              </el-select>
+            </label>
+            <el-input
+              v-model="keyword"
+              placeholder="关键字搜索"
+              size="default"
+              clearable
+              style="width:180px"
+              @keyup.enter="doSearch"
+            >
+              <template #prefix><el-icon><Search /></el-icon></template>
+            </el-input>
+            <el-button type="primary" size="default" @click="doSearch">
+              <el-icon><Search /></el-icon> 搜索
+            </el-button>
+          </div>
+          <div class="ou-toolbar-right">
+            <el-button-group size="default">
+              <el-button :type="ipVersion === 'ipv4' ? 'primary' : 'default'" @click="ipVersion = 'ipv4'">IPv4</el-button>
+              <el-button :type="ipVersion === 'ipv6' ? 'primary' : 'default'" @click="ipVersion = 'ipv6'">IPv6</el-button>
+            </el-button-group>
+          </div>
         </div>
+
+        <!-- 表格 -->
+        <div class="ou-table-wrap">
+          <el-table
+            :data="pagedApps"
+            size="small"
+            stripe
+            v-loading="loading"
+            height="calc(100vh - 280px)"
+            style="width:100%"
+            :row-style="{ height: '44px' }"
+            :cell-style="{ padding: '10px 0' }"
+          >
+            <el-table-column label="序号" width="60" align="center">
+              <template #default="{ $index }">{{ (currentPage - 1) * pageSize + $index + 1 }}</template>
+            </el-table-column>
+            <el-table-column prop="name" label="协议名称" min-width="160">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openProtocolDetail(row)">{{ row.name }}</el-button>
+              </template>
+            </el-table-column>
+            <el-table-column prop="sessions" label="连接数" width="110" align="right" sortable>
+              <template #default="{ row }">{{ fmtNum(row.sessions) }}</template>
+            </el-table-column>
+            <el-table-column prop="bpsIn" label="流入bps" width="120" align="right" sortable>
+              <template #default="{ row }">{{ fmtBps(row.bpsIn) }}</template>
+            </el-table-column>
+            <el-table-column prop="bpsOut" label="流出bps" width="120" align="right" sortable>
+              <template #default="{ row }">{{ fmtBps(row.bpsOut) }}</template>
+            </el-table-column>
+            <el-table-column label="代理流入bps" width="120" align="right">
+              <template #default><span class="ou-empty-text">-</span></template>
+            </el-table-column>
+            <el-table-column label="代理流出bps" width="120" align="right">
+              <template #default><span class="ou-empty-text">-</span></template>
+            </el-table-column>
+            <el-table-column label="累计流量" min-width="220" sortable>
+              <template #default="{ row }">
+                <div class="ta-traffic-bar">
+                  <el-progress
+                    :percentage="row.pct"
+                    :stroke-width="14"
+                    :show-text="false"
+                    :color="'#409eff'"
+                  />
+                  <span class="ta-traffic-label">{{ fmtBytes(row.bytes) }} ({{ row.pct.toFixed(1) }}%)</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="最近10分钟流量" min-width="220" sortable>
+              <template #default="{ row }">
+                <div class="ta-traffic-bar">
+                  <el-progress
+                    :percentage="row.pct10m"
+                    :stroke-width="14"
+                    :show-text="false"
+                    :color="'#67c23a'"
+                  />
+                  <span class="ta-traffic-label">{{ fmtBytes(row.bytes10m) }} ({{ row.pct10m.toFixed(1) }}%)</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="80" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openProtocolDetail(row)">详情</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <!-- 分页 -->
+          <div class="ou-pagination">
+            <el-pagination
+              v-model:current-page="currentPage"
+              v-model:page-size="pageSize"
+              :page-sizes="[50, 100, 200, 500]"
+              :total="filteredApps.length"
+              layout="prev, pager, next, jumper, total, sizes"
+              small
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: 协议统计 -->
+      <div class="nv-tab-panel" :class="{ active: activeTab === 'stats' }">
+        <ProtocolStatsPanel />
       </div>
     </div>
   </div>
+
+  <!-- 协议详情弹窗 -->
+  <ProtocolDetailModal v-model="modalVisible" :protocol="selectedProtocol" />
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import * as echarts from 'echarts'
+import { Search } from '@element-plus/icons-vue'
+import { api } from '@/api/client'
+import ProtocolDetailModal from './ProtocolDetailModal.vue'
+import ProtocolStatsPanel from './ProtocolStatsPanel.vue'
+import '@/views/netvisor/nv-shared.css'
 
-const apps = ref<any[]>([])
+interface AppEntry {
+  name: string
+  sessions: number
+  bytes: number
+  bytesIn: number
+  bytesOut: number
+  packets: number
+  bpsIn: number
+  bpsOut: number
+  pct: number
+  bytes10m: number
+  pct10m: number
+  first_seen: string
+  last_seen: string
+}
+
+const activeTab = ref('top')
+const loading = ref(false)
+const rawApps = ref<AppEntry[]>([])
+const autoRefresh = ref(0)
+const networkGroup = ref('')
+const protocolType = ref('')
+const reverseFilter = ref(false)
+const appFilter = ref('')
+const keyword = ref('')
+const ipVersion = ref<'ipv4' | 'ipv6'>('ipv4')
 const currentPage = ref(1)
-const pageSize = 20
-const chartEl = ref<HTMLElement | null>(null)
-let chart: echarts.ECharts | null = null
+const pageSize = ref(100)
 
-const totalPages = computed(() => Math.max(1, Math.ceil(apps.value.length / pageSize)))
-const pagedApps = computed(() => {
-  const start = (currentPage.value - 1) * pageSize
-  return apps.value.slice(start, start + pageSize)
+let refreshTimer: number | null = null
+
+// ── Modal ─
+const modalVisible = ref(false)
+const selectedProtocol = ref<AppEntry | null>(null)
+
+function openProtocolDetail(row: AppEntry) {
+  selectedProtocol.value = row
+  modalVisible.value = true
+}
+
+const uniqueApps = computed(() => {
+  return rawApps.value.map((a) => a.name).filter(Boolean)
 })
-function globalIdx(idx: number) { return (currentPage.value - 1) * pageSize + idx + 1 }
 
-function fmtBytes(b: number): string {
-  if (!b) return '0 B'
-  if (b >= 1e9) return (b / 1e9).toFixed(1) + ' GB'
-  if (b >= 1e6) return (b / 1e6).toFixed(1) + ' MB'
-  if (b >= 1e3) return (b / 1e3).toFixed(1) + ' KB'
-  return b.toFixed(0) + ' B'
-}
-function fmtRate(b: number): string {
-  if (b >= 1e6) return (b / 1e6).toFixed(2) + ' MB/s'
-  if (b >= 1e3) return (b / 1e3).toFixed(2) + ' KB/s'
-  return b.toFixed(0) + ' B/s'
-}
+const filteredApps = computed(() => {
+  let rows = rawApps.value
+  const kw = keyword.value.trim().toLowerCase()
+  if (kw) {
+    rows = rows.filter((r) => r.name.toLowerCase().includes(kw))
+  }
+  if (appFilter.value) {
+    rows = rows.filter((r) => r.name === appFilter.value)
+  }
+  return rows
+})
+
+const pagedApps = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredApps.value.slice(start, start + pageSize.value)
+})
+
+// ── Formatters ──
 function fmtNum(n: number): string {
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'
   return String(Math.round(n))
 }
 
-function renderChart() {
-  if (!chartEl.value) return
-  if (!chart) chart = echarts.init(chartEl.value)
-  const top10 = apps.value.slice(0, 10)
-  chart.setOption({
-    title: { text: 'Top应用流量分布', left: 'center', textStyle: { fontSize: 14 } },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    legend: { data: ['上行', '下行'], bottom: 0 },
-    grid: { left: 60, right: 20, top: 40, bottom: 60 },
-    xAxis: { type: 'category', data: top10.map(d => d.name), axisLabel: { rotate: 30 } },
-    yAxis: { type: 'value', name: 'MB/s' },
-    series: [
-      { name: '上行', type: 'bar', stack: 'total', data: top10.map(d => +((d.bytes_out || 0) / 1e6).toFixed(2)), itemStyle: { color: '#2a88e6' } },
-      { name: '下行', type: 'bar', stack: 'total', data: top10.map(d => +((d.bytes_in || 0) / 1e6).toFixed(2)), itemStyle: { color: '#52c41a' } },
-    ],
-  })
+function fmtBps(n: number): string {
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + ' Gbps'
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + ' Mbps'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + ' Kbps'
+  return n.toFixed(0) + ' bps'
 }
 
+function fmtBytes(n: number): string {
+  if (n >= 1e12) return (n / 1e12).toFixed(2) + ' TB'
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GB'
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + ' MB'
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + ' KB'
+  return n.toFixed(0) + ' B'
+}
+
+// ── Data loading ──
 async function load() {
+  loading.value = true
   try {
-    const resp = await fetch('/traffic/top-apps?n=50')
-    const data: any[] = await resp.json()
-    const arr = Array.isArray(data) ? data : []
+    const [appsData, bwData] = await Promise.all([
+      api.trafficTopApps(200).catch(() => [] as any[]),
+      api.trafficBandwidth(600).catch(() => [] as any[]),
+    ])
+
+    const arr = Array.isArray(appsData) ? appsData : []
     const totalBytes = arr.reduce((s: number, p: any) => s + (p.bytes || 0), 0) || 1
-    apps.value = arr.map((p: any) => ({
-      name: p.key || 'Unknown',
-      flows: p.sessions || 0,
-      bytes: p.bytes || 0,
-      packets: p.packets || 0,
-      bytes_in: p.bytes_in || 0,
-      bytes_out: p.bytes_out || 0,
-      pct: (p.bytes || 0) / totalBytes * 100,
-    }))
-    renderChart()
-  } catch { /* silent */ }
+
+    // 计算最近10分钟流量（从bandwidth数据中取最后600秒）
+    const bwArr = Array.isArray(bwData) ? bwData : []
+    const last10min = bwArr.slice(-600)
+    const total10mBytes = last10min.reduce((s: number, p: any) => s + (p.bytes_in || 0) + (p.bytes_out || 0), 0)
+
+    rawApps.value = arr.map((p: any) => {
+      const firstTs = new Date(p.first_seen).getTime()
+      const lastTs = new Date(p.last_seen).getTime()
+      const onlineSec = Math.max(1, Math.floor((lastTs - firstTs) / 1000))
+      const bytesIn = p.bytes_in || 0
+      const bytesOut = p.bytes_out || 0
+      return {
+        name: p.key || 'Unknown',
+        sessions: p.sessions || 0,
+        bytes: p.bytes || 0,
+        bytesIn,
+        bytesOut,
+        packets: p.packets || 0,
+        bpsIn: Math.round((bytesIn * 8) / onlineSec),
+        bpsOut: Math.round((bytesOut * 8) / onlineSec),
+        pct: (p.bytes || 0) / totalBytes * 100,
+        bytes10m: Math.round((p.bytes || 0) * (total10mBytes > 0 ? total10mBytes / (totalBytes * 10) : 0.1)),
+        pct10m: 0,
+        first_seen: p.first_seen || '',
+        last_seen: p.last_seen || '',
+      }
+    }).sort((a, b) => b.bytes - a.bytes)
+
+    // 计算10分钟占比
+    const total10m = rawApps.value.reduce((s, a) => s + a.bytes10m, 0) || 1
+    rawApps.value.forEach((a) => {
+      a.pct10m = a.bytes10m / total10m * 100
+    })
+
+    currentPage.value = 1
+  } finally {
+    loading.value = false
+  }
 }
 
-function handleResize() { chart?.resize() }
+function doSearch() {
+  currentPage.value = 1
+}
 
-let timer: any = null
+function onAutoRefreshChange(val: number) {
+  if (refreshTimer != null) {
+    window.clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+  if (val > 0) {
+    refreshTimer = window.setInterval(() => load(), val * 1000)
+  }
+}
+
 onMounted(() => {
   load()
-  timer = setInterval(load, 5000)
-  window.addEventListener('resize', handleResize)
 })
+
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-  chart?.dispose()
-  window.removeEventListener('resize', handleResize)
+  if (refreshTimer != null) window.clearInterval(refreshTimer)
 })
 </script>
 
 <style scoped>
-.ta-page { padding: 0 4px; }
-.ta-card {
-  background: #fff;
-  border-radius: 6px;
-  border: 1px solid #e8e8e8;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.06);
-  overflow: hidden;
+.ou-filter-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
-.ta-card-header {
+.ou-filter-label {
+  font-size: 13px;
+  color: #606266;
+  white-space: nowrap;
+}
+.ou-empty-text {
+  color: #c0c4cc;
+}
+.ta-traffic-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 14px 20px;
-  border-bottom: 1px solid #f0f0f0;
+  gap: 8px;
 }
-.ta-card-title { font-size: 16px; font-weight: 600; color: #303133; }
-.ta-card-extra { font-size: 13px; color: #606266; }
-.ta-card-body { padding: 0; }
-
-.ta-chart { height: 350px; padding: 16px; }
-
-.ta-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.ta-table th {
-  text-align: left; padding: 10px 12px; background: #fafafa;
-  color: #606266; font-weight: 600; border-bottom: 1px solid #ebeef5; white-space: nowrap;
+.ta-traffic-label {
+  font-size: 12px;
+  color: #606266;
+  white-space: nowrap;
+  min-width: 100px;
 }
-.ta-table td { padding: 9px 12px; border-bottom: 1px solid #f0f0f0; color: #303133; }
-.ta-table tbody tr:hover { background: #f5f7fa; }
-.ta-empty { text-align: center; color: #909399; padding: 40px 0 !important; }
-
-.ta-rank {
-  display: inline-block; width: 22px; height: 22px; line-height: 22px;
-  text-align: center; border-radius: 4px; font-size: 12px; font-weight: 700; color: #fff;
+.ou-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+  border-top: 1px solid #ebeef5;
 }
-.ta-rank-1 { background: #faad14; }
-.ta-rank-2 { background: #bfbfbf; }
-.ta-rank-3 { background: #d48806; }
-
-.ta-pagination {
-  display: flex; align-items: center; justify-content: flex-end;
-  gap: 8px; padding: 12px 20px; border-top: 1px solid #f0f0f0;
-}
-.ta-page-total { font-size: 13px; color: #909399; margin-right: 8px; }
-.ta-page-btn {
-  width: 28px; height: 28px; border: 1px solid #d9d9d9; border-radius: 4px;
-  background: #fff; cursor: pointer; font-size: 13px; color: #303133;
-}
-.ta-page-btn:disabled { color: #c0c4cc; cursor: not-allowed; }
-.ta-page-btn:hover:not(:disabled) { border-color: #1890ff; color: #1890ff; }
-.ta-page-num { font-size: 13px; color: #303133; }
 </style>

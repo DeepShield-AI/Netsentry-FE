@@ -315,6 +315,63 @@ func domainProfileHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
 	}
 }
 
+func trafficAppBandwidthHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		app := r.URL.Query().Get("app")
+		if app == "" {
+			http.Error(w, "missing app parameter", http.StatusBadRequest)
+			return
+		}
+		seconds, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+		if seconds <= 0 {
+			seconds = 300
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.AppBandwidthHistory(app, seconds))
+	}
+}
+
+// trafficProtocolStatsHandler returns aggregated stats for all protocols/apps.
+// Response: [{key, bytes, bytes_in, bytes_out, packets, sessions, first_seen, last_seen}, ...]
+func trafficProtocolStatsHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+		if n <= 0 {
+			n = 200
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.TopApps(n))
+	}
+}
+
+func trafficAppOnlineUsersHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		app := r.URL.Query().Get("app")
+		if app == "" {
+			http.Error(w, "missing app parameter", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.OnlineUsersByApp(app))
+	}
+}
+
+func trafficAppTopConnectionsHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		app := r.URL.Query().Get("app")
+		if app == "" {
+			http.Error(w, "missing app parameter", http.StatusBadRequest)
+			return
+		}
+		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+		if n <= 0 {
+			n = 50
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.TopConnectionsByApp(app, n))
+	}
+}
+
 func intelHitsHandler(enricher *intel.Enricher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
