@@ -233,6 +233,34 @@ export const api = {
   ipProfile: (ip: string) => getJSON<{ found: boolean; profile?: IPProfile }>(`/traffic/ip-profile?ip=${encodeURIComponent(ip)}`),
   domainProfile: (domain: string) =>
     getJSON<{ found: boolean; profile?: DomainProfile }>(`/traffic/domain-profile?domain=${encodeURIComponent(domain)}`),
+  domainRealtime: (limit = 500) =>
+    getJSON<Array<{ domain: string; request_ip: string; request_port: number; last_seen: string; total_count: number; dns_count: number; http_count: number; https_count: number; http_2xx: number; http_3xx: number; http_4xx: number; http_5xx: number }>>(
+      `/traffic/domain-realtime?limit=${limit}`,
+    ),
+  domainHistory: (limit = 500) =>
+    getJSON<Array<{ domain: string; request_ip: string; request_port: number; last_seen: string; total_count: number; dns_count: number; http_count: number; https_count: number; http_2xx: number; http_3xx: number; http_4xx: number; http_5xx: number }>>(
+      `/traffic/domain-history?limit=${limit}`,
+    ),
+  domainOverview: (domain: string) =>
+    getJSON<{ found: boolean; overview?: { domain: string; top_src_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number }>; top_dst_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number }>; slow_src_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number }>; slow_dst_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number }>; conn_dist: Array<{ name: string; value: number }>; trend: Array<{ minute: number; dns_count: number; http_count: number; https_count: number; http_2xx: number; http_3xx: number; http_4xx: number; http_5xx: number; total_count: number; avg_latency: number }>; latency: Array<{ minute: number; dns_latency: number; http_latency: number }>; total_dns: number; total_http: number; total_https: number; total_2xx: number; total_3xx: number; total_4xx: number; total_5xx: number } }>(
+      `/traffic/domain-overview?domain=${encodeURIComponent(domain)}`,
+    ),
+  domainAnalysis: (domain: string) =>
+    getJSON<{ found: boolean; analysis?: { domain: string; src_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number }>; dst_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number }>; total_src: number; total_dst: number } }>(
+      `/traffic/domain-analysis?domain=${encodeURIComponent(domain)}`,
+    ),
+  domainDelta: (start1: number, end1: number, start2: number, end2: number, limit = 500) =>
+    getJSON<Array<{ domain: string; request_ip: string; request_port: number; total_1: number; dns_1: number; http_1: number; https_1: number; http_2xx_1: number; http_3xx_1: number; http_4xx_1: number; http_5xx_1: number; total_2: number; dns_2: number; http_2: number; https_2: number; http_2xx_2: number; http_3xx_2: number; http_4xx_2: number; http_5xx_2: number }>>(
+      `/traffic/domain-delta?start1=${start1}&end1=${end1}&start2=${start2}&end2=${end2}&limit=${limit}`,
+    ),
+  domainDeltaAnalysis: (domain: string, start1: number, end1: number, start2: number, end2: number) =>
+    getJSON<{ found: boolean; analysis?: { domain: string; src_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number; max_requests: number }>; dst_ips: Array<{ ip: string; requests: number; failures: number; avg_latency_ms: number; max_requests: number }>; total_src: number; total_dst: number } }>(
+      `/traffic/domain-delta-analysis?domain=${encodeURIComponent(domain)}&start1=${start1}&end1=${end1}&start2=${start2}&end2=${end2}`,
+    ),
+  domainTrend: () =>
+    getJSON<{ points: Array<{ minute: number; active_domain: number; dns_count: number; http_count: number; https_count: number; http_2xx: number; http_3xx: number; http_4xx: number; http_5xx: number; total_count: number }> }>(
+      `/traffic/domain-trend`,
+    ),
   // Per-app bandwidth/users/connections endpoints
   trafficAppBandwidth: (app: string, seconds = 300) =>
     getJSON<Array<{ ts: string; bytes_in: number; bytes_out: number; pkts_in: number; pkts_out: number }>>(

@@ -1,0 +1,88 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "type": "恶意软件",
+      "monitor": true,
+      "threshold": 100,
+      "hit_count": 0
+    },
+    {
+      "id": 2,
+      "type": "钓鱼网站",
+      "monitor": true,
+      "threshold": 50,
+      "hit_count": 0
+    },
+    {
+      "id": 3,
+      "type": "C\u0026C服务器",
+      "monitor": true,
+      "threshold": 20,
+      "hit_count": 0
+    },
+    {
+      "id": 4,
+      "type": "矿池",
+      "monitor": true,
+      "threshold": 200,
+      "hit_count": 0
+    },
+    {
+      "id": 5,
+      "type": "垃圾邮件",
+      "monitor": true,
+      "threshold": 500,
+      "hit_count": 0
+    },
+    {
+      "id": 6,
+      "type": "勒索软件",
+      "monitor": true,
+      "threshold": 10,
+      "hit_count": 0
+    },
+    {
+      "id": 7,
+      "type": "APT攻击",
+      "monitor": true,
+      "threshold": 5,
+      "hit_count": 0
+    },
+    {
+      "id": 8,
+      "type": "DDoS攻击",
+      "monitor": true,
+      "threshold": 30,
+      "hit_count": 0
+    },
+    {
+      "id": 9,
+      "type": "Web攻击",
+      "monitor": true,
+      "threshold": 100,
+      "hit_count": 0
+    },
+    {
+      "id": 10,
+      "type": "漏洞利用",
+      "monitor": true,
+      "threshold": 20,
+      "hit_count": 0
+    },
+    {
+      "id": 11,
+      "type": "数据泄露",
+      "monitor": true,
+      "threshold": 10,
+      "hit_count": 0
+    },
+    {
+      "id": 12,
+      "type": "其他威胁",
+      "monitor": true,
+      "threshold": 50,
+      "hit_count": 0
+    }
+  ]
+}

@@ -642,6 +642,13 @@ func main() {
 	mux.HandleFunc("/traffic/dns-tunnel", dnsTunnelHandler(tsAgg))
 	mux.HandleFunc("/traffic/ip-profile", ipProfileHandler(tsAgg))
 	mux.HandleFunc("/traffic/domain-profile", domainProfileHandler(tsAgg))
+	mux.HandleFunc("/traffic/domain-realtime", domainRealtimeHandler(tsAgg))
+	mux.HandleFunc("/traffic/domain-history", domainHistoryHandler(tsAgg))
+	mux.HandleFunc("/traffic/domain-overview", domainOverviewHandler(tsAgg))
+	mux.HandleFunc("/traffic/domain-analysis", domainAnalysisHandler(tsAgg))
+	mux.HandleFunc("/traffic/domain-delta", domainDeltaHandler(tsAgg))
+	mux.HandleFunc("/traffic/domain-delta-analysis", domainDeltaAnalysisHandler(tsAgg))
+	mux.HandleFunc("/traffic/domain-trend", domainTrendHandler(tsAgg))
 	// Historical (ClickHouse-backed) day/week/month traffic metrics rollup.
 	// Returns 503 {disabled:true} when ClickHouse is off.
 	mux.HandleFunc("/history/traffic", historyTrafficHandler(chQuery, cfg.Agent.TenantID, cfg.Agent.ProbeID))

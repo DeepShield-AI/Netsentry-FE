@@ -315,6 +315,107 @@ func domainProfileHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
 	}
 }
 
+func domainRealtimeHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 500
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetDomainRealtime(limit))
+	}
+}
+
+func domainAnalysisHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		domain := r.URL.Query().Get("domain")
+		w.Header().Set("Content-Type", "application/json")
+		if domain == "" {
+			json.NewEncoder(w).Encode(map[string]any{"found": false})
+			return
+		}
+		result := agg.GetDomainAnalysis(domain)
+		if result == nil {
+			json.NewEncoder(w).Encode(map[string]any{"found": false})
+		} else {
+			json.NewEncoder(w).Encode(map[string]any{"found": true, "analysis": result})
+		}
+	}
+}
+
+func domainHistoryHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 500
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetDomainHistory(limit))
+	}
+}
+
+func domainOverviewHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		domain := r.URL.Query().Get("domain")
+		w.Header().Set("Content-Type", "application/json")
+		if domain == "" {
+			json.NewEncoder(w).Encode(map[string]any{"found": false})
+			return
+		}
+		result := agg.GetDomainOverview(domain)
+		if result == nil {
+			json.NewEncoder(w).Encode(map[string]any{"found": false})
+		} else {
+			json.NewEncoder(w).Encode(map[string]any{"found": true, "overview": result})
+		}
+	}
+}
+
+func domainDeltaHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		start1, _ := strconv.ParseInt(q.Get("start1"), 10, 64)
+		end1, _ := strconv.ParseInt(q.Get("end1"), 10, 64)
+		start2, _ := strconv.ParseInt(q.Get("start2"), 10, 64)
+		end2, _ := strconv.ParseInt(q.Get("end2"), 10, 64)
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		if limit <= 0 {
+			limit = 500
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetDomainDelta(start1, end1, start2, end2, limit))
+	}
+}
+
+func domainTrendHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(agg.GetDomainTrend())
+	}
+}
+
+func domainDeltaAnalysisHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		domain := q.Get("domain")
+		start1, _ := strconv.ParseInt(q.Get("start1"), 10, 64)
+		end1, _ := strconv.ParseInt(q.Get("end1"), 10, 64)
+		start2, _ := strconv.ParseInt(q.Get("start2"), 10, 64)
+		end2, _ := strconv.ParseInt(q.Get("end2"), 10, 64)
+		w.Header().Set("Content-Type", "application/json")
+		if domain == "" {
+			json.NewEncoder(w).Encode(map[string]any{"found": false})
+			return
+		}
+		result := agg.GetDomainDeltaAnalysis(domain, start1, end1, start2, end2)
+		if result == nil {
+			json.NewEncoder(w).Encode(map[string]any{"found": false})
+		} else {
+			json.NewEncoder(w).Encode(map[string]any{"found": true, "analysis": result})
+		}
+	}
+}
+
 func trafficAppBandwidthHandler(agg *trafficstats.Aggregator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		app := r.URL.Query().Get("app")

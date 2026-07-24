@@ -1207,6 +1207,9 @@ func (a *Aggregator) RecordIPActivity(ip string, ts time.Time, protocol string, 
 func (a *Aggregator) RecordDomainQuery(domain string, ts time.Time, clientIP string, responseIPs []string, latencyMs float64, failed bool) {
 	a.secState.RecordDomainQuery(domain, ts, clientIP, responseIPs, latencyMs, failed)
 }
+func (a *Aggregator) RecordDomainHTTPRequest(domain string, ts time.Time, clientIP string, serverIP string, serverPort uint16, statusCode int, latencyMs float64, failed bool) {
+	a.secState.RecordDomainHTTPRequest(domain, ts, clientIP, serverIP, serverPort, statusCode, latencyMs, failed)
+}
 func (a *Aggregator) IncrIPAlertCount(ip string)            { a.secState.IncrIPAlertCount(ip) }
 func (a *Aggregator) GetCertStats() CertStats               { return a.secState.GetCertStats() }
 func (a *Aggregator) GetRecentCerts(limit int) []CertRecord { return a.secState.GetRecentCerts(limit) }
@@ -1226,4 +1229,25 @@ func (a *Aggregator) GetDomainProfile(domain string) *DomainProfile {
 }
 func (a *Aggregator) GetTopDomainProfiles(limit int) []DomainProfile {
 	return a.secState.GetTopDomains(limit)
+}
+func (a *Aggregator) GetDomainRealtime(limit int) []DomainRealtimeEntry {
+	return a.secState.GetDomainRealtime(limit)
+}
+func (a *Aggregator) GetDomainHistory(limit int) []DomainHistoryEntry {
+	return a.secState.GetDomainHistory(limit)
+}
+func (a *Aggregator) GetDomainOverview(domain string) *DomainOverviewResult {
+	return a.secState.GetDomainOverview(domain)
+}
+func (a *Aggregator) GetDomainAnalysis(domain string) *DomainAnalysisResult {
+	return a.secState.GetDomainAnalysis(domain)
+}
+func (a *Aggregator) GetDomainDelta(start1, end1, start2, end2 int64, limit int) []DomainDeltaEntry {
+	return a.secState.GetDomainDelta(start1, end1, start2, end2, limit)
+}
+func (a *Aggregator) GetDomainTrend() *DomainTrendResult {
+	return a.secState.GetDomainTrend()
+}
+func (a *Aggregator) GetDomainDeltaAnalysis(domain string, start1, end1, start2, end2 int64) *DomainDeltaAnalysisResult {
+	return a.secState.GetDomainDeltaAnalysis(domain, start1, end1, start2, end2)
 }

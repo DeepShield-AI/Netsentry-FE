@@ -1010,6 +1010,13 @@ func New(caches *Caches, stats *Stats, reasm *reassembly.Manager, st store.Store
 				})
 				d.trafficStats.RecordAppLatency(proto, 0, tx.LatencyMs, tx.Timeout, 0, 0)
 				d.trafficStats.RecordDomainLatency(tx.Host, tx.LatencyMs, tx.Timeout)
+				// Record HTTP request for domain realtime/analysis
+				if tx.Host != "" {
+					d.trafficStats.RecordDomainHTTPRequest(
+						tx.Host, tx.RequestTimestamp, tx.ClientIP, tx.ServerIP,
+						tx.ServerPort, tx.StatusCode, tx.LatencyMs, tx.Timeout,
+					)
+				}
 			}
 		})
 	}

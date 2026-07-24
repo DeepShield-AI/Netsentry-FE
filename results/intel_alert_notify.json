@@ -1,0 +1,38 @@
+{
+  "wechat": {
+    "enabled": false
+  },
+  "wework": {
+    "enabled": false
+  },
+  "dingtalk": {
+    "enabled": false
+  },
+  "feishu": {
+    "enabled": false
+  },
+  "email": {
+    "enabled": false
+  },
+  "syslog": {
+    "enabled": false
+  },
+  "test": {
+    "channel": "",
+    "recipient": ""
+  },
+  "users": [
+    {
+      "id": 1,
+      "name": "管理员",
+      "account": "admin",
+      "channel": "微信"
+    },
+    {
+      "id": 2,
+      "name": "安全运维",
+      "account": "secops",
+      "channel": "企业微信"
+    }
+  ]
+}
