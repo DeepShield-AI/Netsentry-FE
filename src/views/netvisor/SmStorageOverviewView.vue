@@ -125,26 +125,22 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
 import { api } from '@/api/client'
+import { mockStorageOverview } from './mock-data'
 
 const donutEl = ref<HTMLElement | null>(null)
 const rateChartEl = ref<HTMLElement | null>(null)
 let donutChart: echarts.ECharts | null = null
 let rateChart: echarts.ECharts | null = null
 
-const usedPct = ref('75.84')
-const freePct = ref('24.16')
-const pendingFiles = ref(197)
+const mockData = mockStorageOverview()
 
-const pools = ref<any[]>([
-  { name: 'ntmlog', total: '160.07 T', used: '142.46 T', free: '17.61 T', pct: 89, indexMin: '2024.01.01/00:00:00', indexMax: '2026.06.18/00:00:00' },
-  { name: 'ntmpcap', total: '1.82 T', used: '1.38 T', free: '0.44 T', pct: 76, indexMin: '2025.06.01/00:00:00', indexMax: '2026.06.18/00:00:00' },
-])
+const usedPct = ref(mockData.usedPct)
+const freePct = ref(mockData.freePct)
+const pendingFiles = ref(mockData.pendingFiles)
 
-const disks = ref<any[]>([
-  { name: 'sda', model: 'KINGSTON / 50026B738...', firmware: 'SBFK62J7', capacity: '119.24 G', rpm: '', health: '正常', badSectors: 0, temp: '35 °C', readBps: 128642, writeBps: 86428, ioBusy: 85.3 },
-  { name: 'sdb', model: 'Samsung / S3Z1NX0K...', firmware: 'SN03', capacity: '1.82 T', rpm: '7200', health: '正常', badSectors: 0, temp: '43 °C', readBps: 428642, writeBps: 128642, ioBusy: 12.6 },
-  { name: 'sdc', model: 'AVAGO / 5000C500...', firmware: '—', capacity: '160.07 T', rpm: '', health: '未知', badSectors: 0, temp: '0 °C', readBps: 0, writeBps: 0, ioBusy: 0 },
-])
+const pools = ref(mockData.pools)
+
+const disks = ref(mockData.disks)
 
 // Rolling buffers for rate chart
 const rateBuf: { t: string; read: number; write: number }[] = []
@@ -249,8 +245,10 @@ function handleResize() {
 let timer: any = null
 
 onMounted(() => {
+  rateBuf.push(...mockData.rateData)
   renderDonut()
   renderRateChart()
+  updateRateChart()
   refresh()
   timer = setInterval(refresh, 3000)
   window.addEventListener('resize', handleResize)
